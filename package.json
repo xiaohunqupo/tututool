@@ -1,0 +1,64 @@
+{
+  "name": "tututool",
+  "private": false,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "tututool (图图兔) — pure-frontend image preview, editor, and converter",
+  "license": "(MIT OR MulanPSL-2.0)",
+  "files": [
+    "dist-lib"
+  ],
+  "main": "./dist-lib/tututool.mjs",
+  "module": "./dist-lib/tututool.mjs",
+  "types": "./dist-lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist-lib/index.d.ts",
+      "import": "./dist-lib/tututool.mjs"
+    },
+    "./style.css": "./dist-lib/tututool.css",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc -b && vite build",
+    "build:lib": "vue-tsc -b && vite build --config vite.lib.config.ts",
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "format": "prettier --write ."
+  },
+  "peerDependencies": {
+    "fabric": "^7.0.0",
+    "pinia": "^3.0.0 || ^4.0.0",
+    "tdesign-vue-next": "^1.10.0",
+    "vue": "^3.5.0"
+  },
+  "dependencies": {
+    "fabric": "^7.0.0",
+    "pinia": "^3.0.0 || ^4.0.0",
+    "tdesign-icons-vue-next": "^0.4.12",
+    "tdesign-vue-next": "^1.10.0",
+    "vue": "^3.5.0",
+    "vue-router": "^5.6.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@tdesign-vue-next/auto-import-resolver": "^0.1.8",
+    "@types/node": "^26.6.6",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
+    "@vitejs/plugin-vue": "^6.0.11",
+    "@vue/tsconfig": "^0.9.1",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-vue": "^10.13.0",
+    "prettier": "^3.10.1",
+    "typescript": "~5.9.0",
+    "unplugin-auto-import": "^21.1.0",
+    "unplugin-vue-components": "^32.1.0",
+    "vite": "^8.4.0",
+    "vite-plugin-dts": "^4.5.4",
+    "vue-eslint-parser": "^10.5.1",
+    "vue-tsc": "^3.3.14"
+  }
+}

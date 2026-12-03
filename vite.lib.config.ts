@@ -1,0 +1,66 @@
+import { fileURLToPath, URL } from 'node:url'
+import { defineConfig } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import dts from 'vite-plugin-dts'
+import AutoImport from 'unplugin-auto-import/vite'
+import Components from 'unplugin-vue-components/vite'
+import { TDesignResolver } from '@tdesign-vue-next/auto-import-resolver'
+
+export default defineConfig({
+  publicDir: false,
+  plugins: [
+    vue(),
+    AutoImport({
+      resolvers: [TDesignResolver({ library: 'vue-next' })],
+      dts: false,
+    }),
+    Components({
+      resolvers: [TDesignResolver({ library: 'vue-next', resolveIcons: true })],
+      dts: false,
+    }),
+    dts({
+      include: ['src/lib/index.ts', 'src/types/**/*.ts'],
+      outDir: 'dist-lib',
+      entryRoot: 'src/lib',
+      insertTypesEntry: true,
+      rollupTypes: false,
+      afterBuild: async () => {
+        const { copyFileSync } = await import('node:fs')
+        const { fileURLToPath } = await import('node:url')
+        const src = fileURLToPath(new URL('./src/lib/tututool.d.ts', import.meta.url))
+        const dest = fileURLToPath(new URL('./dist-lib/index.d.ts', import.meta.url))
+        copyFileSync(src, dest)
+      },
+    }),
+  ],
+  resolve: {
+    alias: {
+      '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
+  },
+  build: {
+    outDir: 'dist-lib',
+    emptyOutDir: true,
+    lib: {
+      entry: fileURLToPath(new URL('./src/lib/index.ts', import.meta.url)),
+      name: 'Tututool',
+      formats: ['es'],
+      fileName: () => 'tututool.mjs',
+    },
+    rollupOptions: {
+      external: [
+        'vue',
+        'pinia',
+        'fabric',
+        'tdesign-vue-next',
+        'tdesign-icons-vue-next',
+        /^tdesign-vue-next\//,
+        /^tdesign-icons-vue-next\//,
+      ],
+      output: {
+        assetFileNames: 'tututool.[ext]',
+      },
+    },
+    cssCodeSplit: false,
+  },
+})

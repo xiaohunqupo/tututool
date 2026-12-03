@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>图图兔 tututool</title>
+    <script>
+      ;(function () {
+        try {
+          var key = 'tututool-theme'
+          var params = new URLSearchParams(location.search || location.hash.split('?')[1] || '')
+          var fromQuery = params.get('theme')
+          var stored = localStorage.getItem(key)
+          var mode = fromQuery || stored || 'system'
+          var dark =
+            mode === 'dark' ||
+            (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          if (dark) document.documentElement.setAttribute('theme-mode', 'dark')
+          else document.documentElement.removeAttribute('theme-mode')
+        } catch (e) {}
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/app/main.ts"></script>
+  </body>
+</html>

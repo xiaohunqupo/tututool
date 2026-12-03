@@ -1,0 +1,64 @@
+import type { DefineComponent } from 'vue'
+
+export type WorkspaceMode = 'preview' | 'edit'
+export type ThemePreference = 'light' | 'dark' | 'system'
+export type LocaleCode = 'zh' | 'en'
+export type EditorTool =
+  | 'crop'
+  | 'flip'
+  | 'rotate'
+  | 'resize'
+  | 'draw'
+  | 'shape'
+  | 'icon'
+  | 'text'
+  | 'mask'
+  | 'filter'
+  | null
+export type ExportFormat = 'image/jpeg' | 'image/png' | 'image/webp'
+
+export interface ImageMeta {
+  name: string
+  width: number
+  height: number
+  size: number
+  type: string
+}
+
+export interface SavedPayload {
+  blob: Blob
+  name: string
+  mime: ExportFormat
+}
+
+type WorkspacePageProps = {
+  theme?: ThemePreference
+  initialFile?: File | string | null
+  embedded?: boolean
+}
+
+type ConvertPageProps = {
+  theme?: ThemePreference
+  initialFile?: File | string | null
+  embedded?: boolean
+  intent?: 'convert' | 'compress'
+}
+
+export const WorkspacePage: DefineComponent<WorkspacePageProps>
+export const ConvertPage: DefineComponent<ConvertPageProps>
+
+export declare function useThemeStore(): {
+  preference: ThemePreference
+  isDark: boolean
+  setPreference: (next: ThemePreference) => void
+  toggleLightDark: () => void
+}
+
+export declare function useLocaleStore(): {
+  locale: LocaleCode
+  setLocale: (next: LocaleCode) => void
+}
+
+export declare function useWorkspaceStore(): Record<string, unknown>
+export declare function useEditorStore(): Record<string, unknown>
+export declare function useConvertStore(): Record<string, unknown>

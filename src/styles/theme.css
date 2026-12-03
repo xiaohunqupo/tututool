@@ -1,0 +1,8 @@
+/* Optional brand tweaks — keep light; rely on TDesign dual palettes */
+:root {
+  --td-brand-color: #0052d9;
+}
+
+[theme-mode='dark'] {
+  --td-brand-color: #4787f0;
+}
