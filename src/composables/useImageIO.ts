@@ -68,8 +68,8 @@ export async function convertImageBlob(
   mime: ExportFormat,
   quality = 0.92,
 ): Promise<Blob> {
-  let width = 0
-  let height = 0
+  let width: number
+  let height: number
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas 不可用')
