@@ -5,8 +5,33 @@
   "type": "module",
   "description": "tututool (图图兔) — pure-frontend image preview, editor, and converter",
   "license": "(MIT OR MulanPSL-2.0)",
+  "author": "xiaohunqupo",
+  "keywords": [
+    "tututool",
+    "图图兔",
+    "image",
+    "editor",
+    "preview",
+    "converter",
+    "vue",
+    "fabric",
+    "tdesign"
+  ],
+  "homepage": "https://xiaohunqupo.github.io/tututool/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xiaohunqupo/tututool.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xiaohunqupo/tututool/issues"
+  },
   "files": [
-    "dist-lib"
+    "dist-lib",
+    "LICENSE",
+    "LICENSE-MIT",
+    "LICENSE-MulanPSL-2.0",
+    "README.md",
+    "README.zh-CN.md"
   ],
   "main": "./dist-lib/tututool.mjs",
   "module": "./dist-lib/tututool.mjs",
@@ -19,10 +44,22 @@
     "./style.css": "./dist-lib/tututool.css",
     "./package.json": "./package.json"
   },
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
     "build:lib": "vue-tsc -b && vite build --config vite.lib.config.ts",
+    "prepublishOnly": "npm run build:lib",
+    "pack:check": "npm run build:lib && npm pack --dry-run",
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write ."
@@ -30,16 +67,9 @@
   "peerDependencies": {
     "fabric": "^7.0.0",
     "pinia": "^3.0.0 || ^4.0.0",
+    "tdesign-icons-vue-next": "^0.4.0",
     "tdesign-vue-next": "^1.10.0",
     "vue": "^3.5.0"
-  },
-  "dependencies": {
-    "fabric": "^7.0.0",
-    "pinia": "^3.0.0 || ^4.0.0",
-    "tdesign-icons-vue-next": "^0.4.12",
-    "tdesign-vue-next": "^1.10.0",
-    "vue": "^3.5.0",
-    "vue-router": "^5.6.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -52,14 +82,20 @@
     "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-vue": "^10.13.0",
+    "fabric": "^7.0.0",
     "globals": "^17.15.0",
+    "pinia": "^3.0.0",
     "prettier": "^3.10.1",
+    "tdesign-icons-vue-next": "^0.4.12",
+    "tdesign-vue-next": "^1.10.0",
     "typescript": "~5.9.0",
     "unplugin-auto-import": "^21.1.0",
     "unplugin-vue-components": "^32.1.0",
     "vite": "^8.4.0",
     "vite-plugin-dts": "^4.5.4",
+    "vue": "^3.5.0",
     "vue-eslint-parser": "^10.5.1",
+    "vue-router": "^5.6.0",
     "vue-tsc": "^3.3.14"
   }
 }

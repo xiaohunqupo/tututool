@@ -50,6 +50,7 @@ export default defineConfig({
     rollupOptions: {
       external: [
         'vue',
+        'vue-router',
         'pinia',
         'fabric',
         'tdesign-vue-next',
