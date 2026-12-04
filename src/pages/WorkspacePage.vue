@@ -7,7 +7,6 @@ import BottomStatusBar from '@/components/workspace/BottomStatusBar.vue'
 import EmptyDropzone from '@/components/workspace/EmptyDropzone.vue'
 import CanvasStage from '@/components/editor/CanvasStage.vue'
 import RightMenu from '@/components/editor/RightMenu.vue'
-import FloatingZoomBar from '@/components/editor/FloatingZoomBar.vue'
 import ConvertDialog from '@/components/convert/ConvertDialog.vue'
 import { useFabricCanvas } from '@/composables/useFabricCanvas'
 import { fabricApiKey } from '@/composables/canvasContext'
@@ -320,28 +319,21 @@ watch(
     />
 
     <div class="body">
-      <div ref="stageBox" class="stage-wrap">
-        <CanvasStage />
-        <EmptyDropzone v-if="!workspace.hasImage" @open="onPick" />
-        <FloatingZoomBar
-          v-if="isEdit && workspace.hasImage"
+      <div class="main-column">
+        <div ref="stageBox" class="stage-wrap">
+          <CanvasStage />
+          <EmptyDropzone v-if="!workspace.hasImage" @open="onPick" />
+        </div>
+        <BottomStatusBar
           @zoom-in="zoomBy(1.1)"
           @zoom-out="zoomBy(1 / 1.1)"
           @fit="api.fitToView()"
+          @fullscreen="toggleFullscreen"
           @zoom-to="zoomTo"
         />
       </div>
       <RightMenu v-if="isEdit" />
     </div>
-
-    <BottomStatusBar
-      v-if="!isEdit"
-      @zoom-in="zoomBy(1.1)"
-      @zoom-out="zoomBy(1 / 1.1)"
-      @fit="api.fitToView()"
-      @fullscreen="toggleFullscreen"
-      @zoom-to="zoomTo"
-    />
 
     <t-dialog
       v-model:visible="leaveVisible"
@@ -383,9 +375,18 @@ watch(
   display: flex;
   position: relative;
 }
+/* Image stage + bottom toolbar share one column; right tools sit beside both. */
+.main-column {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .stage-wrap {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   position: relative;
   background: var(--tt-workspace-bg);
 }
