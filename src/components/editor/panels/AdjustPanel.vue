@@ -338,11 +338,12 @@ async function applyCropAndSize() {
     w: workspace.meta?.width || width.value,
     h: workspace.meta?.height || height.value,
   }
+  width.value = sourceSize.value.w
+  height.value = sourceSize.value.h
+  ratio.value = sourceSize.value.w / Math.max(sourceSize.value.h, 1)
   selectedSizeId.value = 'free'
-  startCropMode({
-    width: sourceSize.value.w || undefined,
-    height: sourceSize.value.h || undefined,
-  })
+  // Restart as free crop on the new document (not a locked size preset).
+  startCropMode({})
 }
 
 function cancelCropMode() {

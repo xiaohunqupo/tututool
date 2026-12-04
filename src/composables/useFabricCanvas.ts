@@ -211,6 +211,58 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
   }
 
+  function scaleDataUrl(sourceUrl: string, outW: number, outH: number) {
+    return new Promise<string>((resolve, reject) => {
+      const image = new Image()
+      image.onload = () => {
+        const off = document.createElement('canvas')
+        off.width = outW
+        off.height = outH
+        const ctx = off.getContext('2d')
+        if (!ctx) {
+          reject(new Error('2d context unavailable'))
+          return
+        }
+        ctx.drawImage(image, 0, 0, outW, outH)
+        resolve(off.toDataURL('image/png'))
+      }
+      image.onerror = () => reject(new Error('failed to scale image'))
+      image.src = sourceUrl
+    })
+  }
+
+  /** Capture the active crop hole (not the larger pasteboard) as a PNG data URL. */
+  async function captureCropSelectionDataUrl() {
+    const canvas = canvasRef.value
+    const session = cropSession
+    if (!canvas || !session?.active) return null
+    const width = Math.max(1, Math.round(session.frameW))
+    const height = Math.max(1, Math.round(session.frameH))
+    const left = session.frameLeft
+    const top = session.frameTop
+    const outW = Math.max(1, Math.round(session.outputW))
+    const outH = Math.max(1, Math.round(session.outputH))
+    const shape = cropShape
+    const radius = Math.min(cropCornerRadius, width / 2, height / 2)
+
+    let dataUrl = canvas.toDataURL({
+      format: 'png',
+      multiplier: 1,
+      left,
+      top,
+      width,
+      height,
+      enableRetinaScaling: false,
+    })
+    if (shape !== 'rect') {
+      dataUrl = await maskDataUrl(dataUrl, width, height, shape, radius)
+    }
+    if (outW !== width || outH !== height) {
+      dataUrl = await scaleDataUrl(dataUrl, outW, outH)
+    }
+    return { dataUrl, outW, outH }
+  }
+
   function isCropChrome(obj: FabricObject) {
     return Boolean((obj as FabricObject & { ttCropChrome?: boolean }).ttCropChrome)
   }
@@ -1193,56 +1245,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   async function applyCrop() {
     const canvas = canvasRef.value
     const img = getMainImage()
-    const session = cropSession
-    if (!canvas || !img || !session?.active) return
-
-    const width = Math.max(1, Math.round(session.frameW))
-    const height = Math.max(1, Math.round(session.frameH))
-    const left = session.frameLeft
-    const top = session.frameTop
-    const outW = Math.max(1, Math.round(session.outputW))
-    const outH = Math.max(1, Math.round(session.outputH))
-    const shape = cropShape
-    const radius = Math.min(cropCornerRadius, width / 2, height / 2)
+    if (!canvas || !img || !cropSession?.active) return
 
     clearCropChrome()
     canvas.clipPath = undefined
     canvas.discardActiveObject()
     canvas.requestRenderAll()
 
-    let dataUrl = canvas.toDataURL({
-      format: 'png',
-      multiplier: 1,
-      left,
-      top,
-      width,
-      height,
-    })
-
-    if (shape !== 'rect') {
-      dataUrl = await maskDataUrl(dataUrl, width, height, shape, radius)
-    }
-
-    // Size presets: scale the selected region to the target output size.
-    if (outW !== width || outH !== height) {
-      dataUrl = await new Promise<string>((resolve, reject) => {
-        const image = new Image()
-        image.onload = () => {
-          const off = document.createElement('canvas')
-          off.width = outW
-          off.height = outH
-          const ctx = off.getContext('2d')
-          if (!ctx) {
-            reject(new Error('2d context unavailable'))
-            return
-          }
-          ctx.drawImage(image, 0, 0, outW, outH)
-          resolve(off.toDataURL('image/png'))
-        }
-        image.onerror = () => reject(new Error('failed to scale crop'))
-        image.src = dataUrl
-      })
-    }
+    const captured = await captureCropSelectionDataUrl()
+    if (!captured) return
+    const { dataUrl, outW, outH } = captured
 
     const next = await FabricImage.fromURL(dataUrl)
     ;(next as FabricObject & { ttMain?: boolean }).ttMain = true
@@ -1258,6 +1270,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     canvas.getObjects().slice().forEach((obj) => canvas.remove(obj))
     cropSession = null
+    workspace.setCropping(false)
     canvas.clipPath = undefined
     syncDocumentSize(outW, outH)
     canvas.add(next)
@@ -1732,21 +1745,67 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   async function exportBlob(mime: ExportFormat, quality = 0.92) {
     const canvas = canvasRef.value
-    const img = getMainImage()
     if (!canvas) throw new Error('画布未就绪')
-    // Export objects bounds
-    const multiplier = 1
+    const format = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpeg'
+
+    // While cropping the Fabric canvas is a larger pasteboard — export the
+    // selection hole (and fixed output size), never the padded pasteboard.
+    if (cropSession?.active) {
+      const captured = await captureCropSelectionDataUrl()
+      if (!captured) throw new Error('裁剪选区无效')
+      let { dataUrl } = captured
+      if (mime !== 'image/png') {
+        dataUrl = await reencodeDataUrl(dataUrl, captured.outW, captured.outH, format, quality)
+      }
+      const res = await fetch(dataUrl)
+      return res.blob()
+    }
+
+    const width = Math.max(1, Math.round(workspace.meta?.width || canvas.getWidth()))
+    const height = Math.max(1, Math.round(workspace.meta?.height || canvas.getHeight()))
     const dataUrl = canvas.toDataURL({
-      format: mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpeg',
+      format,
       quality,
-      multiplier,
-      enableRetinaScaling: true,
+      multiplier: 1,
+      left: 0,
+      top: 0,
+      width,
+      height,
+      enableRetinaScaling: false,
     })
     const res = await fetch(dataUrl)
-    const blob = await res.blob()
-    void img
     void canvasToBlob
-    return blob
+    return res.blob()
+  }
+
+  function reencodeDataUrl(
+    sourceUrl: string,
+    width: number,
+    height: number,
+    format: string,
+    quality: number,
+  ) {
+    return new Promise<string>((resolve, reject) => {
+      const image = new Image()
+      image.onload = () => {
+        const off = document.createElement('canvas')
+        off.width = width
+        off.height = height
+        const ctx = off.getContext('2d')
+        if (!ctx) {
+          reject(new Error('2d context unavailable'))
+          return
+        }
+        if (format === 'jpeg') {
+          ctx.fillStyle = '#fff'
+          ctx.fillRect(0, 0, width, height)
+        }
+        ctx.drawImage(image, 0, 0, width, height)
+        resolve(off.toDataURL(`image/${format}`, quality))
+      }
+      image.onerror = () => reject(new Error('failed to reencode image'))
+      image.src = sourceUrl
+    })
   }
 
   function dispose() {
