@@ -3,21 +3,21 @@ import { computed, ref } from 'vue'
 import { SettingIcon } from 'tdesign-icons-vue-next'
 import { useI18n } from '@/composables/useI18n'
 import { useThemeStore } from '@/stores/theme'
-import type { LocaleCode, ThemePreference } from '@/types'
+import type { LocaleCode } from '@/types'
 
 const visible = ref(false)
 const { t, locale, setLocale } = useI18n()
 const theme = useThemeStore()
 
-const themeValue = computed<'light' | 'dark'>(() => (theme.isDark ? 'dark' : 'light'))
+const themeValue = computed<'light' | 'dark'>({
+  get: () => (theme.isDark ? 'dark' : 'light'),
+  set: (next) => theme.setPreference(next),
+})
 
-function pickLocale(next: LocaleCode) {
-  setLocale(next)
-}
-
-function pickTheme(next: Extract<ThemePreference, 'light' | 'dark'>) {
-  theme.setPreference(next)
-}
+const localeValue = computed<LocaleCode>({
+  get: () => locale.value,
+  set: (next) => setLocale(next),
+})
 </script>
 
 <template>
@@ -41,46 +41,18 @@ function pickTheme(next: Extract<ThemePreference, 'light' | 'dark'>) {
       <div class="panel" @click.stop>
         <div class="section">
           <div class="label">{{ t('settings.language') }}</div>
-          <div class="seg" role="group" :aria-label="t('settings.language')">
-            <button
-              type="button"
-              class="seg-item"
-              :class="{ active: locale === 'zh' }"
-              @click="pickLocale('zh')"
-            >
-              {{ t('settings.lang.zh') }}
-            </button>
-            <button
-              type="button"
-              class="seg-item"
-              :class="{ active: locale === 'en' }"
-              @click="pickLocale('en')"
-            >
-              {{ t('settings.lang.en') }}
-            </button>
-          </div>
+          <t-radio-group v-model="localeValue" variant="default-filled">
+            <t-radio-button value="zh">{{ t('settings.lang.zh') }}</t-radio-button>
+            <t-radio-button value="en">{{ t('settings.lang.en') }}</t-radio-button>
+          </t-radio-group>
         </div>
 
         <div class="section">
           <div class="label">{{ t('settings.theme') }}</div>
-          <div class="seg" role="group" :aria-label="t('settings.theme')">
-            <button
-              type="button"
-              class="seg-item"
-              :class="{ active: themeValue === 'light' }"
-              @click="pickTheme('light')"
-            >
-              {{ t('settings.theme.light') }}
-            </button>
-            <button
-              type="button"
-              class="seg-item"
-              :class="{ active: themeValue === 'dark' }"
-              @click="pickTheme('dark')"
-            >
-              {{ t('settings.theme.dark') }}
-            </button>
-          </div>
+          <t-radio-group v-model="themeValue" variant="default-filled">
+            <t-radio-button value="light">{{ t('settings.theme.light') }}</t-radio-button>
+            <t-radio-button value="dark">{{ t('settings.theme.dark') }}</t-radio-button>
+          </t-radio-group>
         </div>
       </div>
     </template>
@@ -108,47 +80,5 @@ function pickTheme(next: Extract<ThemePreference, 'light' | 'dark'>) {
   font-size: 13px;
   line-height: 1;
   color: var(--tt-text-secondary);
-}
-.seg {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--tt-text) 8%, transparent);
-}
-.seg-item {
-  appearance: none;
-  border: 0;
-  margin: 0;
-  padding: 7px 10px;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--tt-text-secondary);
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.2;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-.seg-item:hover:not(.active) {
-  color: var(--tt-text);
-}
-.seg-item.active {
-  background: color-mix(in srgb, var(--tt-chrome-bg) 88%, #fff 12%);
-  color: var(--tt-text);
-  box-shadow: 0 1px 2px color-mix(in srgb, #000 18%, transparent);
-  font-weight: 600;
-}
-
-[theme-mode='dark'] .seg {
-  background: color-mix(in srgb, #000 35%, transparent);
-}
-[theme-mode='dark'] .seg-item.active {
-  background: color-mix(in srgb, #fff 14%, transparent);
-  box-shadow: none;
 }
 </style>

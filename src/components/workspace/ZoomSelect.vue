@@ -37,10 +37,13 @@ const presets = [
   { label: '400%', value: 4 },
 ]
 
-const displayPercent = computed(() => Math.round(workspace.zoom * 100))
+const activeZoom = computed(() =>
+  workspace.cropping ? workspace.cropImageZoom : workspace.zoom,
+)
+const displayPercent = computed(() => Math.round(activeZoom.value * 100))
 
 watch(
-  () => workspace.zoom,
+  activeZoom,
   () => {
     if (!drafting.value) inputValue.value = `${displayPercent.value}%`
   },
@@ -156,7 +159,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDo
         :key="item.value"
         type="button"
         class="item"
-        :class="{ active: Math.round(workspace.zoom * 100) === Math.round(item.value * 100) }"
+        :class="{ active: Math.round(activeZoom * 100) === Math.round(item.value * 100) }"
         @click="pickPreset(item.value)"
       >
         {{ item.label }}

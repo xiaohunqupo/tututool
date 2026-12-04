@@ -5,10 +5,7 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 export type LocaleCode = 'zh' | 'en'
 
 export type EditorTool =
-  | 'crop'
-  | 'flip'
-  | 'rotate'
-  | 'resize'
+  | 'adjust'
   | 'draw'
   | 'shape'
   | 'icon'

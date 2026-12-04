@@ -42,26 +42,6 @@
   color: var(--tt-text-secondary);
 }
 
-.tt-filter-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.tt-filter-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--td-bg-color-secondarycontainer);
-}
-
-.tt-filter-item:hover {
-  background: var(--td-bg-color-container-hover);
-}
-
 .tt-chrome-btn {
   display: inline-flex !important;
   align-items: center;

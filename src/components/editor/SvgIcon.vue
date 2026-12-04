@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { toolSvgs, type ToolSvgName } from '@/components/editor/icons/ToolIcons'
+import { toolIcons, type ToolSvgName } from '@/components/editor/icons/ToolIcons'
 
 const props = withDefaults(
   defineProps<{
@@ -10,16 +10,23 @@ const props = withDefaults(
   { size: 22 },
 )
 
-const html = computed(() => toolSvgs[props.name])
+const def = computed(() => toolIcons[props.name])
+const component = computed(() => def.value.component)
+const isLucide = computed(() => def.value.source === 'lucide')
 </script>
 
 <template>
   <span
     class="svg-icon"
     :style="{ width: `${size}px`, height: `${size}px` }"
-    v-html="html"
     aria-hidden="true"
-  />
+  >
+    <component
+      :is="component"
+      :size="isLucide ? size : `${size}px`"
+      :stroke-width="isLucide ? 1.75 : undefined"
+    />
+  </span>
 </template>
 
 <style scoped>
@@ -29,6 +36,7 @@ const html = computed(() => toolSvgs[props.name])
   justify-content: center;
   color: inherit;
   flex-shrink: 0;
+  line-height: 0;
 }
 .svg-icon :deep(svg) {
   width: 100%;

@@ -10,20 +10,90 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const zoom = ref(1)
   /** How the next zoom change should anchor the viewport */
   const zoomAnchor = ref<'viewport' | 'fit'>('fit')
+  /** Incremented on fitToView so the stage recenters even if zoom is unchanged. */
+  const fitLayoutNonce = ref(0)
   const dirty = ref(false)
   const hasImage = computed(() => Boolean(meta.value))
   const objectUrl = ref<string | null>(null)
   /** Fabric document size in image pixels */
   const canvasWidth = ref(0)
   const canvasHeight = ref(0)
+  /** Crop compose mode */
+  const cropping = ref(false)
+  /** Shape preview is CSS on the stage (not Fabric), so it stays aligned. */
+  const cropShape = ref<'rect' | 'roundRect' | 'ellipse'>('rect')
+  const cropCornerRadius = ref(32)
+  /**
+   * Selection rect in pasteboard (Fabric) coordinates.
+   * meta.width/height is the real document; canvasWidth/Height may be a larger pasteboard
+   * so overflow outside the selection stays visible under the dim mask.
+   */
+  const cropFrame = ref<{ left: number; top: number; width: number; height: number } | null>(
+    null,
+  )
+  /** True when crop is free (not a locked size/ratio preset). */
+  const cropIsFree = ref(true)
+  /** Image scale relative to cover-fit while cropping (1 = cover the selection). */
+  const cropImageZoom = ref(1)
+  /** Which selection edges are currently snapped to the image. */
+  const cropSnapEdges = ref({ left: false, right: false, top: false, bottom: false })
 
   function setMode(next: WorkspaceMode) {
     mode.value = next
   }
 
+  function setCropping(next: boolean) {
+    cropping.value = next
+    if (!next) {
+      cropShape.value = 'rect'
+      cropCornerRadius.value = 32
+      cropFrame.value = null
+      cropIsFree.value = true
+      cropImageZoom.value = 1
+      cropSnapEdges.value = { left: false, right: false, top: false, bottom: false }
+    }
+  }
+
+  function setCropSnapEdges(next: {
+    left?: boolean
+    right?: boolean
+    top?: boolean
+    bottom?: boolean
+  }) {
+    cropSnapEdges.value = {
+      left: Boolean(next.left),
+      right: Boolean(next.right),
+      top: Boolean(next.top),
+      bottom: Boolean(next.bottom),
+    }
+  }
+
+  function setCropImageZoom(next: number) {
+    cropImageZoom.value = Math.min(8, Math.max(0.05, next))
+  }
+
+  function setCropIsFree(next: boolean) {
+    cropIsFree.value = next
+  }
+
+  function setCropStyle(shape: 'rect' | 'roundRect' | 'ellipse', cornerRadius?: number) {
+    cropShape.value = shape
+    if (typeof cornerRadius === 'number' && Number.isFinite(cornerRadius)) {
+      cropCornerRadius.value = Math.max(0, cornerRadius)
+    }
+  }
+
+  function setCropFrame(frame: { left: number; top: number; width: number; height: number } | null) {
+    cropFrame.value = frame
+  }
+
   function setZoom(next: number, anchor: 'viewport' | 'fit' = 'viewport') {
     zoomAnchor.value = anchor
     zoom.value = Math.min(8, Math.max(0.05, next))
+  }
+
+  function bumpFitLayout() {
+    fitLayoutNonce.value += 1
   }
 
   function setCanvasSize(width: number, height: number) {
@@ -51,6 +121,13 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     zoomAnchor.value = 'fit'
     canvasWidth.value = 0
     canvasHeight.value = 0
+    cropping.value = false
+    cropShape.value = 'rect'
+    cropCornerRadius.value = 32
+    cropFrame.value = null
+    cropIsFree.value = true
+    cropImageZoom.value = 1
+    cropSnapEdges.value = { left: false, right: false, top: false, bottom: false }
   }
 
   function markDirty(value = true) {
@@ -60,7 +137,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function updateMeta(partial: Partial<ImageMeta>) {
     if (!meta.value) return
     meta.value = { ...meta.value, ...partial }
-    if (partial.width != null || partial.height != null) {
+    // During crop, canvas size is owned by layoutCropStage (equals selection).
+    if (!cropping.value && (partial.width != null || partial.height != null)) {
       setCanvasSize(meta.value.width, meta.value.height)
     }
   }
@@ -71,13 +149,28 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     meta,
     zoom,
     zoomAnchor,
+    fitLayoutNonce,
     dirty,
     hasImage,
     objectUrl,
     canvasWidth,
     canvasHeight,
+    cropping,
+    cropShape,
+    cropCornerRadius,
+    cropFrame,
+    cropIsFree,
+    cropImageZoom,
+    cropSnapEdges,
     setMode,
+    setCropping,
+    setCropStyle,
+    setCropFrame,
+    setCropIsFree,
+    setCropImageZoom,
+    setCropSnapEdges,
     setZoom,
+    bumpFitLayout,
     setCanvasSize,
     setImage,
     clearImage,

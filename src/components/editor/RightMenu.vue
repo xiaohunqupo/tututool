@@ -1,15 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { CloseIcon } from 'tdesign-icons-vue-next'
 import { useEditorStore } from '@/stores/editor'
 import { useI18n } from '@/composables/useI18n'
 import type { EditorTool } from '@/types'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
-import CropPanel from '@/components/editor/panels/CropPanel.vue'
-import FlipPanel from '@/components/editor/panels/FlipPanel.vue'
-import RotatePanel from '@/components/editor/panels/RotatePanel.vue'
-import ResizePanel from '@/components/editor/panels/ResizePanel.vue'
+import AdjustPanel from '@/components/editor/panels/AdjustPanel.vue'
 import DrawPanel from '@/components/editor/panels/DrawPanel.vue'
 import ShapePanel from '@/components/editor/panels/ShapePanel.vue'
 import IconPanel from '@/components/editor/panels/IconPanel.vue'
@@ -21,10 +19,7 @@ const editor = useEditorStore()
 const { t } = useI18n()
 
 const toolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: ToolSvgName }[] = [
-  { key: 'crop', labelKey: 'tool.crop', icon: 'crop' },
-  { key: 'flip', labelKey: 'tool.flip', icon: 'flip' },
-  { key: 'rotate', labelKey: 'tool.rotate', icon: 'rotate' },
-  { key: 'resize', labelKey: 'tool.resize', icon: 'resize' },
+  { key: 'adjust', labelKey: 'tool.adjust', icon: 'adjust' },
   { key: 'draw', labelKey: 'tool.draw', icon: 'draw' },
   { key: 'shape', labelKey: 'tool.shape', icon: 'shape' },
   { key: 'icon', labelKey: 'tool.icon', icon: 'icon' },
@@ -47,15 +42,19 @@ const panelTitle = computed(
     <div v-if="editor.activeTool" class="panel">
       <div class="panel-head">
         <div class="panel-title">{{ panelTitle }}</div>
-        <button type="button" class="close" :title="t('tool.close')" @click="editor.setTool(null)">
-          ×
-        </button>
+        <t-button
+          variant="text"
+          shape="square"
+          size="small"
+          :title="t('tool.close')"
+          :aria-label="t('tool.close')"
+          @click="editor.setTool(null)"
+        >
+          <template #icon><close-icon /></template>
+        </t-button>
       </div>
       <div class="panel-body">
-        <CropPanel v-if="editor.activeTool === 'crop'" />
-        <FlipPanel v-else-if="editor.activeTool === 'flip'" />
-        <RotatePanel v-else-if="editor.activeTool === 'rotate'" />
-        <ResizePanel v-else-if="editor.activeTool === 'resize'" />
+        <AdjustPanel v-if="editor.activeTool === 'adjust'" />
         <DrawPanel v-else-if="editor.activeTool === 'draw'" />
         <ShapePanel v-else-if="editor.activeTool === 'shape'" />
         <IconPanel v-else-if="editor.activeTool === 'icon'" />
@@ -65,18 +64,20 @@ const panelTitle = computed(
       </div>
     </div>
     <nav class="rail" :aria-label="t('tool.rail')">
-      <button
+      <t-button
         v-for="tool in tools"
         :key="tool.key"
-        type="button"
         class="rail-item"
-        :class="{ active: editor.activeTool === tool.key }"
+        variant="text"
+        :theme="editor.activeTool === tool.key ? 'primary' : 'default'"
         :title="tool.label"
         @click="editor.setTool(tool.key)"
       >
-        <SvgIcon :name="tool.icon" :size="22" />
-        <span>{{ tool.label }}</span>
-      </button>
+        <span class="rail-inner">
+          <SvgIcon :name="tool.icon" :size="22" />
+          <span>{{ tool.label }}</span>
+        </span>
+      </t-button>
     </nav>
   </aside>
 </template>
@@ -99,28 +100,18 @@ const panelTitle = computed(
   background: var(--tt-chrome-bg);
 }
 .rail-item {
-  border: 0;
-  background: transparent;
-  color: var(--tt-text-secondary);
-  border-radius: 10px;
-  padding: 10px 4px;
-  cursor: pointer;
-  font-size: 11px;
+  height: auto !important;
+  padding: 10px 4px !important;
+  border-radius: 10px !important;
+}
+.rail-inner {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease;
-}
-.rail-item:hover {
-  color: var(--tt-text);
-  background: var(--td-bg-color-container-hover);
-}
-.rail-item.active {
-  color: var(--tt-brand);
-  background: color-mix(in srgb, var(--tt-brand) 14%, transparent);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: normal;
 }
 .panel {
   width: var(--tt-right-panel);
@@ -140,21 +131,6 @@ const panelTitle = computed(
 .panel-title {
   font-weight: 600;
   font-size: 14px;
-}
-.close {
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--tt-text-secondary);
-  cursor: pointer;
-  font-size: 18px;
-  line-height: 1;
-}
-.close:hover {
-  background: var(--td-bg-color-container-hover);
-  color: var(--tt-text);
 }
 .panel-body {
   padding: 14px;

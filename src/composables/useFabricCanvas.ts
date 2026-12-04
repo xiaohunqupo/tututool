@@ -1,4 +1,4 @@
-import { onBeforeUnmount, shallowRef, watch, type Ref } from 'vue'
+import { nextTick, onBeforeUnmount, shallowRef, watch, type Ref } from 'vue'
 import {
   Canvas,
   FabricImage,
@@ -19,6 +19,56 @@ import { createHistory, type HistoryApi } from '@/composables/useHistory'
 import type { ExportFormat } from '@/types'
 import { canvasToBlob } from '@/composables/useImageIO'
 
+export type CropShape = 'rect' | 'roundRect' | 'ellipse'
+
+export type StartCropOptions = {
+  /** Fixed crop frame size in px. */
+  width?: number
+  height?: number
+  /** Aspect ratio for the crop frame (width / height). */
+  ratio?: number | null
+  shape?: CropShape
+  cornerRadius?: number
+  /** Keep current image pan/zoom when updating the crop frame. */
+  preserveImage?: boolean
+}
+
+type MainImageSnapshot = {
+  left: number
+  top: number
+  scaleX: number
+  scaleY: number
+  angle: number
+  flipX: boolean
+  flipY: boolean
+  originX: string
+  originY: string
+  cropX: number
+  cropY: number
+  width: number
+  height: number
+}
+
+type CropSession = {
+  active: boolean
+  sourceW: number
+  sourceH: number
+  image: MainImageSnapshot
+  frameW: number
+  frameH: number
+  frameLeft: number
+  frameTop: number
+  /** Final export size (may differ from frame when using size presets). */
+  outputW: number
+  outputH: number
+  /** Locked aspect (width/height), or null for free crop. */
+  aspect: number | null
+  /** Size preset: keep outputW/H fixed while the on-image selection can move/resize. */
+  fixedOutput: boolean
+  /** Size/ratio preset: selection size is locked until the user drags a resize handle. */
+  sizeLocked: boolean
+}
+
 export interface FabricCanvasApi {
   canvas: Ref<Canvas | null>
   history: HistoryApi
@@ -32,9 +82,23 @@ export interface FabricCanvasApi {
   rotateBy: (deg: number) => void
   setAngle: (deg: number) => void
   resizeImage: (w: number, h: number) => Promise<void>
-  startCrop: () => void
+  startCrop: (opts?: StartCropOptions) => void
+  setCropCornerRadius: (radius: number) => void
   applyCrop: () => Promise<void>
   cancelCrop: () => void
+  isCropping: () => boolean
+  /** Move the crop selection in document pixels (image stays fixed). */
+  panMainImageBy: (dx: number, dy: number) => void
+  /** Scale the crop selection about its center. */
+  scaleMainImageBy: (factor: number) => void
+  /** Set crop selection size (always re-centered). `fromHandle` unlocks free crop when size changes. */
+  setCropFrameBox: (
+    box: { left: number; top: number; width: number; height: number },
+    opts?: { fromHandle?: boolean; relayout?: boolean; anchor?: string },
+  ) => void
+  commitCropFrameBox: (anchor?: string) => void
+  /** Soft-snap image edges to the selection (call on drag end). */
+  snapCropImageToFrame: () => void
   addText: () => void
   addShape: () => void
   addIcon: (kind?: 'star' | 'heart' | 'location' | 'arrow' | 'polygon') => Promise<void>
@@ -47,13 +111,593 @@ export interface FabricCanvasApi {
   dispose: () => void
 }
 
-let cropRect: Rect | null = null
+let cropSession: CropSession | null = null
+let cropShape: CropShape = 'rect'
+let cropCornerRadius = 32
 
 export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCanvasApi {
   const canvasRef = shallowRef<Canvas | null>(null)
   const workspace = useWorkspaceStore()
   const editor = useEditorStore()
   const history = createHistory(() => canvasRef.value)
+  let stageResizeObserver: ResizeObserver | null = null
+  let stageResizeRaf = 0
+  let fitScheduleToken = 0
+
+  function isCropping() {
+    return Boolean(cropSession?.active)
+  }
+
+  function snapshotMainImage(img: FabricImage): MainImageSnapshot {
+    return {
+      left: img.left || 0,
+      top: img.top || 0,
+      scaleX: img.scaleX || 1,
+      scaleY: img.scaleY || 1,
+      angle: img.angle || 0,
+      flipX: Boolean(img.flipX),
+      flipY: Boolean(img.flipY),
+      originX: String(img.originX || 'left'),
+      originY: String(img.originY || 'top'),
+      cropX: img.cropX || 0,
+      cropY: img.cropY || 0,
+      width: img.width || 1,
+      height: img.height || 1,
+    }
+  }
+
+  function paintRoundedRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+  ) {
+    const radius = Math.max(0, Math.min(r, w / 2, h / 2))
+    ctx.beginPath()
+    ctx.moveTo(x + radius, y)
+    ctx.arcTo(x + w, y, x + w, y + h, radius)
+    ctx.arcTo(x + w, y + h, x, y + h, radius)
+    ctx.arcTo(x, y + h, x, y, radius)
+    ctx.arcTo(x, y, x + w, y, radius)
+    ctx.closePath()
+  }
+
+  function maskDataUrl(
+    sourceUrl: string,
+    width: number,
+    height: number,
+    shape: CropShape,
+    radius: number,
+  ) {
+    return new Promise<string>((resolve, reject) => {
+      const image = new Image()
+      image.onload = () => {
+        const off = document.createElement('canvas')
+        off.width = width
+        off.height = height
+        const ctx = off.getContext('2d')
+        if (!ctx) {
+          reject(new Error('2d context unavailable'))
+          return
+        }
+        ctx.drawImage(image, 0, 0, width, height)
+        ctx.globalCompositeOperation = 'destination-in'
+        ctx.fillStyle = '#000'
+        if (shape === 'ellipse') {
+          ctx.beginPath()
+          ctx.ellipse(width / 2, height / 2, width / 2, height / 2, 0, 0, Math.PI * 2)
+          ctx.closePath()
+          ctx.fill()
+        } else {
+          paintRoundedRect(ctx, 0, 0, width, height, radius)
+          ctx.fill()
+        }
+        resolve(off.toDataURL('image/png'))
+      }
+      image.onerror = () => reject(new Error('failed to mask crop'))
+      image.src = sourceUrl
+    })
+  }
+
+  function isCropChrome(obj: FabricObject) {
+    return Boolean((obj as FabricObject & { ttCropChrome?: boolean }).ttCropChrome)
+  }
+
+  function syncCropFrameToWorkspace() {
+    const session = cropSession
+    if (!session?.active) return
+    workspace.setCropFrame({
+      left: session.frameLeft,
+      top: session.frameTop,
+      width: session.frameW,
+      height: session.frameH,
+    })
+    workspace.updateMeta({ width: session.outputW, height: session.outputH })
+    workspace.setCropIsFree(!session.sizeLocked)
+  }
+
+  function clampCropFrame(
+    _left: number,
+    _top: number,
+    width: number,
+    height: number,
+    aspect: number | null,
+  ) {
+    // Selection owns the canvas — do not clamp to the current canvas size
+    // (that would freeze free-crop resize at the previous frame).
+    const maxEdge = 16384
+    let w = Math.max(8, Math.round(width))
+    let h = Math.max(8, Math.round(height))
+    if (aspect && aspect > 0) {
+      if (w / h > aspect) w = Math.max(8, Math.round(h * aspect))
+      else h = Math.max(8, Math.round(w / aspect))
+    }
+    w = Math.min(w, maxEdge)
+    h = Math.min(h, maxEdge)
+    if (aspect && aspect > 0) {
+      if (w / aspect > h) w = Math.max(8, Math.round(h * aspect))
+      else h = Math.max(8, Math.round(w / aspect))
+      w = Math.min(w, maxEdge)
+      h = Math.min(h, maxEdge)
+    }
+    return { left: 0, top: 0, width: w, height: h }
+  }
+
+  function fitAspectInSource(srcW: number, srcH: number, ratio: number) {
+    let width = srcW
+    let height = width / ratio
+    if (height > srcH) {
+      height = srcH
+      width = height * ratio
+    }
+    width = Math.max(1, Math.round(width))
+    height = Math.max(1, Math.round(height))
+    return {
+      left: Math.round((srcW - width) / 2),
+      top: Math.round((srcH - height) / 2),
+      width,
+      height,
+    }
+  }
+
+  function coverImageToFrame(
+    img: FabricImage,
+    frameLeft: number,
+    frameTop: number,
+    frameW: number,
+    frameH: number,
+  ) {
+    const iw = Math.max(1, img.width || 1)
+    const ih = Math.max(1, img.height || 1)
+    const scale = Math.max(frameW / iw, frameH / ih)
+    img.set({
+      originX: 'center',
+      originY: 'center',
+      left: frameLeft + frameW / 2,
+      top: frameTop + frameH / 2,
+      scaleX: scale,
+      scaleY: scale,
+    })
+  }
+
+  function minCoverScale(img: FabricImage, frameW: number, frameH: number) {
+    const sx = Math.max(1e-6, Math.abs(img.scaleX || 1))
+    const sy = Math.max(1e-6, Math.abs(img.scaleY || 1))
+    img.setCoords()
+    const bound = img.getBoundingRect()
+    const unitW = Math.max(1e-6, bound.width / sx)
+    const unitH = Math.max(1e-6, bound.height / sy)
+    return Math.max(frameW / unitW, frameH / unitH)
+  }
+
+  /** ~12px on screen → document space; live snap while dragging. */
+  function cropSnapThreshold() {
+    return Math.max(4, 12 / Math.max(workspace.zoom, 0.05))
+  }
+
+  type CropConstrainOpts = {
+    scale?: boolean
+    snap?: boolean
+    /**
+     * Handle being dragged (e.g. "w", "ne"). Selection is screen-centered, so
+     * resize moves both edges — we pin the opposite image edge. Soft dual-edge
+     * centering MUST NOT run on an anchored axis or it undoes that pan (the
+     * "drag left handle → image moves right" regression).
+     */
+    anchor?: string
+  }
+
+  /** Opposite edge to keep pinned for a given handle letter. */
+  function anchorPrefer(
+    anchor: string | undefined,
+    axis: 'x' | 'y',
+  ): 'start' | 'end' | null {
+    if (!anchor) return null
+    if (axis === 'x') {
+      if (anchor.includes('w')) return 'end' // left handle → pin right
+      if (anchor.includes('e')) return 'start' // right handle → pin left
+      return null
+    }
+    if (anchor.includes('n')) return 'end' // top handle → pin bottom
+    if (anchor.includes('s')) return 'start' // bottom handle → pin top
+    return null
+  }
+
+  function constrainCropImage(img: FabricImage, opts?: CropConstrainOpts) {
+    const session = cropSession
+    if (!session?.active) return
+    const { frameLeft, frameTop, frameW, frameH } = session
+    const snap = opts?.snap === false ? 0 : cropSnapThreshold()
+    const preferX = anchorPrefer(opts?.anchor, 'x')
+    const preferY = anchorPrefer(opts?.anchor, 'y')
+
+    if (opts?.scale !== false) {
+      const minScale = minCoverScale(img, frameW, frameH)
+      const sx = img.scaleX || 1
+      const sy = img.scaleY || 1
+      const absX = Math.abs(sx)
+      const absY = Math.abs(sy)
+      let next = Math.max(minScale, absX, absY)
+      // Live snap to exact cover so both edges can flush together.
+      // Skip while a handle anchors an axis — cover-snap recenters and fights the pin.
+      if (snap > 0 && !preferX && !preferY && next > minScale) {
+        const ratio = next / Math.max(minScale, 1e-6)
+        if (Math.abs(ratio - 1) <= 0.04) next = minScale
+      }
+      if (Math.abs(absX - next) > 1e-6 || Math.abs(absY - next) > 1e-6) {
+        img.set({
+          originX: 'center',
+          originY: 'center',
+          scaleX: (sx < 0 ? -1 : 1) * next,
+          scaleY: (sy < 0 ? -1 : 1) * next,
+        })
+      }
+    }
+
+    img.setCoords()
+    const alignAxis = (
+      start: number,
+      size: number,
+      frameStart: number,
+      frameSize: number,
+      prefer: 'start' | 'end' | null,
+    ) => {
+      const distStart = frameStart - start
+      const distEnd = start + size - (frameStart + frameSize)
+      if (size < frameSize - 0.5) {
+        return frameStart + frameSize / 2 - (start + size / 2)
+      }
+      // Hard cover clamp always.
+      if (distStart < 0) return distStart
+      if (distEnd < 0) return -distEnd
+
+      if (snap <= 0) return 0
+
+      // Anchored resize: only soft-snap the pinned opposite edge — never center
+      // and never soft-snap the dragged side (that reverses the intended pan).
+      if (prefer === 'end') {
+        return distEnd <= snap ? -distEnd : 0
+      }
+      if (prefer === 'start') {
+        return distStart <= snap ? distStart : 0
+      }
+
+      // Free pan / no handle: dual-edge → center; else soft-snap either side.
+      if (distStart <= snap && distEnd <= snap) {
+        return frameStart + frameSize / 2 - (start + size / 2)
+      }
+      if (distStart <= snap) return distStart
+      if (distEnd <= snap) return -distEnd
+      return 0
+    }
+
+    const clampOnce = () => {
+      const b = img.getBoundingRect()
+      const dx = alignAxis(b.left, b.width, frameLeft, frameW, preferX)
+      const dy = alignAxis(b.top, b.height, frameTop, frameH, preferY)
+      if (!dx && !dy) return false
+      img.set({ left: (img.left || 0) + dx, top: (img.top || 0) + dy })
+      img.setCoords()
+      return true
+    }
+    if (clampOnce()) clampOnce()
+    syncCropSnapEdges()
+  }
+
+  /** Highlight selection edges that are flush / within the live snap zone. */
+  function syncCropSnapEdges() {
+    const img = getMainImage()
+    const session = cropSession
+    if (!img || !session?.active) {
+      workspace.setCropSnapEdges({})
+      return
+    }
+    img.setCoords()
+    const b = img.getBoundingRect()
+    const tol = cropSnapThreshold()
+    const distL = session.frameLeft - b.left
+    const distR = b.left + b.width - (session.frameLeft + session.frameW)
+    const distT = session.frameTop - b.top
+    const distB = b.top + b.height - (session.frameTop + session.frameH)
+    workspace.setCropSnapEdges({
+      left: distL >= -0.5 && distL <= tol,
+      right: distR >= -0.5 && distR <= tol,
+      top: distT >= -0.5 && distT <= tol,
+      bottom: distB >= -0.5 && distB <= tol,
+    })
+  }
+
+  /**
+   * Live size snap while resizing. Prefer current image display size when it
+   * clearly overhangs the frame; also snap to original source size.
+   */
+  function snapCropFrameSize(width: number, height: number, aspect: number | null) {
+    const img = getMainImage()
+    const session = cropSession
+    if (!img || !session?.active) return { width, height }
+
+    const snap = cropSnapThreshold()
+    img.setCoords()
+    const bound = img.getBoundingRect()
+    const targets: { w: number; h: number }[] = []
+    // Only snap to display size when image overhangs — avoids sticky cover-fit.
+    if (bound.width > session.frameW + snap || bound.height > session.frameH + snap) {
+      targets.push({ w: bound.width, h: bound.height })
+    }
+    targets.push({ w: session.sourceW, h: session.sourceH })
+
+    let w = width
+    let h = height
+
+    if (aspect && aspect > 0) {
+      for (const t of targets) {
+        const fitted = fitAspectInSource(t.w, t.h, aspect)
+        if (
+          Math.abs(w - fitted.width) <= snap &&
+          Math.abs(h - fitted.height) <= snap
+        ) {
+          return { width: fitted.width, height: fitted.height }
+        }
+        if (Math.abs(w - t.w) <= snap) {
+          w = Math.round(t.w)
+          h = Math.max(8, Math.round(w / aspect))
+          return { width: w, height: h }
+        }
+        if (Math.abs(h - t.h) <= snap) {
+          h = Math.round(t.h)
+          w = Math.max(8, Math.round(h * aspect))
+          return { width: w, height: h }
+        }
+      }
+      return { width: w, height: h }
+    }
+
+    for (const t of targets) {
+      if (Math.abs(w - t.w) <= snap) w = Math.round(t.w)
+      if (Math.abs(h - t.h) <= snap) h = Math.round(t.h)
+    }
+    return { width: w, height: h }
+  }
+
+  function enableCropImage(img: FabricImage) {
+    // Drag to pan the image under the selection; scale via Ctrl+wheel.
+    img.set({
+      selectable: true,
+      evented: true,
+      hasControls: false,
+      hasBorders: false,
+      lockRotation: true,
+      lockScalingFlip: true,
+      objectCaching: false,
+    })
+  }
+
+  function lockMainImage(img: FabricImage) {
+    img.set({
+      selectable: false,
+      evented: false,
+      hasControls: false,
+      hasBorders: false,
+      lockRotation: false,
+    })
+  }
+
+  function syncCropImageZoom() {
+    const img = getMainImage()
+    const session = cropSession
+    if (!img || !session?.active) return
+    const min = minCoverScale(img, session.frameW, session.frameH)
+    const cur = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
+    workspace.setCropImageZoom(cur / Math.max(min, 1e-6))
+  }
+
+  function afterCropImageTransform(opts?: { scale?: boolean; snap?: boolean }) {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    if (!canvas || !img || !isCropping()) return
+    // Default: live edge snap while panning/zooming the image.
+    constrainCropImage(img, { scale: opts?.scale, snap: opts?.snap !== false })
+    expandPasteboardIfNeeded()
+    syncCropImageZoom()
+    syncCropSnapEdges()
+    canvas.requestRenderAll()
+  }
+
+  function snapCropImageToFrame() {
+    afterCropImageTransform({ scale: true, snap: true })
+  }
+
+  /** Grow the pasteboard when the image would otherwise clip outside it. */
+  function expandPasteboardIfNeeded() {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return
+    img.setCoords()
+    const b = img.getBoundingRect()
+    const margin = 8
+    if (
+      b.left >= margin &&
+      b.top >= margin &&
+      b.left + b.width <= canvas.getWidth() - margin &&
+      b.top + b.height <= canvas.getHeight() - margin
+    ) {
+      return
+    }
+    layoutCropStage({ preserveImage: true })
+  }
+
+  function clearCropChrome() {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    canvas
+      .getObjects()
+      .slice()
+      .forEach((obj) => {
+        if (isCropChrome(obj)) canvas.remove(obj)
+      })
+  }
+
+  function rebuildCropChrome() {
+    // Selection chrome is a DOM overlay on CanvasStage (not Fabric).
+    clearCropChrome()
+    canvasRef.value?.requestRenderAll()
+  }
+
+  /**
+   * Layout box (DOM) === selection; Fabric pasteboard is only large enough to
+   * show the current image overflow outside the hole (dimmed by the overlay).
+   */
+  function layoutCropStage(opts?: {
+    preserveImage?: boolean
+    preserveFrame?: boolean
+    constrain?: CropConstrainOpts
+  }) {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return
+
+    const frameW = Math.max(1, Math.round(session.frameW))
+    const frameH = Math.max(1, Math.round(session.frameH))
+    const shouldCover = !opts?.preserveImage
+    // During handle resize, caller applies anchor pan after layout — only hard-clamp here.
+    const constrainOpts: CropConstrainOpts = opts?.constrain ?? { snap: true }
+
+    const prevCx = session.frameLeft + session.frameW / 2
+    const prevCy = session.frameTop + session.frameH / 2
+    const relLeft = (img.left || 0) - prevCx
+    const relTop = (img.top || 0) - prevCy
+    const savedScaleX = img.scaleX || 1
+    const savedScaleY = img.scaleY || 1
+    const savedAngle = img.angle || 0
+    const savedFlipX = Boolean(img.flipX)
+    const savedFlipY = Boolean(img.flipY)
+
+    // Place image against a virtual frame at (0,0) to measure required pasteboard.
+    session.frameLeft = 0
+    session.frameTop = 0
+    session.frameW = frameW
+    session.frameH = frameH
+
+    if (shouldCover) {
+      coverImageToFrame(img, 0, 0, frameW, frameH)
+    } else {
+      img.set({
+        originX: 'center',
+        originY: 'center',
+        left: frameW / 2 + relLeft,
+        top: frameH / 2 + relTop,
+        scaleX: savedScaleX,
+        scaleY: savedScaleY,
+        angle: savedAngle,
+        flipX: savedFlipX,
+        flipY: savedFlipY,
+      })
+      constrainCropImage(img, constrainOpts)
+    }
+
+    img.setCoords()
+    const bound = img.getBoundingRect()
+    const pad = Math.max(40, Math.round(Math.min(frameW, frameH) * 0.12))
+    const unionL = Math.min(0, bound.left)
+    const unionT = Math.min(0, bound.top)
+    const unionR = Math.max(frameW, bound.left + bound.width)
+    const unionB = Math.max(frameH, bound.top + bound.height)
+    const displayW = Math.max(frameW, Math.ceil(unionR - unionL + pad * 2))
+    const displayH = Math.max(frameH, Math.ceil(unionB - unionT + pad * 2))
+    const frameLeft = Math.round((displayW - frameW) / 2)
+    const frameTop = Math.round((displayH - frameH) / 2)
+
+    syncDocumentSize(displayW, displayH)
+    session.frameLeft = frameLeft
+    session.frameTop = frameTop
+    session.frameW = frameW
+    session.frameH = frameH
+
+    img.set({
+      left: (img.left || 0) + frameLeft,
+      top: (img.top || 0) + frameTop,
+    })
+    constrainCropImage(img, constrainOpts)
+
+    enableCropImage(img)
+    canvas.skipTargetFind = false
+    canvas.setActiveObject(img)
+    workspace.setCropStyle(cropShape, cropCornerRadius)
+    syncCropFrameToWorkspace()
+    syncCropImageZoom()
+    rebuildCropChrome()
+    canvas.requestRenderAll()
+  }
+
+  function resolveCropFrame(opts?: StartCropOptions) {
+    const baseW = cropSession?.sourceW || canvasRef.value?.getWidth() || workspace.canvasWidth || 1
+    const baseH = cropSession?.sourceH || canvasRef.value?.getHeight() || workspace.canvasHeight || 1
+
+    if (opts?.width && opts?.height) {
+      const width = Math.max(1, Math.round(opts.width))
+      const height = Math.max(1, Math.round(opts.height))
+      return {
+        left: 0,
+        top: 0,
+        width,
+        height,
+        outputW: width,
+        outputH: height,
+        aspect: width / height,
+        sizeLocked: true,
+        fixedOutput: true,
+      }
+    }
+
+    const ratio = opts?.ratio
+    if (ratio && ratio > 0) {
+      const fitted = fitAspectInSource(baseW, baseH, ratio)
+      return {
+        ...fitted,
+        outputW: fitted.width,
+        outputH: fitted.height,
+        aspect: ratio,
+        sizeLocked: true,
+        fixedOutput: false,
+      }
+    }
+
+    return {
+      left: 0,
+      top: 0,
+      width: Math.max(1, Math.round(baseW)),
+      height: Math.max(1, Math.round(baseH)),
+      outputW: Math.max(1, Math.round(baseW)),
+      outputH: Math.max(1, Math.round(baseH)),
+      aspect: null as number | null,
+      sizeLocked: false,
+      fixedOutput: false,
+    }
+  }
 
   function getMainImage() {
     const canvas = canvasRef.value
@@ -78,9 +722,24 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     brush.width = editor.brushWidth
     canvas.freeDrawingBrush = brush
 
-    canvas.on('object:modified', () => {
+    canvas.on('object:modified', (opt) => {
+      if (isCropping() && opt.target && (opt.target as FabricObject & { ttMain?: boolean }).ttMain) {
+        afterCropImageTransform({ scale: true })
+      }
       history.push()
       workspace.markDirty()
+    })
+    canvas.on('object:moving', (opt) => {
+      if (!isCropping() || !opt.target) return
+      if ((opt.target as FabricObject & { ttMain?: boolean }).ttMain) {
+        afterCropImageTransform({ scale: false })
+      }
+    })
+    canvas.on('object:scaling', (opt) => {
+      if (!isCropping() || !opt.target) return
+      if ((opt.target as FabricObject & { ttMain?: boolean }).ttMain) {
+        afterCropImageTransform({ scale: true })
+      }
     })
     canvas.on('path:created', () => {
       history.push()
@@ -90,9 +749,34 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     window.addEventListener('resize', onViewportResize)
   }
 
-  function onViewportResize() {
+  function observeStageSize() {
+    stageResizeObserver?.disconnect()
+    stageResizeObserver = null
+    const box = containerRef.value
+    if (!box || typeof ResizeObserver === 'undefined') return
+    stageResizeObserver = new ResizeObserver(() => onViewportResize())
+    stageResizeObserver.observe(box)
+  }
+
+  /** Refit the stage view after layout settles (does not reset crop image pan/zoom). */
+  function scheduleFitToView() {
     if (!workspace.hasImage) return
-    fitToView()
+    const token = ++fitScheduleToken
+    if (stageResizeRaf) cancelAnimationFrame(stageResizeRaf)
+    void nextTick(() => {
+      if (token !== fitScheduleToken) return
+      stageResizeRaf = requestAnimationFrame(() => {
+        stageResizeRaf = requestAnimationFrame(() => {
+          stageResizeRaf = 0
+          if (token !== fitScheduleToken) return
+          fitViewToStage()
+        })
+      })
+    })
+  }
+
+  function onViewportResize() {
+    scheduleFitToView()
   }
 
   function syncDocumentSize(width: number, height: number) {
@@ -105,19 +789,22 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   function setInteractive(enabled: boolean) {
     const canvas = canvasRef.value
     if (!canvas) return
-    canvas.selection = enabled
+    canvas.selection = enabled && !isCropping()
     canvas.skipTargetFind = !enabled
     canvas.getObjects().forEach((obj) => {
-      const isMain = (obj as FabricObject & { ttMain?: boolean }).ttMain
-      if (isMain) {
-        // Document bitmap stays locked; editing happens with overlays/tools.
+      if (isCropChrome(obj)) {
         obj.selectable = false
         obj.evented = false
-        obj.hasControls = false
         return
       }
-      obj.selectable = enabled
-      obj.evented = enabled
+      const isMain = (obj as FabricObject & { ttMain?: boolean }).ttMain
+      if (isMain) {
+        if (isCropping()) enableCropImage(obj as FabricImage)
+        else lockMainImage(obj as FabricImage)
+        return
+      }
+      obj.selectable = enabled && !isCropping()
+      obj.evented = enabled && !isCropping()
     })
     if (!enabled) {
       canvas.isDrawingMode = false
@@ -130,7 +817,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     if (!canvas) return
     canvas.clear()
-    cropRect = null
+    cropSession = null
+    workspace.setCropping(false)
+    canvas.clipPath = undefined
     canvas.setViewportTransform([1, 0, 0, 1, 0, 0])
     const img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
     const width = img.width || 1
@@ -155,20 +844,89 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     history.push()
   }
 
-  function fitToView() {
+  /** Scale the selection/document view to the stage (crop frame stays fixed on screen). */
+  function fitViewToStage() {
     const box = containerRef.value
-    const width = workspace.canvasWidth || canvasRef.value?.getWidth() || 0
-    const height = workspace.canvasHeight || canvasRef.value?.getHeight() || 0
+    const cropping = isCropping() && cropSession
+    const width =
+      (cropping && cropSession?.frameW) ||
+      workspace.canvasWidth ||
+      canvasRef.value?.getWidth() ||
+      0
+    const height =
+      (cropping && cropSession?.frameH) ||
+      workspace.canvasHeight ||
+      canvasRef.value?.getHeight() ||
+      0
     if (!box || !width || !height) return
     const pad = 72
     const availW = Math.max(120, box.clientWidth - pad)
     const availH = Math.max(120, box.clientHeight - pad)
-    const scale = Math.min(availW / width, availH / height, 1)
-    workspace.setZoom(scale, 'fit')
+    // Crop selection stays visually centered and ~75% of the viewport.
+    const fill = cropping ? 0.75 : 1
+    const scale = Math.min((availW * fill) / width, (availH * fill) / height, cropping ? 8 : 1)
+    workspace.setZoom(Math.min(8, Math.max(0.05, scale)), 'fit')
+    // Always bump so CanvasStage recenters even when zoom value is unchanged.
+    workspace.bumpFitLayout()
     canvasRef.value?.requestRenderAll()
   }
 
+  /** Public fit: while cropping, reset the image to cover the selection; otherwise fit the view. */
+  function fitToView() {
+    if (isCropping() && cropSession) {
+      const img = getMainImage()
+      if (img) {
+        coverImageToFrame(
+          img,
+          cropSession.frameLeft,
+          cropSession.frameTop,
+          cropSession.frameW,
+          cropSession.frameH,
+        )
+        afterCropImageTransform({ scale: true })
+      }
+      fitViewToStage()
+      return
+    }
+    fitViewToStage()
+  }
+
+  function setCropImageZoomRatio(ratio: number) {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return
+    const min = minCoverScale(img, session.frameW, session.frameH)
+    const target = Math.max(min * 0.05, min * Math.min(8, Math.max(0.05, ratio)))
+    const sx = img.scaleX || 1
+    const sy = img.scaleY || 1
+    const cur = Math.max(Math.abs(sx), Math.abs(sy))
+    const factor = target / Math.max(cur, 1e-6)
+    if (Math.abs(factor - 1) < 1e-6) {
+      syncCropImageZoom()
+      return
+    }
+    const cx = session.frameLeft + session.frameW / 2
+    const cy = session.frameTop + session.frameH / 2
+    const left = img.left || 0
+    const top = img.top || 0
+    img.set({
+      originX: 'center',
+      originY: 'center',
+      scaleX: (sx < 0 ? -1 : 1) * target,
+      scaleY: (sy < 0 ? -1 : 1) * target,
+      left: cx + (left - cx) * factor,
+      top: cy + (top - cy) * factor,
+    })
+    afterCropImageTransform({ scale: true })
+  }
+
   function setZoom(zoom: number, _center = true) {
+    // During crop, zoom controls the image under a fixed selection — not the view scale.
+    if (isCropping()) {
+      setCropImageZoomRatio(zoom)
+      return
+    }
     const z = Math.min(8, Math.max(0.05, zoom))
     workspace.setZoom(z, 'viewport')
     canvasRef.value?.requestRenderAll()
@@ -183,7 +941,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.freeDrawingBrush.color = editor.brushColor
       canvas.freeDrawingBrush.width = editor.brushWidth
     }
-    if (tool !== 'crop') cancelCrop()
+    if (tool !== 'adjust') cancelCrop()
   }
 
   function flip(axis: 'x' | 'y') {
@@ -192,8 +950,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!img || !canvas) return
     if (axis === 'x') img.set('flipX', !img.flipX)
     else img.set('flipY', !img.flipY)
-    img.set({ left: 0, top: 0, originX: 'left', originY: 'top' })
-    canvas.requestRenderAll()
+    if (isCropping() && cropSession) {
+      img.set({
+        originX: 'center',
+        originY: 'center',
+        left: cropSession.frameLeft + cropSession.frameW / 2,
+        top: cropSession.frameTop + cropSession.frameH / 2,
+      })
+      afterCropImageTransform()
+    } else {
+      img.set({ left: 0, top: 0, originX: 'left', originY: 'top' })
+      canvas.requestRenderAll()
+    }
     history.push()
     workspace.markDirty()
   }
@@ -222,14 +990,23 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const img = getMainImage()
     const canvas = canvasRef.value
     if (!img || !canvas) return
+    const centerX =
+      isCropping() && cropSession
+        ? cropSession.frameLeft + cropSession.frameW / 2
+        : canvas.getWidth() / 2
+    const centerY =
+      isCropping() && cropSession
+        ? cropSession.frameTop + cropSession.frameH / 2
+        : canvas.getHeight() / 2
     img.set({
       originX: 'center',
       originY: 'center',
-      left: canvas.getWidth() / 2,
-      top: canvas.getHeight() / 2,
+      left: centerX,
+      top: centerY,
     })
     img.rotate((img.angle || 0) + deg)
-    fitMainToDocument()
+    if (isCropping()) afterCropImageTransform()
+    else fitMainToDocument()
     history.push()
     workspace.markDirty()
   }
@@ -238,14 +1015,23 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const img = getMainImage()
     const canvas = canvasRef.value
     if (!img || !canvas) return
+    const centerX =
+      isCropping() && cropSession
+        ? cropSession.frameLeft + cropSession.frameW / 2
+        : canvas.getWidth() / 2
+    const centerY =
+      isCropping() && cropSession
+        ? cropSession.frameTop + cropSession.frameH / 2
+        : canvas.getHeight() / 2
     img.set({
       originX: 'center',
       originY: 'center',
-      left: canvas.getWidth() / 2,
-      top: canvas.getHeight() / 2,
+      left: centerX,
+      top: centerY,
       angle: deg,
     })
-    fitMainToDocument()
+    if (isCropping()) afterCropImageTransform()
+    else fitMainToDocument()
     history.push()
     workspace.markDirty()
   }
@@ -286,53 +1072,146 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.updateMeta({ width: Math.round(w), height: Math.round(h) })
   }
 
-  function startCrop() {
+  function startCrop(opts?: StartCropOptions) {
     const canvas = canvasRef.value
-    if (!canvas) return
-    cancelCrop()
-    const cw = canvas.getWidth()
-    const ch = canvas.getHeight()
-    cropRect = new Rect({
-      left: cw * 0.1,
-      top: ch * 0.1,
-      width: cw * 0.8,
-      height: ch * 0.8,
-      fill: 'rgba(0,82,217,0.15)',
-      stroke: '#0052d9',
-      strokeWidth: 1 / Math.max(workspace.zoom, 0.01),
-      cornerColor: '#0052d9',
-      transparentCorners: false,
-      objectCaching: false,
+    const img = getMainImage()
+    if (!canvas || !img) return
+
+    cropShape = opts?.shape ?? (isCropping() ? cropShape : 'rect')
+    if (typeof opts?.cornerRadius === 'number' && Number.isFinite(opts.cornerRadius)) {
+      cropCornerRadius = Math.max(0, opts.cornerRadius)
+    }
+
+    if (!cropSession?.active) {
+      cropSession = {
+        active: true,
+        sourceW: Math.max(1, Math.round(canvas.getWidth())),
+        sourceH: Math.max(1, Math.round(canvas.getHeight())),
+        image: snapshotMainImage(img),
+        frameW: 1,
+        frameH: 1,
+        frameLeft: 0,
+        frameTop: 0,
+        outputW: 1,
+        outputH: 1,
+        aspect: null,
+        fixedOutput: false,
+        sizeLocked: false,
+      }
+    }
+
+    const preserveImage =
+      Boolean(opts?.preserveImage) && !opts?.width && !opts?.height && opts?.ratio == null
+    const frame = resolveCropFrame(opts)
+    if (!preserveImage) {
+      cropSession.frameLeft = frame.left
+      cropSession.frameTop = frame.top
+      cropSession.frameW = frame.width
+      cropSession.frameH = frame.height
+      cropSession.outputW = frame.outputW
+      cropSession.outputH = frame.outputH
+      cropSession.aspect = frame.aspect
+      cropSession.fixedOutput = frame.fixedOutput
+      cropSession.sizeLocked = frame.sizeLocked
+    }
+
+    workspace.setCropping(true)
+    canvas.selection = false
+    canvas.isDrawingMode = false
+    canvas.clipPath = undefined
+    canvas.getObjects().forEach((obj) => {
+      if ((obj as FabricObject & { ttMain?: boolean }).ttMain) return
+      if (isCropChrome(obj)) return
+      obj.selectable = false
+      obj.evented = false
     })
-    ;(cropRect as FabricObject & { ttCrop?: boolean }).ttCrop = true
-    canvas.add(cropRect)
-    canvas.setActiveObject(cropRect)
-    canvas.requestRenderAll()
+
+    layoutCropStage({ preserveImage })
+    // Fit the selection view to the stage; keep image pan/zoom from layoutCropStage.
+    fitViewToStage()
+    scheduleFitToView()
+  }
+
+  function setCropCornerRadius(radius: number) {
+    cropCornerRadius = Math.max(0, radius)
+    workspace.setCropStyle(cropShape, cropCornerRadius)
+    if (!isCropping()) return
+    rebuildCropChrome()
   }
 
   async function applyCrop() {
     const canvas = canvasRef.value
     const img = getMainImage()
-    if (!canvas || !img || !cropRect) return
-    const left = Math.max(0, cropRect.left || 0)
-    const top = Math.max(0, cropRect.top || 0)
-    const width = Math.max(1, cropRect.getScaledWidth())
-    const height = Math.max(1, cropRect.getScaledHeight())
-    img.set({
-      cropX: left,
-      cropY: top,
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return
+
+    const width = Math.max(1, Math.round(session.frameW))
+    const height = Math.max(1, Math.round(session.frameH))
+    const left = session.frameLeft
+    const top = session.frameTop
+    const outW = Math.max(1, Math.round(session.outputW))
+    const outH = Math.max(1, Math.round(session.outputH))
+    const shape = cropShape
+    const radius = Math.min(cropCornerRadius, width / 2, height / 2)
+
+    clearCropChrome()
+    canvas.clipPath = undefined
+    canvas.discardActiveObject()
+    canvas.requestRenderAll()
+
+    let dataUrl = canvas.toDataURL({
+      format: 'png',
+      multiplier: 1,
+      left,
+      top,
       width,
       height,
-      left: 0,
-      top: 0,
+    })
+
+    if (shape !== 'rect') {
+      dataUrl = await maskDataUrl(dataUrl, width, height, shape, radius)
+    }
+
+    // Size presets: scale the selected region to the target output size.
+    if (outW !== width || outH !== height) {
+      dataUrl = await new Promise<string>((resolve, reject) => {
+        const image = new Image()
+        image.onload = () => {
+          const off = document.createElement('canvas')
+          off.width = outW
+          off.height = outH
+          const ctx = off.getContext('2d')
+          if (!ctx) {
+            reject(new Error('2d context unavailable'))
+            return
+          }
+          ctx.drawImage(image, 0, 0, outW, outH)
+          resolve(off.toDataURL('image/png'))
+        }
+        image.onerror = () => reject(new Error('failed to scale crop'))
+        image.src = dataUrl
+      })
+    }
+
+    const next = await FabricImage.fromURL(dataUrl)
+    ;(next as FabricObject & { ttMain?: boolean }).ttMain = true
+    lockMainImage(next)
+    next.set({
       originX: 'left',
       originY: 'top',
+      left: 0,
+      top: 0,
       scaleX: 1,
       scaleY: 1,
     })
-    cancelCrop()
-    syncDocumentSize(width, height)
-    workspace.updateMeta({ width: Math.round(width), height: Math.round(height) })
+
+    canvas.getObjects().slice().forEach((obj) => canvas.remove(obj))
+    cropSession = null
+    canvas.clipPath = undefined
+    syncDocumentSize(outW, outH)
+    canvas.add(next)
+    canvas.sendObjectToBack(next)
+    workspace.updateMeta({ width: outW, height: outH })
     fitToView()
     history.push()
     workspace.markDirty()
@@ -340,10 +1219,270 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   function cancelCrop() {
     const canvas = canvasRef.value
-    if (!canvas || !cropRect) return
-    canvas.remove(cropRect)
-    cropRect = null
+    const img = getMainImage()
+    const session = cropSession
+    if (!canvas || !session?.active) {
+      cropSession = null
+      workspace.setCropping(false)
+      clearCropChrome()
+      if (canvas) canvas.clipPath = undefined
+      return
+    }
+
+    clearCropChrome()
+    cropSession = null
+    workspace.setCropping(false)
+    canvas.clipPath = undefined
+    syncDocumentSize(session.sourceW, session.sourceH)
+    workspace.updateMeta({ width: session.sourceW, height: session.sourceH })
+
+    if (img) {
+      const snap = session.image
+      img.set({
+        left: snap.left,
+        top: snap.top,
+        scaleX: snap.scaleX,
+        scaleY: snap.scaleY,
+        angle: snap.angle,
+        flipX: snap.flipX,
+        flipY: snap.flipY,
+        originX: snap.originX as 'left' | 'center' | 'right',
+        originY: snap.originY as 'top' | 'center' | 'bottom',
+        cropX: snap.cropX,
+        cropY: snap.cropY,
+        width: snap.width,
+        height: snap.height,
+      })
+      lockMainImage(img)
+    }
+
+    canvas.discardActiveObject()
+    setInteractive(workspace.mode === 'edit')
+    fitToView()
+    scheduleFitToView()
     canvas.requestRenderAll()
+  }
+
+  function panMainImageBy(dx: number, dy: number) {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    if (!canvas || !img || !isCropping()) return
+    if (!dx && !dy) return
+    img.set({
+      left: (img.left || 0) + dx,
+      top: (img.top || 0) + dy,
+    })
+    afterCropImageTransform({ scale: false })
+  }
+
+  function scaleMainImageBy(factor: number) {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return
+    const safe = Math.min(8, Math.max(0.05, factor))
+    if (Math.abs(safe - 1) < 1e-6) return
+    const cx = session.frameLeft + session.frameW / 2
+    const cy = session.frameTop + session.frameH / 2
+    const left = img.left || 0
+    const top = img.top || 0
+    img.set({
+      originX: 'center',
+      originY: 'center',
+      scaleX: (img.scaleX || 1) * safe,
+      scaleY: (img.scaleY || 1) * safe,
+      left: cx + (left - cx) * safe,
+      top: cy + (top - cy) * safe,
+    })
+    afterCropImageTransform({ scale: true })
+  }
+
+  /**
+   * Handle drag: keep the image & pasteboard frozen; move only the selection
+   * with the opposite edge pinned in pasteboard space. (Panning the image here
+   * made overflow follow the crop — the prior failed fix.)
+   */
+  function applyAnchoredFrameResize(
+    width: number,
+    height: number,
+    anchor: string,
+    aspect: number | null,
+  ) {
+    const session = cropSession
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    if (!session?.active || !canvas) return
+
+    const oldL = session.frameLeft
+    const oldT = session.frameTop
+    const oldW = session.frameW
+    const oldH = session.frameH
+    const oldRight = oldL + oldW
+    const oldBottom = oldT + oldH
+    const oldCx = oldL + oldW / 2
+    const oldCy = oldT + oldH / 2
+
+    let w = width
+    let h = height
+    if (aspect && aspect > 0) {
+      if (anchor === 'e' || anchor === 'w') h = Math.max(8, Math.round(w / aspect))
+      else if (anchor === 'n' || anchor === 's') w = Math.max(8, Math.round(h * aspect))
+      else if (Math.abs(w / Math.max(h, 1) - aspect) > Math.abs(oldW / Math.max(oldH, 1) - aspect)) {
+        // Corner: drive from the dominant delta already baked into w/h by the caller.
+        if (Math.abs(w - oldW) >= Math.abs(h - oldH)) h = Math.max(8, Math.round(w / aspect))
+        else w = Math.max(8, Math.round(h * aspect))
+      }
+    }
+
+    const sized = snapCropFrameSize(w, h, aspect)
+    w = sized.width
+    h = sized.height
+    const clamped = clampCropFrame(0, 0, w, h, aspect)
+    w = clamped.width
+    h = clamped.height
+
+    let left = oldL
+    let top = oldT
+    if (anchor.includes('w')) left = oldRight - w
+    else if (anchor.includes('e')) left = oldL
+    else left = Math.round(oldCx - w / 2)
+
+    if (anchor.includes('n')) top = oldBottom - h
+    else if (anchor.includes('s')) top = oldT
+    else top = Math.round(oldCy - h / 2)
+
+    // Keep selection inside the current pasteboard (image stays put).
+    const maxW = canvas.getWidth()
+    const maxH = canvas.getHeight()
+    w = Math.min(w, maxW)
+    h = Math.min(h, maxH)
+    if (anchor.includes('w')) left = oldRight - w
+    if (anchor.includes('e')) left = Math.min(left, maxW - w)
+    if (anchor.includes('n')) top = oldBottom - h
+    if (anchor.includes('s')) top = Math.min(top, maxH - h)
+    left = Math.min(Math.max(0, left), Math.max(0, maxW - w))
+    top = Math.min(Math.max(0, top), Math.max(0, maxH - h))
+
+    // If clamping broke a pinned edge, restore the pin when possible.
+    if (anchor.includes('w') && oldRight <= maxW) left = Math.min(oldRight, maxW) - w
+    if (anchor.includes('n') && oldBottom <= maxH) top = Math.min(oldBottom, maxH) - h
+    left = Math.min(Math.max(0, left), Math.max(0, maxW - w))
+    top = Math.min(Math.max(0, top), Math.max(0, maxH - h))
+
+    session.frameLeft = Math.round(left)
+    session.frameTop = Math.round(top)
+    session.frameW = Math.round(w)
+    session.frameH = Math.round(h)
+    if (!session.fixedOutput || !session.sizeLocked) {
+      session.outputW = session.frameW
+      session.outputH = session.frameH
+      session.fixedOutput = false
+    }
+
+    syncCropFrameToWorkspace()
+    // Cover-clamp only (no soft dual-center) — do not pan the image for anchoring.
+    if (img) constrainCropImage(img, { scale: true, snap: false })
+    // Soft-snap edges for highlight: snap frame to image if close, still without
+    // inventing a center pan — adjust frame toward image edges instead.
+    snapFrameEdgesToImage(anchor)
+    syncCropSnapEdges()
+    canvas.requestRenderAll()
+  }
+
+  /** Pull frame edges onto nearby image edges (image stays fixed). */
+  function snapFrameEdgesToImage(anchor: string) {
+    const img = getMainImage()
+    const session = cropSession
+    if (!img || !session?.active) return
+    const snap = cropSnapThreshold()
+    img.setCoords()
+    const b = img.getBoundingRect()
+    let { frameLeft: left, frameTop: top, frameW: w, frameH: h } = session
+    const right = left + w
+    const bottom = top + h
+
+    // Dragged sides can snap to the image; pinned sides stay put.
+    if (anchor.includes('w') && Math.abs(left - b.left) <= snap) {
+      left = Math.round(b.left)
+      w = right - left
+    } else if (anchor.includes('e') && Math.abs(right - (b.left + b.width)) <= snap) {
+      w = Math.round(b.left + b.width - left)
+    }
+    if (anchor.includes('n') && Math.abs(top - b.top) <= snap) {
+      top = Math.round(b.top)
+      h = bottom - top
+    } else if (anchor.includes('s') && Math.abs(bottom - (b.top + b.height)) <= snap) {
+      h = Math.round(b.top + b.height - top)
+    }
+
+    if (w < 8 || h < 8) return
+    session.frameLeft = left
+    session.frameTop = top
+    session.frameW = w
+    session.frameH = h
+    if (!session.fixedOutput || !session.sizeLocked) {
+      session.outputW = w
+      session.outputH = h
+    }
+    syncCropFrameToWorkspace()
+  }
+
+  function setCropFrameBox(
+    box: { left: number; top: number; width: number; height: number },
+    opts?: { fromHandle?: boolean; relayout?: boolean; anchor?: string },
+  ) {
+    const session = cropSession
+    const canvas = canvasRef.value
+    if (!session?.active || !canvas) return
+
+    const oldW = session.frameW
+    const oldH = session.frameH
+    const sizeChanged =
+      Math.round(box.width) !== oldW || Math.round(box.height) !== oldH
+
+    // Size/ratio preset stays locked until a resize handle changes the size → free crop.
+    if (session.sizeLocked && sizeChanged && opts?.fromHandle) {
+      session.sizeLocked = false
+      session.aspect = null
+      session.fixedOutput = false
+    } else if (session.sizeLocked && sizeChanged && !opts?.fromHandle) {
+      box = { ...box, width: oldW, height: oldH }
+    }
+
+    const aspect = session.sizeLocked ? session.aspect : null
+    const anchor = opts?.fromHandle ? opts.anchor : undefined
+
+    // Handle drag: freeze image, pin opposite edge — no pasteboard rebuild.
+    if (opts?.fromHandle && anchor && opts?.relayout === false) {
+      applyAnchoredFrameResize(box.width, box.height, anchor, aspect)
+      return
+    }
+
+    const sized = opts?.fromHandle
+      ? snapCropFrameSize(box.width, box.height, aspect)
+      : { width: box.width, height: box.height }
+    const next = clampCropFrame(0, 0, sized.width, sized.height, aspect)
+    session.frameW = next.width
+    session.frameH = next.height
+    if (!session.fixedOutput || !session.sizeLocked) {
+      session.outputW = next.width
+      session.outputH = next.height
+      session.fixedOutput = false
+    }
+
+    layoutCropStage({ preserveImage: true })
+    if (opts?.relayout !== false) fitViewToStage()
+  }
+
+  /** After handle drag ends: recenter pasteboard around selection, keep image crop. */
+  function commitCropFrameBox(_anchor?: string) {
+    if (!isCropping() || !cropSession) return
+    void _anchor
+    layoutCropStage({
+      preserveImage: true,
+      constrain: { scale: true, snap: true },
+    })
+    fitViewToStage()
   }
 
   function addText() {
@@ -509,7 +1648,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const active = canvas.getActiveObjects()
     active.forEach((obj) => {
       if ((obj as FabricObject & { ttMain?: boolean }).ttMain) return
-      if ((obj as FabricObject & { ttCrop?: boolean }).ttCrop) return
       canvas.remove(obj)
     })
     canvas.discardActiveObject()
@@ -539,10 +1677,25 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   function dispose() {
     window.removeEventListener('resize', onViewportResize)
+    stageResizeObserver?.disconnect()
+    stageResizeObserver = null
+    if (stageResizeRaf) cancelAnimationFrame(stageResizeRaf)
+    stageResizeRaf = 0
     canvasRef.value?.dispose()
     canvasRef.value = null
-    cropRect = null
+    cropSession = null
+    workspace.setCropping(false)
   }
+
+  watch(containerRef, () => observeStageSize(), { immediate: true })
+
+  watch(
+    () => editor.activeTool,
+    () => {
+      // Right-rail panel toggles stage width; refit after layout settles.
+      scheduleFitToView()
+    },
+  )
 
   watch(
     () => [editor.activeTool, editor.drawMode, editor.brushColor, editor.brushWidth],
@@ -601,8 +1754,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     setAngle,
     resizeImage,
     startCrop,
+    setCropCornerRadius,
     applyCrop,
     cancelCrop,
+    isCropping,
+    panMainImageBy,
+    scaleMainImageBy,
+    setCropFrameBox,
+    commitCropFrameBox,
+    snapCropImageToFrame,
     addText,
     addShape,
     addIcon,

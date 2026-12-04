@@ -52,20 +52,26 @@ function clearAll() {
   <div class="tt-submenu">
     <div class="tt-submenu-section">
       <div class="tt-submenu-label">基础滤镜</div>
-      <div class="tt-filter-list">
-        <label class="tt-filter-item">
-          <span>灰度 Grayscale</span>
-          <t-switch :value="toggles.Grayscale" @change="(v) => onToggle('Grayscale', v)" />
-        </label>
-        <label class="tt-filter-item">
-          <span>反相 Invert</span>
-          <t-switch :value="toggles.Invert" @change="(v) => onToggle('Invert', v)" />
-        </label>
-        <label class="tt-filter-item">
-          <span>棕褐 Sepia</span>
-          <t-switch :value="toggles.Sepia" @change="(v) => onToggle('Sepia', v)" />
-        </label>
-      </div>
+      <t-list size="small">
+        <t-list-item>
+          灰度 Grayscale
+          <template #action>
+            <t-switch :value="toggles.Grayscale" @change="(v) => onToggle('Grayscale', v)" />
+          </template>
+        </t-list-item>
+        <t-list-item>
+          反相 Invert
+          <template #action>
+            <t-switch :value="toggles.Invert" @change="(v) => onToggle('Invert', v)" />
+          </template>
+        </t-list-item>
+        <t-list-item>
+          棕褐 Sepia
+          <template #action>
+            <t-switch :value="toggles.Sepia" @change="(v) => onToggle('Sepia', v)" />
+          </template>
+        </t-list-item>
+      </t-list>
     </div>
 
     <div class="tt-range-block">

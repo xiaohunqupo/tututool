@@ -236,6 +236,11 @@ function removeImage() {
 }
 
 function zoomBy(delta: number) {
+  // Crop mode: zoom the image under a fixed selection frame.
+  if (api.isCropping()) {
+    api.scaleMainImageBy(delta)
+    return
+  }
   api.setZoom(workspace.zoom * delta)
 }
 

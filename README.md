@@ -18,7 +18,7 @@
 ## Features
 
 - **Preview** — open, print, convert, compress, copy, delete, zoom, fullscreen
-- **Edit** — crop, flip, rotate, resize, draw, shapes, icons, text, mask, filters
+- **Edit** — adjust (crop / flip / rotate / resize), draw, shapes, icons, text, mask, filters
 - **History** — undo / redo, multi-format export (PNG / JPG / WebP)
 - **Theming** — light / dark, Chinese / English
 - **Embeddable** — Vue component or iframe

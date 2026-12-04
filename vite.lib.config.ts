@@ -55,8 +55,10 @@ export default defineConfig({
         'fabric',
         'tdesign-vue-next',
         'tdesign-icons-vue-next',
+        '@lucide/vue',
         /^tdesign-vue-next\//,
         /^tdesign-icons-vue-next\//,
+        /^@lucide\/vue\//,
       ],
       output: {
         assetFileNames: 'tututool.[ext]',
