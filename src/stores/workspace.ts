@@ -33,7 +33,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   )
   /** True when crop is free (not a locked size/ratio preset). */
   const cropIsFree = ref(true)
-  /** Image scale relative to cover-fit while cropping (1 = cover the selection). */
+  /** Absolute image scale while cropping (1 = 100% natural pixels). */
   const cropImageZoom = ref(1)
   /** Which selection edges are currently snapped to the image. */
   const cropSnapEdges = ref({ left: false, right: false, top: false, bottom: false })

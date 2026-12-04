@@ -272,6 +272,23 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
   }
 
+  /** Unscaled drawable size (Fabric width/height — what scaleX/Y multiply). */
+  function imageSourceSize(img: FabricImage) {
+    const el = img.getElement?.() as HTMLImageElement | HTMLCanvasElement | undefined
+    const fallbackW =
+      (el && 'naturalWidth' in el && el.naturalWidth) ||
+      (el && 'width' in el && Number(el.width)) ||
+      0
+    const fallbackH =
+      (el && 'naturalHeight' in el && el.naturalHeight) ||
+      (el && 'height' in el && Number(el.height)) ||
+      0
+    return {
+      width: Math.max(1, img.width || fallbackW || 1),
+      height: Math.max(1, img.height || fallbackH || 1),
+    }
+  }
+
   function coverImageToFrame(
     img: FabricImage,
     frameLeft: number,
@@ -279,8 +296,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     frameW: number,
     frameH: number,
   ) {
-    const iw = Math.max(1, img.width || 1)
-    const ih = Math.max(1, img.height || 1)
+    const { width: iw, height: ih } = imageSourceSize(img)
     const scale = Math.max(frameW / iw, frameH / ih)
     img.set({
       originX: 'center',
@@ -293,6 +309,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function minCoverScale(img: FabricImage, frameW: number, frameH: number) {
+    const { width: iw, height: ih } = imageSourceSize(img)
+    // Axis-aligned cover from drawable size. Rotated images use bounds fallback.
+    const angle = ((img.angle || 0) % 180 + 180) % 180
+    if (angle < 0.01 || Math.abs(angle - 180) < 0.01) {
+      return Math.max(frameW / iw, frameH / ih)
+    }
     const sx = Math.max(1e-6, Math.abs(img.scaleX || 1))
     const sy = Math.max(1e-6, Math.abs(img.scaleY || 1))
     img.setCoords()
@@ -514,13 +536,21 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
   }
 
-  function syncCropImageZoom() {
+  /**
+   * Sync the zoom readout (absolute scale, 1 = 100% natural pixels).
+   * `previewCover`: while the hole is dragged with a frozen image, show the
+   * cover scale the new selection will need — not the stale frozen scaleX.
+   */
+  function syncCropImageZoom(opts?: { previewCover?: boolean }) {
     const img = getMainImage()
     const session = cropSession
     if (!img || !session?.active) return
-    const min = minCoverScale(img, session.frameW, session.frameH)
+    if (opts?.previewCover) {
+      workspace.setCropImageZoom(minCoverScale(img, session.frameW, session.frameH))
+      return
+    }
     const cur = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
-    workspace.setCropImageZoom(cur / Math.max(min, 1e-6))
+    workspace.setCropImageZoom(cur)
   }
 
   function afterCropImageTransform(opts?: { scale?: boolean; snap?: boolean }) {
@@ -627,6 +657,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         flipY: savedFlipY,
       })
       constrainCropImage(img, constrainOpts)
+      // If the selection grew past the image (handle drag / large free size),
+      // force cover so empty gaps never remain and cropImageZoom stays honest.
+      img.setCoords()
+      const bound = img.getBoundingRect()
+      if (bound.width < frameW - 0.5 || bound.height < frameH - 0.5) {
+        coverImageToFrame(img, 0, 0, frameW, frameH)
+      }
     }
 
     img.setCoords()
@@ -671,6 +708,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       const width = Math.max(1, Math.round(opts.width))
       const height = Math.max(1, Math.round(opts.height))
       const free = Boolean(opts.free)
+      // Selection can exceed the source image — coverImageToFrame will scale the
+      // bitmap up to fill it (this is how size presets resize the output).
       return {
         left: 0,
         top: 0,
@@ -907,8 +946,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const img = getMainImage()
     const session = cropSession
     if (!canvas || !img || !session?.active) return
+    // `ratio` is absolute scale (1 = 100% natural pixels), clamped to cover-min.
     const min = minCoverScale(img, session.frameW, session.frameH)
-    const target = Math.max(min * 0.05, min * Math.min(8, Math.max(0.05, ratio)))
+    const target = Math.max(min, Math.min(8, Math.max(0.05, ratio)))
     const sx = img.scaleX || 1
     const sy = img.scaleY || 1
     const cur = Math.max(Math.abs(sx), Math.abs(sy))
@@ -1385,6 +1425,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     // Frame-only snap toward image edges (may adjust L/T/W/H); never move the image.
     snapFrameEdgesToImage(anchor, origin)
     syncCropSnapEdges()
+    // Only preview a higher cover scale when the hole outgrew the bitmap.
+    // Shrinking below the image must NOT rewrite the % (that caused snap-zoom).
+    const img = getMainImage()
+    if (img) {
+      const cur = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
+      const needed = minCoverScale(img, session.frameW, session.frameH)
+      syncCropImageZoom({ previewCover: needed > cur + 1e-6 })
+    }
     // Do not requestRenderAll — Fabric image is frozen; redrawing it causes shimmer.
   }
 
@@ -1487,15 +1535,28 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (opts?.relayout !== false) fitViewToStage()
   }
 
-  /** After handle drag ends: recenter pasteboard around selection, keep image crop. */
+  /**
+   * After handle drag ends:
+   * - Selection larger than the image → scale image UP to cover.
+   * - Selection smaller than the image → keep image scale/pan (only refit the
+   *   pasteboard). Never snap-zoom the bitmap down to the hole — that made
+   *   free-crop resize impossible to fine-tune.
+   */
   function commitCropFrameBox(_anchor?: string) {
-    if (!isCropping() || !cropSession) return
+    const session = cropSession
+    const img = getMainImage()
+    if (!isCropping() || !session || !img) return
     void _anchor
+    img.setCoords()
+    const bound = img.getBoundingRect()
+    const underCover =
+      bound.width < session.frameW - 0.5 || bound.height < session.frameH - 0.5
     layoutCropStage({
-      preserveImage: true,
+      preserveImage: !underCover,
       constrain: { scale: true, snap: true },
     })
     fitViewToStage()
+    syncCropImageZoom()
   }
 
   function addText() {
