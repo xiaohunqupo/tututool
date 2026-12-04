@@ -27,6 +27,11 @@ export type StartCropOptions = {
   height?: number
   /** Aspect ratio for the crop frame (width / height). */
   ratio?: number | null
+  /**
+   * When true with width/height, use those dimensions as a free (unlocked) crop
+   * instead of a locked size preset.
+   */
+  free?: boolean
   shape?: CropShape
   cornerRadius?: number
   /** Keep current image pan/zoom when updating the crop frame. */
@@ -665,6 +670,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (opts?.width && opts?.height) {
       const width = Math.max(1, Math.round(opts.width))
       const height = Math.max(1, Math.round(opts.height))
+      const free = Boolean(opts.free)
       return {
         left: 0,
         top: 0,
@@ -672,9 +678,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         height,
         outputW: width,
         outputH: height,
-        aspect: width / height,
-        sizeLocked: true,
-        fixedOutput: true,
+        aspect: free ? null : width / height,
+        sizeLocked: !free,
+        fixedOutput: !free,
       }
     }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { LinkIcon, LinkUnlinkIcon } from 'tdesign-icons-vue-next'
+import { LinkIcon, LinkUnlinkIcon, StarIcon, StarFilledIcon } from 'tdesign-icons-vue-next'
 import { fabricApiKey } from '@/composables/canvasContext'
 import type { CropShape } from '@/composables/useFabricCanvas'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -11,6 +11,7 @@ import SvgIcon from '@/components/editor/SvgIcon.vue'
 
 type SectionKey = 'crop' | 'rotate' | 'straighten' | 'resize'
 type CropTab = 'size' | 'ratio' | 'shape'
+type SizeUnit = 'px' | 'cm' | 'in'
 
 type SizePreset = {
   id: string
@@ -18,6 +19,16 @@ type SizePreset = {
   width: number
   height: number
 }
+
+type FavoriteSize = {
+  id: string
+  width: number
+  height: number
+}
+
+const FAVORITE_KEY = 'tututool.cropSizeFavorites'
+/** Physical units use print DPI so cm/in match photo-size presets. */
+const PRINT_DPI = 300
 
 const api = inject(fabricApiKey)
 const workspace = useWorkspaceStore()
@@ -33,10 +44,61 @@ const width = ref(workspace.meta?.width || 0)
 const height = ref(workspace.meta?.height || 0)
 const lock = ref(true)
 const ratio = ref((workspace.meta?.width || 1) / (workspace.meta?.height || 1))
+const sizeUnit = ref<SizeUnit>('px')
+const favorites = ref<FavoriteSize[]>(loadFavorites())
 const sourceSize = ref({
   w: workspace.meta?.width || workspace.canvasWidth || 0,
   h: workspace.meta?.height || workspace.canvasHeight || 0,
 })
+
+function loadFavorites(): FavoriteSize[] {
+  try {
+    const raw = localStorage.getItem(FAVORITE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as FavoriteSize[]
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item) =>
+        item &&
+        typeof item.width === 'number' &&
+        typeof item.height === 'number' &&
+        item.width > 0 &&
+        item.height > 0,
+    )
+  } catch {
+    return []
+  }
+}
+
+function saveFavorites() {
+  localStorage.setItem(FAVORITE_KEY, JSON.stringify(favorites.value))
+}
+
+function pxToUnit(px: number, unit: SizeUnit) {
+  if (unit === 'px') return Math.round(px)
+  if (unit === 'in') return Math.round((px / PRINT_DPI) * 100) / 100
+  return Math.round((px / PRINT_DPI) * 2.54 * 100) / 100
+}
+
+function unitToPx(value: number, unit: SizeUnit) {
+  if (unit === 'px') return Math.max(1, Math.round(value))
+  if (unit === 'in') return Math.max(1, Math.round(value * PRINT_DPI))
+  return Math.max(1, Math.round((value / 2.54) * PRINT_DPI))
+}
+
+const unitOptions = computed(() => [
+  { label: t('adjust.unit.px'), value: 'px' },
+  { label: t('adjust.unit.cm'), value: 'cm' },
+  { label: t('adjust.unit.in'), value: 'in' },
+])
+
+const displayWidth = computed(() => pxToUnit(width.value, sizeUnit.value))
+const displayHeight = computed(() => pxToUnit(height.value, sizeUnit.value))
+const sizeDecimals = computed(() => (sizeUnit.value === 'px' ? 0 : 2))
+
+const isFavorite = computed(() =>
+  favorites.value.some((item) => item.width === width.value && item.height === height.value),
+)
 
 const shapeOptions: { id: CropShape; icon: ToolSvgName; labelKey: MessageKey }[] = [
   { id: 'rect', icon: 'rect', labelKey: 'adjust.shapeRect' },
@@ -79,7 +141,7 @@ const ratioPresets: RatioPreset[] = [
   { id: '9-18', labelKey: 'adjust.ratio.fullPort', value: 9 / 18 },
 ]
 
-const originSizeText = computed(() => `${sourceSize.value.w}×${sourceSize.value.h}`)
+const originSizeText = computed(() => `${sourceSize.value.w}×${sourceSize.value.h}px`)
 const cropOpen = computed(() => openSections.value.includes('crop'))
 
 watch(
@@ -126,18 +188,21 @@ function startCropMode(opts: {
   width?: number
   height?: number
   ratio?: number | null
+  free?: boolean
   preserveImage?: boolean
 }) {
   api?.startCrop({
     width: opts.width,
     height: opts.height,
     ratio: opts.ratio,
+    free: opts.free,
     shape: cropShape.value,
     cornerRadius: cornerRadius.value,
     preserveImage: opts.preserveImage,
   })
-  const w = workspace.meta?.width || opts.width
-  const h = workspace.meta?.height || opts.height
+  // Prefer explicit size (list preset / manual edit); otherwise follow crop meta.
+  const w = opts.width ?? workspace.meta?.width
+  const h = opts.height ?? workspace.meta?.height
   if (w && h) {
     width.value = w
     height.value = h
@@ -213,27 +278,58 @@ function updateSize(axis: 'w' | 'h', val: unknown, syncCrop: boolean) {
     if (lock.value) width.value = Math.max(1, Math.round(n * ratio.value))
     else ratio.value = width.value / Math.max(n, 1)
   }
-  selectedSizeId.value = 'custom'
+  // Manual size edit = free crop; highlight 自由裁剪 in the list.
+  selectedSizeId.value = 'free'
   if (syncCrop) {
     startCropMode({
       width: width.value,
       height: height.value,
+      free: true,
       preserveImage: true,
     })
   }
 }
 
-function onWidth(val: unknown) {
-  updateSize('w', val, cropOpen.value)
+function onDisplayWidth(val: unknown) {
+  const n = Number(val)
+  if (!Number.isFinite(n) || n <= 0) return
+  updateSize('w', unitToPx(n, sizeUnit.value), cropOpen.value)
 }
 
-function onHeight(val: unknown) {
-  updateSize('h', val, cropOpen.value)
+function onDisplayHeight(val: unknown) {
+  const n = Number(val)
+  if (!Number.isFinite(n) || n <= 0) return
+  updateSize('h', unitToPx(n, sizeUnit.value), cropOpen.value)
 }
 
 function toggleLock() {
   lock.value = !lock.value
   if (lock.value) ratio.value = width.value / Math.max(height.value, 1)
+}
+
+function toggleFavorite() {
+  const idx = favorites.value.findIndex(
+    (item) => item.width === width.value && item.height === height.value,
+  )
+  if (idx >= 0) {
+    favorites.value.splice(idx, 1)
+  } else if (width.value > 0 && height.value > 0) {
+    favorites.value.unshift({
+      id: `fav-${width.value}x${height.value}-${Date.now()}`,
+      width: width.value,
+      height: height.value,
+    })
+  }
+  saveFavorites()
+}
+
+function pickFavorite(item: FavoriteSize) {
+  selectedSizeId.value = item.id
+  width.value = item.width
+  height.value = item.height
+  ratio.value = item.width / Math.max(item.height, 1)
+  lock.value = true
+  startCropMode({ width: item.width, height: item.height })
 }
 
 async function applyCropAndSize() {
@@ -326,13 +422,22 @@ function applyResize() {
             <template #action>{{ originSizeText }}</template>
           </t-list-item>
           <t-list-item
+            v-for="item in favorites"
+            :key="item.id"
+            :class="{ 'is-active': selectedSizeId === item.id }"
+            @click="pickFavorite(item)"
+          >
+            {{ item.width }}×{{ item.height }}px
+            <template #action>{{ t('adjust.favorites') }}</template>
+          </t-list-item>
+          <t-list-item
             v-for="item in sizePresets"
             :key="item.id"
             :class="{ 'is-active': selectedSizeId === item.id }"
             @click="pickSizePreset(item)"
           >
             {{ t(item.labelKey) }}
-            <template #action>{{ item.width }}×{{ item.height }}</template>
+            <template #action>{{ item.width }}×{{ item.height }}px</template>
           </t-list-item>
         </t-list>
 
@@ -393,15 +498,15 @@ function applyResize() {
 
         <div class="size-row">
           <t-input-number
-            v-model="width"
+            :model-value="displayWidth"
             class="size-field"
             size="small"
             theme="normal"
-            :min="1"
-            :decimal-places="0"
+            :min="sizeUnit === 'px' ? 1 : 0.01"
+            :step="sizeUnit === 'px' ? 1 : 0.01"
+            :decimal-places="sizeDecimals"
             :label="t('adjust.width')"
-            suffix="px"
-            @change="onWidth"
+            @change="onDisplayWidth"
           />
           <t-button
             size="small"
@@ -417,16 +522,37 @@ function applyResize() {
             </template>
           </t-button>
           <t-input-number
-            v-model="height"
+            :model-value="displayHeight"
             class="size-field"
             size="small"
             theme="normal"
-            :min="1"
-            :decimal-places="0"
+            :min="sizeUnit === 'px' ? 1 : 0.01"
+            :step="sizeUnit === 'px' ? 1 : 0.01"
+            :decimal-places="sizeDecimals"
             :label="t('adjust.height')"
-            suffix="px"
-            @change="onHeight"
+            @change="onDisplayHeight"
           />
+          <t-select
+            v-model="sizeUnit"
+            class="unit-select"
+            size="small"
+            :options="unitOptions"
+            :popup-props="{ overlayClassName: 'unit-select-popup' }"
+          />
+          <t-tooltip :content="isFavorite ? t('adjust.unfavorite') : t('adjust.favorite')">
+            <t-button
+              size="small"
+              variant="outline"
+              shape="square"
+              :theme="isFavorite ? 'warning' : 'default'"
+              @click="toggleFavorite"
+            >
+              <template #icon>
+                <star-filled-icon v-if="isFavorite" />
+                <star-icon v-else />
+              </template>
+            </t-button>
+          </t-tooltip>
         </div>
 
         <div class="action-row">
@@ -511,15 +637,15 @@ function applyResize() {
       <div class="panel-stack">
         <div class="size-row">
           <t-input-number
-            v-model="width"
+            :model-value="displayWidth"
             class="size-field"
             size="small"
             theme="normal"
-            :min="1"
-            :decimal-places="0"
+            :min="sizeUnit === 'px' ? 1 : 0.01"
+            :step="sizeUnit === 'px' ? 1 : 0.01"
+            :decimal-places="sizeDecimals"
             :label="t('adjust.width')"
-            suffix="px"
-            @change="onWidth"
+            @change="onDisplayWidth"
           />
           <t-button
             size="small"
@@ -535,16 +661,36 @@ function applyResize() {
             </template>
           </t-button>
           <t-input-number
-            v-model="height"
+            :model-value="displayHeight"
             class="size-field"
             size="small"
             theme="normal"
-            :min="1"
-            :decimal-places="0"
+            :min="sizeUnit === 'px' ? 1 : 0.01"
+            :step="sizeUnit === 'px' ? 1 : 0.01"
+            :decimal-places="sizeDecimals"
             :label="t('adjust.height')"
-            suffix="px"
-            @change="onHeight"
+            @change="onDisplayHeight"
           />
+          <t-select
+            v-model="sizeUnit"
+            class="unit-select"
+            size="small"
+            :options="unitOptions"
+          />
+          <t-tooltip :content="isFavorite ? t('adjust.unfavorite') : t('adjust.favorite')">
+            <t-button
+              size="small"
+              variant="outline"
+              shape="square"
+              :theme="isFavorite ? 'warning' : 'default'"
+              @click="toggleFavorite"
+            >
+              <template #icon>
+                <star-filled-icon v-if="isFavorite" />
+                <star-icon v-else />
+              </template>
+            </t-button>
+          </t-tooltip>
         </div>
         <div class="action-row">
           <t-button theme="primary" size="small" @click="applyResize">
@@ -618,19 +764,31 @@ function applyResize() {
 .action-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 .size-field {
   flex: 1 1 0;
   width: 0;
-  min-width: 96px;
+  min-width: 72px;
 }
 .size-field :deep(.t-input-number),
 .size-field :deep(.t-input__wrap),
 .size-field :deep(.t-input) {
   width: 100%;
+}
+.unit-select {
+  flex: 0 0 auto;
+  width: 58px;
+}
+.unit-select :deep(.t-input),
+.unit-select :deep(.t-select-input),
+.unit-select :deep(.t-input__wrap) {
+  width: 58px;
+}
+.unit-select :deep(.t-input__inner) {
+  padding-right: 0;
 }
 </style>
