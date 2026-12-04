@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>图图兔</strong> — a pure-frontend image preview, editor, and format converter.<br />
+  <strong>tututool</strong> — a pure-frontend image preview, editor, and format converter.<br />
   Use it as a standalone site, a Vue 3 page library, or an iframe embed.
 </p>
 
