@@ -73,13 +73,13 @@ function onSave(item: any) {
       {{ workspace.fileName || t('chrome.editing') }}
     </div>
     <div class="right">
-      <SettingsMenu />
       <t-dropdown :options="saveOptions" trigger="click" @click="onSave">
         <t-button class="tt-chrome-btn" theme="primary">
           <template #icon><download-icon /></template>
           {{ t('chrome.save') }}
         </t-button>
       </t-dropdown>
+      <SettingsMenu />
     </div>
   </header>
 </template>

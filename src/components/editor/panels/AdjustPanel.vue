@@ -9,7 +9,7 @@ import type { MessageKey } from '@/i18n/messages'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 
-type SectionKey = 'crop' | 'rotate' | 'straighten' | 'resize'
+type SectionKey = 'crop' | 'rotate' | 'resize'
 type CropTab = 'size' | 'ratio' | 'shape'
 type SizeUnit = 'px' | 'cm' | 'in'
 
@@ -363,15 +363,53 @@ function resetCrop() {
   else pickFree()
 }
 
+function setCropRotateMode(mode: 'free' | 'match') {
+  workspace.setCropRotateMode(mode)
+}
+
+/** Angle slider gesture — match/free straighten; never used by crop pan/handles. */
+let angleSliding = false
+
+function onAngleInput(val: unknown) {
+  const n = Number(val)
+  if (!Number.isFinite(n)) return
+  angle.value = n
+  if (!api?.isCropping()) return
+  if (!angleSliding) {
+    angleSliding = true
+    api.beginCropStraighten()
+  }
+  api.setAngle(n, { history: false, straighten: true })
+}
+
 function onAngleChange(val: unknown) {
   const n = Number(val)
+  if (!Number.isFinite(n)) return
   angle.value = n
-  api?.setAngle(n)
+  if (!api?.isCropping()) {
+    angleSliding = false
+    return
+  }
+  if (!angleSliding) api.beginCropStraighten()
+  api.setAngle(n, { history: false, straighten: true })
+  api.endCropStraighten({ history: true })
+  angleSliding = false
 }
+
+watch(
+  () => workspace.cropAngle,
+  (deg) => {
+    if (!cropOpen.value || angleSliding) return
+    const n = Number(deg)
+    if (!Number.isFinite(n) || angle.value === n) return
+    angle.value = n
+  },
+)
 
 function nudge(delta: number) {
   angle.value = Math.max(-180, Math.min(180, angle.value + delta))
-  api?.setAngle(angle.value)
+  // ±30° is part of the rotate group — follow match/free.
+  api?.setAngle(angle.value, { straighten: true })
 }
 
 function applyResize() {
@@ -600,31 +638,55 @@ function applyResize() {
           {{ t('adjust.rotate') }}
         </span>
       </template>
-      <t-space break-line :size="8">
-        <t-button size="small" variant="outline" @click="api?.rotateBy(-90)">
-          {{ t('adjust.rotateLeft90') }}
-        </t-button>
-        <t-button size="small" variant="outline" @click="api?.rotateBy(90)">
-          {{ t('adjust.rotateRight90') }}
-        </t-button>
-        <t-button size="small" variant="outline" @click="nudge(-30)">-30°</t-button>
-        <t-button size="small" variant="outline" @click="nudge(30)">+30°</t-button>
-      </t-space>
-    </t-collapse-panel>
-
-    <t-collapse-panel value="straighten">
-      <template #header>
-        <span class="panel-title">
-          <SvgIcon name="straighten" :size="16" />
-          {{ t('adjust.straighten') }}
-        </span>
-      </template>
-      <div class="tt-range-block">
-        <div class="tt-range-head">
-          <span>{{ t('adjust.angle') }}</span>
-          <strong>{{ angle }}°</strong>
+      <div class="panel-stack">
+        <t-space break-line :size="8">
+          <t-button size="small" variant="outline" @click="api?.rotateBy(-90)">
+            {{ t('adjust.rotateLeft90') }}
+          </t-button>
+          <t-button size="small" variant="outline" @click="api?.rotateBy(90)">
+            {{ t('adjust.rotateRight90') }}
+          </t-button>
+          <t-button size="small" variant="outline" @click="nudge(-30)">-30°</t-button>
+          <t-button size="small" variant="outline" @click="nudge(30)">+30°</t-button>
+        </t-space>
+        <t-space break-line :size="8">
+          <t-button
+            size="small"
+            :theme="workspace.cropRotateMode === 'match' ? 'primary' : 'default'"
+            :variant="workspace.cropRotateMode === 'match' ? 'base' : 'outline'"
+            @click="setCropRotateMode('match')"
+          >
+            {{ t('adjust.matchRotate') }}
+          </t-button>
+          <t-button
+            size="small"
+            :theme="workspace.cropRotateMode === 'free' ? 'primary' : 'default'"
+            :variant="workspace.cropRotateMode === 'free' ? 'base' : 'outline'"
+            @click="setCropRotateMode('free')"
+          >
+            {{ t('adjust.freeRotate') }}
+          </t-button>
+        </t-space>
+        <p class="hint">
+          {{
+            workspace.cropRotateMode === 'free'
+              ? t('adjust.freeRotateHint')
+              : t('adjust.matchRotateHint')
+          }}
+        </p>
+        <div class="tt-range-block">
+          <div class="tt-range-head">
+            <span>{{ t('adjust.angle') }}</span>
+            <strong>{{ angle }}°</strong>
+          </div>
+          <t-slider
+            :model-value="angle"
+            :min="-60"
+            :max="60"
+            @update:model-value="onAngleInput"
+            @change="onAngleChange"
+          />
         </div>
-        <t-slider v-model="angle" :min="-45" :max="45" @change="onAngleChange" />
       </div>
     </t-collapse-panel>
 
@@ -727,6 +789,12 @@ function applyResize() {
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+.hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--td-text-color-secondary);
 }
 .seg {
   width: 100%;

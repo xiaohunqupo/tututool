@@ -37,6 +37,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const cropImageZoom = ref(1)
   /** Which selection edges are currently snapped to the image. */
   const cropSnapEdges = ref({ left: false, right: false, top: false, bottom: false })
+  /** Straighten angle (degrees) while cropping — shared by dial + adjust panel. */
+  const cropAngle = ref(0)
+  /**
+   * Crop rotate tool (always on while cropping; default match):
+   * - free: center-pivot, no edge snap, scale only grows
+   * - match: center-pivot, temp cover-scale from a remembered base until gesture ends
+   */
+  const cropRotateMode = ref<'free' | 'match'>('match')
 
   function setMode(next: WorkspaceMode) {
     mode.value = next
@@ -44,14 +52,27 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function setCropping(next: boolean) {
     cropping.value = next
-    if (!next) {
+    if (next) {
+      cropRotateMode.value = 'match'
+    } else {
       cropShape.value = 'rect'
       cropCornerRadius.value = 32
       cropFrame.value = null
       cropIsFree.value = true
       cropImageZoom.value = 1
       cropSnapEdges.value = { left: false, right: false, top: false, bottom: false }
+      cropAngle.value = 0
+      cropRotateMode.value = 'match'
     }
+  }
+
+  function setCropAngle(next: number) {
+    const n = Number(next)
+    cropAngle.value = Number.isFinite(n) ? Math.min(180, Math.max(-180, n)) : 0
+  }
+
+  function setCropRotateMode(next: 'free' | 'match') {
+    cropRotateMode.value = next
   }
 
   function setCropSnapEdges(next: {
@@ -128,6 +149,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     cropIsFree.value = true
     cropImageZoom.value = 1
     cropSnapEdges.value = { left: false, right: false, top: false, bottom: false }
+    cropAngle.value = 0
+    cropRotateMode.value = 'match'
   }
 
   function markDirty(value = true) {
@@ -162,6 +185,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     cropIsFree,
     cropImageZoom,
     cropSnapEdges,
+    cropAngle,
+    cropRotateMode,
     setMode,
     setCropping,
     setCropStyle,
@@ -169,6 +194,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     setCropIsFree,
     setCropImageZoom,
     setCropSnapEdges,
+    setCropAngle,
+    setCropRotateMode,
     setZoom,
     bumpFitLayout,
     setCanvasSize,

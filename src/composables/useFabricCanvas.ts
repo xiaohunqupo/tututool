@@ -85,7 +85,15 @@ export interface FabricCanvasApi {
   applyToolEffects: () => void
   flip: (axis: 'x' | 'y') => void
   rotateBy: (deg: number) => void
-  setAngle: (deg: number) => void
+  /**
+   * Set image angle. While cropping, uses match/free rotate mode (rotate group).
+   * Crop pan/handles never call this.
+   */
+  setAngle: (deg: number, opts?: { history?: boolean; straighten?: boolean }) => void
+  /** Start match/free straighten gesture (rotate group); not for crop drag. */
+  beginCropStraighten: () => void
+  /** End match/free straighten and optionally push history. */
+  endCropStraighten: (opts?: { history?: boolean }) => void
   resizeImage: (w: number, h: number) => Promise<void>
   startCrop: (opts?: StartCropOptions) => void
   setCropCornerRadius: (radius: number) => void
@@ -124,6 +132,19 @@ export interface FabricCanvasApi {
 let cropSession: CropSession | null = null
 let cropShape: CropShape = 'rect'
 let cropCornerRadius = 32
+
+/** Live straighten gesture: remembers pre-rotate pose so match-scale can shrink back. */
+type StraightenSession = {
+  mode: 'free' | 'match'
+  baseAngle: number
+  baseLeft: number
+  baseTop: number
+  baseScaleX: number
+  baseScaleY: number
+  pivotX: number
+  pivotY: number
+}
+let straightenSession: StraightenSession | null = null
 
 export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCanvasApi {
   const canvasRef = shallowRef<Canvas | null>(null)
@@ -360,20 +381,123 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
   }
 
+  /** Map a canvas delta into the image's local (unscaled, unrotated) axes. */
+  function canvasDeltaToImageLocal(img: FabricImage, dx: number, dy: number) {
+    const rad = ((img.angle || 0) * Math.PI) / 180
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    // Inverse of Fabric rotate: x' = c·x − s·y, y' = s·x + c·y
+    let lx = dx * cos + dy * sin
+    let ly = -dx * sin + dy * cos
+    if (img.flipX) lx = -lx
+    if (img.flipY) ly = -ly
+    return { lx, ly }
+  }
+
+  function cropFrameCorners(
+    frameLeft: number,
+    frameTop: number,
+    frameW: number,
+    frameH: number,
+  ): Array<[number, number]> {
+    return [
+      [frameLeft, frameTop],
+      [frameLeft + frameW, frameTop],
+      [frameLeft + frameW, frameTop + frameH],
+      [frameLeft, frameTop + frameH],
+    ]
+  }
+
+  /**
+   * Minimum uniform absolute scale so the axis-aligned crop sits inside the
+   * rotated image (OBB containment). AABB-based cover is wrong when angled —
+   * it underestimates scale and leaves crop corners in empty pasteboard.
+   * Assumes scale is applied about the image center (left/top stay put).
+   */
   function minCoverScale(img: FabricImage, frameW: number, frameH: number) {
+    const session = cropSession
+    const frameLeft = session?.active ? session.frameLeft : 0
+    const frameTop = session?.active ? session.frameTop : 0
+    return minAbsoluteCoverScale(img, frameLeft, frameTop, frameW, frameH)
+  }
+
+  function minAbsoluteCoverScale(
+    img: FabricImage,
+    frameLeft: number,
+    frameTop: number,
+    frameW: number,
+    frameH: number,
+  ) {
     const { width: iw, height: ih } = imageSourceSize(img)
-    // Axis-aligned cover from drawable size. Rotated images use bounds fallback.
-    const angle = ((img.angle || 0) % 180 + 180) % 180
-    if (angle < 0.01 || Math.abs(angle - 180) < 0.01) {
-      return Math.max(frameW / iw, frameH / ih)
+    if (img.originX !== 'center' || img.originY !== 'center') {
+      const c = img.getCenterPoint()
+      img.set({ originX: 'center', originY: 'center', left: c.x, top: c.y })
     }
-    const sx = Math.max(1e-6, Math.abs(img.scaleX || 1))
-    const sy = Math.max(1e-6, Math.abs(img.scaleY || 1))
-    img.setCoords()
-    const bound = img.getBoundingRect()
-    const unitW = Math.max(1e-6, bound.width / sx)
-    const unitH = Math.max(1e-6, bound.height / sy)
-    return Math.max(frameW / unitW, frameH / unitH)
+    const cx = img.left || 0
+    const cy = img.top || 0
+    let need = 0
+    for (const [wx, wy] of cropFrameCorners(frameLeft, frameTop, frameW, frameH)) {
+      const { lx, ly } = canvasDeltaToImageLocal(img, wx - cx, wy - cy)
+      need = Math.max(need, (2 * Math.abs(lx)) / iw, (2 * Math.abs(ly)) / ih)
+    }
+    return Math.max(need, 1e-6)
+  }
+
+  /**
+   * Cover scale when image center == crop center (match-rotate model).
+   * Closed form — stable under pasteboard relayout, no runaway feedback.
+   */
+  function minCenteredCoverScale(img: FabricImage, frameW: number, frameH: number) {
+    const { width: iw, height: ih } = imageSourceSize(img)
+    const rad = ((img.angle || 0) * Math.PI) / 180
+    const c = Math.abs(Math.cos(rad))
+    const s = Math.abs(Math.sin(rad))
+    return Math.max((frameW * c + frameH * s) / iw, (frameW * s + frameH * c) / ih)
+  }
+
+  /**
+   * Factor f (>= 1) to scale about `pivot` so the crop is inside the image.
+   * Free-rotate only (centers may differ). Match-rotate uses minCenteredCoverScale.
+   */
+  function minCoverScaleFactorAboutPivot(
+    img: FabricImage,
+    pivotX: number,
+    pivotY: number,
+    frameLeft: number,
+    frameTop: number,
+    frameW: number,
+    frameH: number,
+  ) {
+    const { width: iw, height: ih } = imageSourceSize(img)
+    if (img.originX !== 'center' || img.originY !== 'center') {
+      const c = img.getCenterPoint()
+      img.set({ originX: 'center', originY: 'center', left: c.x, top: c.y })
+    }
+    const s = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
+    const Hx = (iw / 2) * s
+    const Hy = (ih / 2) * s
+    const cx = img.left || 0
+    const cy = img.top || 0
+    const U = canvasDeltaToImageLocal(img, cx - pivotX, cy - pivotY)
+
+    const eps = 1e-9
+    let fMin = 1
+    for (const [wx, wy] of cropFrameCorners(frameLeft, frameTop, frameW, frameH)) {
+      const Q = canvasDeltaToImageLocal(img, wx - pivotX, wy - pivotY)
+      // After scale-about-pivot by f: |Q - U·f| <= H·f  on each local axis.
+      const tighten = (q: number, u: number, h: number) => {
+        const a = u + h
+        const b = h - u
+        if (a > eps) fMin = Math.max(fMin, q / a)
+        else if (q > eps) fMin = Number.POSITIVE_INFINITY
+        if (b > eps) fMin = Math.max(fMin, -q / b)
+        else if (-q > eps) fMin = Number.POSITIVE_INFINITY
+      }
+      tighten(Q.lx, U.lx, Hx)
+      tighten(Q.ly, U.ly, Hy)
+    }
+    if (!Number.isFinite(fMin)) return Math.max(1, 8 / Math.max(s, 1e-6))
+    return Math.max(1, Math.min(fMin, 8 / Math.max(s, 1e-6)))
   }
 
   /** ~12px on screen → document space; live snap while dragging. */
@@ -605,15 +729,23 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.setCropImageZoom(cur)
   }
 
-  function afterCropImageTransform(opts?: { scale?: boolean; snap?: boolean }) {
+  function afterCropImageTransform(opts?: {
+    scale?: boolean
+    snap?: boolean
+    /** Free-rotate: never snap / clamp / re-cover — keep selection-center pivot. */
+    lockPivot?: boolean
+  }) {
     const canvas = canvasRef.value
     const img = getMainImage()
     if (!canvas || !img || !isCropping()) return
-    // Default: live edge snap while panning/zooming the image.
-    constrainCropImage(img, { scale: opts?.scale, snap: opts?.snap !== false })
-    expandPasteboardIfNeeded()
+    if (!opts?.lockPivot) {
+      // Default: live edge snap while panning/zooming the image.
+      constrainCropImage(img, { scale: opts?.scale, snap: opts?.snap !== false })
+    }
+    expandPasteboardIfNeeded({ lockPivot: opts?.lockPivot })
     syncCropImageZoom()
-    syncCropSnapEdges()
+    if (opts?.lockPivot) workspace.setCropSnapEdges({})
+    else syncCropSnapEdges()
     canvas.requestRenderAll()
   }
 
@@ -622,7 +754,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   /** Grow the pasteboard when the image would otherwise clip outside it. */
-  function expandPasteboardIfNeeded() {
+  function expandPasteboardIfNeeded(opts?: { lockPivot?: boolean }) {
     const canvas = canvasRef.value
     const img = getMainImage()
     const session = cropSession
@@ -638,7 +770,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     ) {
       return
     }
-    layoutCropStage({ preserveImage: true })
+    layoutCropStage({
+      preserveImage: true,
+      lockPivot: opts?.lockPivot,
+      constrain: opts?.lockPivot ? { scale: false, snap: false } : undefined,
+    })
   }
 
   function clearCropChrome() {
@@ -666,6 +802,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     preserveImage?: boolean
     preserveFrame?: boolean
     constrain?: CropConstrainOpts
+    /** Keep image↔selection pivot; skip snap / hard clamp / forced re-cover. */
+    lockPivot?: boolean
   }) {
     const canvas = canvasRef.value
     const img = getMainImage()
@@ -675,6 +813,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const frameW = Math.max(1, Math.round(session.frameW))
     const frameH = Math.max(1, Math.round(session.frameH))
     const shouldCover = !opts?.preserveImage
+    const lockPivot = Boolean(opts?.lockPivot)
     // During handle resize, caller applies anchor pan after layout — only hard-clamp here.
     const constrainOpts: CropConstrainOpts = opts?.constrain ?? { snap: true }
 
@@ -708,13 +847,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         flipX: savedFlipX,
         flipY: savedFlipY,
       })
-      constrainCropImage(img, constrainOpts)
-      // If the selection grew past the image (handle drag / large free size),
-      // force cover so empty gaps never remain and cropImageZoom stays honest.
-      img.setCoords()
-      const bound = img.getBoundingRect()
-      if (bound.width < frameW - 0.5 || bound.height < frameH - 0.5) {
-        coverImageToFrame(img, 0, 0, frameW, frameH)
+      if (!lockPivot) {
+        constrainCropImage(img, constrainOpts)
+        // If the selection grew past the image (handle drag / large free size),
+        // force cover so empty gaps never remain and cropImageZoom stays honest.
+        img.setCoords()
+        const bound = img.getBoundingRect()
+        if (bound.width < frameW - 0.5 || bound.height < frameH - 0.5) {
+          coverImageToFrame(img, 0, 0, frameW, frameH)
+        }
       }
     }
 
@@ -740,7 +881,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       left: (img.left || 0) + frameLeft,
       top: (img.top || 0) + frameTop,
     })
-    constrainCropImage(img, constrainOpts)
+    if (!lockPivot) constrainCropImage(img, constrainOpts)
 
     enableCropImage(img)
     canvas.skipTargetFind = false
@@ -920,6 +1061,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas) return
     canvas.clear()
     cropSession = null
+    straightenSession = null
     workspace.setCropping(false)
     canvas.clipPath = undefined
     canvas.setViewportTransform([1, 0, 0, 1, 0, 0])
@@ -1054,13 +1196,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (axis === 'x') img.set('flipX', !img.flipX)
     else img.set('flipY', !img.flipY)
     if (isCropping() && cropSession) {
-      img.set({
-        originX: 'center',
-        originY: 'center',
-        left: cropSession.frameLeft + cropSession.frameW / 2,
-        top: cropSession.frameTop + cropSession.frameH / 2,
-      })
-      afterCropImageTransform()
+      // Flip belongs to the rotate group — follow match/free cover logic.
+      const owned = !straightenSession
+      if (owned) beginCropStraighten()
+      applyCropStraightenAngle(img.angle || 0)
+      if (owned) endCropStraighten({ history: false })
     } else {
       img.set({ left: 0, top: 0, originX: 'left', originY: 'top' })
       canvas.requestRenderAll()
@@ -1089,54 +1229,214 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     fitToView()
   }
 
+  /**
+   * Rotate the main image around an absolute canvas pivot so the pixel under
+   * that point stays put (crop straighten uses the selection center).
+   */
+  function rotateImageAroundPivot(
+    img: FabricImage,
+    nextAngle: number,
+    pivotX: number,
+    pivotY: number,
+  ) {
+    if (img.originX !== 'center' || img.originY !== 'center') {
+      const c = img.getCenterPoint()
+      img.set({ originX: 'center', originY: 'center', left: c.x, top: c.y })
+    }
+    const prev = img.angle || 0
+    const rad = ((nextAngle - prev) * Math.PI) / 180
+    const dx = (img.left || 0) - pivotX
+    const dy = (img.top || 0) - pivotY
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    img.set({
+      angle: nextAngle,
+      left: pivotX + dx * cos - dy * sin,
+      top: pivotY + dx * sin + dy * cos,
+    })
+  }
+
+  /** Scale about a pivot so cover growth does not drift the selection center. */
+  function scaleImageAroundPivot(img: FabricImage, factor: number, pivotX: number, pivotY: number) {
+    if (Math.abs(factor - 1) < 1e-6) return
+    const sx = img.scaleX || 1
+    const sy = img.scaleY || 1
+    const dx = (img.left || 0) - pivotX
+    const dy = (img.top || 0) - pivotY
+    img.set({
+      originX: 'center',
+      originY: 'center',
+      scaleX: sx * factor,
+      scaleY: sy * factor,
+      left: pivotX + dx * factor,
+      top: pivotY + dy * factor,
+    })
+  }
+
+  function beginCropStraighten() {
+    const img = getMainImage()
+    const session = cropSession
+    if (!img || !session?.active) return
+    const mode = workspace.cropRotateMode === 'match' ? 'match' : 'free'
+    if (img.originX !== 'center' || img.originY !== 'center') {
+      const c = img.getCenterPoint()
+      img.set({ originX: 'center', originY: 'center', left: c.x, top: c.y })
+    }
+    // Live selection center — pasteboard may recenter during the gesture.
+    const pivotX = session.frameLeft + session.frameW / 2
+    const pivotY = session.frameTop + session.frameH / 2
+    if (mode === 'match') {
+      // Match rotate requires image center == crop center; otherwise cover math
+      // + pasteboard relayout feedback loops into runaway zoom.
+      img.set({ left: pivotX, top: pivotY })
+    }
+    straightenSession = {
+      mode,
+      baseAngle: img.angle || 0,
+      baseLeft: img.left || 0,
+      baseTop: img.top || 0,
+      baseScaleX: img.scaleX || 1,
+      baseScaleY: img.scaleY || 1,
+      pivotX,
+      pivotY,
+    }
+  }
+
+  function endCropStraighten(opts?: { history?: boolean }) {
+    straightenSession = null
+    // Last live frame already applied the committed angle/scale.
+    syncCropImageZoom()
+    // Allow pasteboard to catch up now that the gesture is done.
+    expandPasteboardIfNeeded({ lockPivot: true })
+    workspace.markDirty()
+    if (opts?.history !== false) history.push()
+  }
+
+  function applyCropStraightenAngle(nextAngle: number) {
+    const img = getMainImage()
+    const session = cropSession
+    if (!img || !session?.active) return
+
+    const gesture = straightenSession
+    // Always use the live crop center (layout may have shifted the pasteboard).
+    const pivotX = session.frameLeft + session.frameW / 2
+    const pivotY = session.frameTop + session.frameH / 2
+    const mode = gesture?.mode ?? (workspace.cropRotateMode === 'match' ? 'match' : 'free')
+
+    if (mode === 'match') {
+      // Always exact cover: enlarge or shrink with angle so the crop stays matched.
+      const sx = img.scaleX || 1
+      const sy = img.scaleY || 1
+      const signX = sx < 0 ? -1 : 1
+      const signY = sy < 0 ? -1 : 1
+      img.set({
+        originX: 'center',
+        originY: 'center',
+        left: pivotX,
+        top: pivotY,
+        angle: nextAngle,
+      })
+      const target = minCenteredCoverScale(img, session.frameW, session.frameH) * 1.002
+      img.set({
+        scaleX: signX * target,
+        scaleY: signY * target,
+        left: pivotX,
+        top: pivotY,
+      })
+    } else {
+      rotateImageAroundPivot(img, nextAngle, pivotX, pivotY)
+      // Free rotate: grow only to keep cover; never shrink mid-gesture.
+      const f =
+        minCoverScaleFactorAboutPivot(
+          img,
+          pivotX,
+          pivotY,
+          session.frameLeft,
+          session.frameTop,
+          session.frameW,
+          session.frameH,
+        ) * 1.002
+      if (f > 1 + 1e-6) scaleImageAroundPivot(img, f, pivotX, pivotY)
+    }
+
+    workspace.setCropAngle(nextAngle)
+    // Skip pasteboard expand while gesturing — relayout mid-drag desyncs bases.
+    const canvas = canvasRef.value
+    syncCropImageZoom()
+    workspace.setCropSnapEdges({})
+    canvas?.requestRenderAll()
+  }
+
   function rotateBy(deg: number) {
     const img = getMainImage()
     const canvas = canvasRef.value
     if (!img || !canvas) return
-    const centerX =
-      isCropping() && cropSession
-        ? cropSession.frameLeft + cropSession.frameW / 2
-        : canvas.getWidth() / 2
-    const centerY =
-      isCropping() && cropSession
-        ? cropSession.frameTop + cropSession.frameH / 2
-        : canvas.getHeight() / 2
-    img.set({
-      originX: 'center',
-      originY: 'center',
-      left: centerX,
-      top: centerY,
-    })
-    img.rotate((img.angle || 0) + deg)
-    if (isCropping()) afterCropImageTransform()
-    else fitMainToDocument()
+    const next = (img.angle || 0) + deg
+    if (isCropping() && cropSession) {
+      // ±90° belongs to the rotate group — follow match/free.
+      const owned = !straightenSession
+      if (owned) beginCropStraighten()
+      applyCropStraightenAngle(next)
+      if (owned) endCropStraighten({ history: false })
+    } else {
+      img.set({
+        originX: 'center',
+        originY: 'center',
+        left: canvas.getWidth() / 2,
+        top: canvas.getHeight() / 2,
+      })
+      img.rotate(next)
+      fitMainToDocument()
+    }
     history.push()
     workspace.markDirty()
   }
 
-  function setAngle(deg: number) {
+  function setAngle(deg: number, opts?: { history?: boolean; straighten?: boolean }) {
     const img = getMainImage()
     const canvas = canvasRef.value
     if (!img || !canvas) return
-    const centerX =
-      isCropping() && cropSession
-        ? cropSession.frameLeft + cropSession.frameW / 2
-        : canvas.getWidth() / 2
-    const centerY =
-      isCropping() && cropSession
-        ? cropSession.frameTop + cropSession.frameH / 2
-        : canvas.getHeight() / 2
+    const next = Number.isFinite(deg) ? Math.min(180, Math.max(-180, deg)) : 0
+
+    if (isCropping() && cropSession) {
+      // Rotate-group angle changes (slider / ±30 / etc.) use match/free.
+      // `straighten: false` is reserved if a caller must bypass modes.
+      if (opts?.straighten === false) {
+        rotateImageAroundPivot(
+          img,
+          next,
+          cropSession.frameLeft + cropSession.frameW / 2,
+          cropSession.frameTop + cropSession.frameH / 2,
+        )
+        workspace.setCropAngle(next)
+        afterCropImageTransform({ scale: true, snap: true })
+        workspace.markDirty()
+        if (opts?.history !== false) history.push()
+        return
+      }
+      const owned = !straightenSession
+      if (owned) beginCropStraighten()
+      applyCropStraightenAngle(next)
+      if (owned) {
+        endCropStraighten({ history: opts?.history !== false })
+      } else if (opts?.history !== false) {
+        endCropStraighten({ history: true })
+      } else {
+        workspace.markDirty()
+      }
+      return
+    }
+
     img.set({
       originX: 'center',
       originY: 'center',
-      left: centerX,
-      top: centerY,
-      angle: deg,
+      left: canvas.getWidth() / 2,
+      top: canvas.getHeight() / 2,
+      angle: next,
     })
-    if (isCropping()) afterCropImageTransform()
-    else fitMainToDocument()
-    history.push()
+    fitMainToDocument()
     workspace.markDirty()
+    if (opts?.history !== false) history.push()
   }
 
   async function resizeImage(w: number, h: number) {
@@ -1230,6 +1530,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
 
     layoutCropStage({ preserveImage })
+    const liveAngle = img.angle
+    workspace.setCropAngle(Number.isFinite(liveAngle) ? Number(liveAngle) : 0)
     // Fit the selection view to the stage; keep image pan/zoom from layoutCropStage.
     fitViewToStage()
     scheduleFitToView()
@@ -1270,6 +1572,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     canvas.getObjects().slice().forEach((obj) => canvas.remove(obj))
     cropSession = null
+    straightenSession = null
     workspace.setCropping(false)
     canvas.clipPath = undefined
     syncDocumentSize(outW, outH)
@@ -1287,6 +1590,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const session = cropSession
     if (!canvas || !session?.active) {
       cropSession = null
+      straightenSession = null
       workspace.setCropping(false)
       clearCropChrome()
       if (canvas) canvas.clipPath = undefined
@@ -1295,6 +1599,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     clearCropChrome()
     cropSession = null
+    straightenSession = null
     workspace.setCropping(false)
     canvas.clipPath = undefined
     syncDocumentSize(session.sourceW, session.sourceH)
@@ -1817,6 +2122,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvasRef.value?.dispose()
     canvasRef.value = null
     cropSession = null
+    straightenSession = null
     workspace.setCropping(false)
   }
 
@@ -1885,6 +2191,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     flip,
     rotateBy,
     setAngle,
+    beginCropStraighten,
+    endCropStraighten,
     resizeImage,
     startCrop,
     setCropCornerRadius,

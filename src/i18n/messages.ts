@@ -54,6 +54,10 @@ const zh = {
   'adjust.cancelCrop': '取消选区',
   'adjust.rotate': '旋转',
   'adjust.straighten': '矫正',
+  'adjust.freeRotate': '自由旋转',
+  'adjust.freeRotateHint': '旋转分组（角度滑条 / ±90° / ±30° / 翻转）生效：绕选区中心旋转，不强制贴合缩放',
+  'adjust.matchRotate': '匹配旋转',
+  'adjust.matchRotateHint': '旋转分组（角度滑条 / ±90° / ±30° / 翻转）生效：旋转并自动缩放，使裁剪区始终贴合图片',
   'adjust.rotateLeft90': '-90°',
   'adjust.rotateRight90': '+90°',
   'adjust.flipX': '水平翻转',
@@ -168,6 +172,12 @@ const en: Record<MessageKey, string> = {
   'adjust.cancelCrop': 'Cancel selection',
   'adjust.rotate': 'Rotate',
   'adjust.straighten': 'Straighten',
+  'adjust.freeRotate': 'Free rotate',
+  'adjust.freeRotateHint':
+    'Applies to the rotate group (angle slider / ±90° / ±30° / flip): rotate about the selection center without forced match-scale',
+  'adjust.matchRotate': 'Match rotate',
+  'adjust.matchRotateHint':
+    'Applies to the rotate group (angle slider / ±90° / ±30° / flip): rotate and auto-scale so the crop stays matched to the image',
   'adjust.rotateLeft90': '-90°',
   'adjust.rotateRight90': '+90°',
   'adjust.flipX': 'Flip horizontal',
