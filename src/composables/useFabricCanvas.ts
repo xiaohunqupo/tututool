@@ -108,8 +108,8 @@ export interface FabricCanvasApi {
   panMainImageToOffset: (dx: number, dy: number) => void
   /** End crop image pan and clear snap holds. */
   endCropImagePan: () => void
-  /** Begin handle-resize live edge snap holds. */
-  beginCropHandleSnap: () => void
+  /** Begin handle-resize live edge snap holds (`anchor` = handle dir). */
+  beginCropHandleSnap: (anchor: string) => void
   /** End handle-resize snap holds. */
   endCropHandleSnap: () => void
   /** Scale the crop image about the selection center. */
@@ -170,6 +170,14 @@ let cropHandleSnap: {
   edgeY: 'n' | 's' | null
   prevX: number | null
   prevY: number | null
+  /** Handle being dragged (pins the opposite edge). */
+  anchor: string
+  /**
+   * Opposite edges that were flush/held at pointer-down. Image is frozen and the
+   * pin does not move, so these stay lit for the whole drag (clearing cropEdgeHold
+   * used to make the pinned side flicker to “unsnapped”).
+   */
+  pinSnap: { left: boolean; right: boolean; top: boolean; bottom: boolean }
 } | null = null
 
 /** Cover soft-snap latch while zooming out (cleared when zooming in). */
@@ -908,6 +916,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const b = img.getBoundingRect()
     const tol = cropSnapAcquire()
     const handle = cropHandleSnap
+    const pin = handle?.pinSnap
     const distL = session.frameLeft - b.left
     const distR = b.left + b.width - (session.frameLeft + session.frameW)
     const distT = session.frameTop - b.top
@@ -916,18 +925,22 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       left:
         cropEdgeHold.x === 'start' ||
         handle?.edgeX === 'w' ||
+        Boolean(pin?.left) ||
         (distL >= -0.5 && distL <= tol),
       right:
         cropEdgeHold.x === 'end' ||
         handle?.edgeX === 'e' ||
+        Boolean(pin?.right) ||
         (distR >= -0.5 && distR <= tol),
       top:
         cropEdgeHold.y === 'start' ||
         handle?.edgeY === 'n' ||
+        Boolean(pin?.top) ||
         (distT >= -0.5 && distT <= tol),
       bottom:
         cropEdgeHold.y === 'end' ||
         handle?.edgeY === 's' ||
+        Boolean(pin?.bottom) ||
         (distB >= -0.5 && distB <= tol),
     })
   }
@@ -2047,13 +2060,53 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     clearCropEdgeHold()
   }
 
-  function beginCropHandleSnap() {
+  function beginCropHandleSnap(anchor: string) {
+    const pinSnap = { left: false, right: false, top: false, bottom: false }
+    const img = getMainImage()
+    const session = cropSession
+    if (img && session?.active) {
+      img.setCoords()
+      const b = img.getBoundingRect()
+      // Release band: edges still “held” by pan hysteresis count as pinned-snap.
+      const tol = cropSnapRelease()
+      const flush = (d: number) => d >= -0.5 && d <= tol
+      const distL = session.frameLeft - b.left
+      const distR = b.left + b.width - (session.frameLeft + session.frameW)
+      const distT = session.frameTop - b.top
+      const distB = b.top + b.height - (session.frameTop + session.frameH)
+      // Opposite edge is pinned for this handle; keep its snap chrome if flush/held.
+      if (anchor.includes('n')) {
+        pinSnap.bottom =
+          cropEdgeHold.y === 'end' || flush(distB)
+      }
+      if (anchor.includes('s')) {
+        pinSnap.top =
+          cropEdgeHold.y === 'start' || flush(distT)
+      }
+      if (anchor.includes('w')) {
+        pinSnap.right =
+          cropEdgeHold.x === 'end' || flush(distR)
+      }
+      if (anchor.includes('e')) {
+        pinSnap.left =
+          cropEdgeHold.x === 'start' || flush(distL)
+      }
+    }
     clearCropEdgeHold()
-    cropHandleSnap = { edgeX: null, edgeY: null, prevX: null, prevY: null }
+    cropHandleSnap = {
+      edgeX: null,
+      edgeY: null,
+      prevX: null,
+      prevY: null,
+      anchor,
+      pinSnap,
+    }
+    syncCropSnapEdges()
   }
 
   function endCropHandleSnap() {
     cropHandleSnap = null
+    syncCropSnapEdges()
   }
 
   /** Pivot for crop image zoom: held snap edges, else selection center. */
@@ -2284,25 +2337,37 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       signed: number,
       apply: () => void,
     ) => {
-      const axis = side === 'w' || side === 'e' ? 'edgeX' : 'edgeY'
-      const prevKey = side === 'w' || side === 'e' ? 'prevX' : 'prevY'
       const rawDist = Math.abs(signed)
-      const prev = hold?.[prevKey] ?? null
+      const isX = side === 'w' || side === 'e'
+      const prev = (isX ? hold?.prevX : hold?.prevY) ?? null
       const crossed = prev != null && prev * signed < 0
-      if (hold) hold[prevKey] = signed
+      if (hold) {
+        if (isX) hold.prevX = signed
+        else hold.prevY = signed
+      }
 
-      if (hold?.[axis] === side) {
+      const held = isX ? hold?.edgeX === side : hold?.edgeY === side
+      if (held) {
         if (rawDist <= release || crossed) {
           apply()
-          if (hold) hold[axis] = side
+          if (hold) {
+            if (isX) hold.edgeX = side
+            else hold.edgeY = side
+          }
           return
         }
-        hold[axis] = null
+        if (hold) {
+          if (isX) hold.edgeX = null
+          else hold.edgeY = null
+        }
         return
       }
       // Acquire when inside band, or when this drag step crossed the target.
       if (rawDist <= acquire || crossed) {
-        if (hold) hold[axis] = side
+        if (hold) {
+          if (isX) hold.edgeX = side
+          else hold.edgeY = side
+        }
         apply()
       }
     }

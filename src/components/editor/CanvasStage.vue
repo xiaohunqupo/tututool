@@ -498,7 +498,7 @@ function onCropPointerDown(e: PointerEvent, mode: 'move' | HandleDir) {
     pinScreen,
   }
   if (mode === 'move') api?.beginCropImagePan()
-  else api?.beginCropHandleSnap()
+  else api?.beginCropHandleSnap(mode)
   window.addEventListener('pointermove', onCropDragMove)
   window.addEventListener('pointerup', stopCropDrag)
   window.addEventListener('pointercancel', stopCropDrag)
