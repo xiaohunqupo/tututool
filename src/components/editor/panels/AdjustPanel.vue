@@ -905,9 +905,19 @@ watch(
 .unit-select :deep(.t-input),
 .unit-select :deep(.t-select-input),
 .unit-select :deep(.t-input__wrap) {
-  width: var(--td-comp-size-xxxl);
+  width: 100%;
+}
+.unit-select :deep(.t-input.t-input--suffix) {
+  padding-right: var(--td-comp-paddingLR-xxs);
 }
 .unit-select :deep(.t-input__inner) {
   padding-right: 0;
+  text-align: center;
+}
+.unit-select :deep(.t-input .t-input__suffix:not(:empty)) {
+  margin-left: 0;
+}
+.unit-select :deep(.t-select__right-icon) {
+  margin-left: 0;
 }
 </style>
