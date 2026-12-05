@@ -682,21 +682,25 @@ watch(
         </t-tooltip>
       </div>
 
-      <t-radio-group
-        v-model="cropShape"
-        class="seg shape-seg"
-        variant="primary-filled"
-        @change="pickShape"
-      >
-        <t-radio-button
-          v-for="item in shapeOptions"
-          :key="item.id"
-          :value="item.id"
-          :title="t(item.labelKey)"
+      <div class="shape-row">
+        <span class="shape-label">{{ t('adjust.cropShape') }}</span>
+        <t-radio-group
+          v-model="cropShape"
+          class="shape-seg"
+          size="medium"
+          variant="primary-filled"
+          @change="pickShape"
         >
-          <SvgIcon :name="item.icon" :size="16" />
-        </t-radio-button>
-      </t-radio-group>
+          <t-radio-button
+            v-for="item in shapeOptions"
+            :key="item.id"
+            :value="item.id"
+            :title="t(item.labelKey)"
+          >
+            <SvgIcon :name="item.icon" :size="16" />
+          </t-radio-button>
+        </t-radio-group>
+      </div>
 
       <div v-if="cropShape === 'roundRect'" class="tt-range-block radius-block">
         <div class="radius-head">
@@ -818,11 +822,15 @@ watch(
 </template>
 
 <style scoped>
+/* Bleed past panel-body padding so dividers read as panel section breaks, not in-block rules. */
+.adjust.tt-submenu {
+  gap: 0;
+}
 .section-divider {
   height: 1px;
-  width: 100%;
   background: var(--td-component-border);
-  margin: var(--td-comp-margin-xs) 0;
+  margin-block: var(--td-comp-margin-xxl);
+  margin-inline: calc(-1 * var(--td-comp-paddingLR-l));
 }
 .section-title {
   display: flex;
@@ -838,7 +846,7 @@ watch(
   min-height: var(--td-comp-size-m);
 }
 .angle-label {
-  font: var(--td-font-body-small);
+  font: var(--td-font-body-medium);
   color: var(--td-text-color-secondary);
 }
 .angle-input {
@@ -855,6 +863,37 @@ watch(
 .angle-input :deep(.t-input__inner) {
   text-align: center;
 }
+.shape-row {
+  display: flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  width: 100%;
+  min-width: 0;
+}
+.shape-label {
+  flex: 0 0 auto;
+  font: var(--td-font-body-medium);
+  color: var(--td-text-color-secondary);
+  white-space: nowrap;
+}
+.shape-seg {
+  flex: 0 0 auto;
+  width: auto !important;
+  max-width: 100%;
+  display: inline-flex !important;
+}
+.shape-seg :deep(.t-radio-button) {
+  flex: 0 0 auto;
+  width: var(--td-comp-size-m);
+  min-width: var(--td-comp-size-m);
+  padding-inline: 0;
+  justify-content: center;
+}
+.shape-seg :deep(.t-radio-button__label) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+}
 .radius-head {
   position: relative;
   display: flex;
@@ -862,7 +901,7 @@ watch(
   min-height: var(--td-comp-size-m);
 }
 .radius-label {
-  font: var(--td-font-body-small);
+  font: var(--td-font-body-medium);
   color: var(--td-text-color-secondary);
 }
 .radius-input {
