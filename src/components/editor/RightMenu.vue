@@ -74,7 +74,7 @@ const panelTitle = computed(
         @click="editor.setTool(tool.key)"
       >
         <span class="rail-inner">
-          <SvgIcon :name="tool.icon" :size="22" />
+          <SvgIcon :name="tool.icon" :size="28" />
           <span>{{ tool.label }}</span>
         </span>
       </t-button>
@@ -91,7 +91,7 @@ const panelTitle = computed(
   flex-shrink: 0;
 }
 .rail {
-  width: 64px;
+  width: 76px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -109,7 +109,7 @@ const panelTitle = computed(
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font: var(--td-font-body-large);
   line-height: 1.2;
   white-space: normal;
 }
@@ -129,7 +129,7 @@ const panelTitle = computed(
   border-bottom: 1px solid var(--td-component-border);
 }
 .panel-title {
-  font: var(--td-font-title-small);
+  font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
 }
 .panel-body {

@@ -550,7 +550,7 @@ watch(
   <div class="tt-submenu adjust">
     <section class="tt-submenu-section">
       <div class="section-title">
-        <SvgIcon name="crop" :size="16" />
+        <SvgIcon name="crop" :size="18" />
         {{ t('adjust.crop') }}
       </div>
 
@@ -732,7 +732,7 @@ watch(
 
     <section class="tt-submenu-section">
       <div class="section-title">
-        <SvgIcon name="rotate" :size="16" />
+        <SvgIcon name="rotate" :size="18" />
         {{ t('adjust.rotate') }}
       </div>
 
@@ -803,17 +803,17 @@ watch(
 
     <section class="tt-submenu-section">
       <div class="section-title">
-        <SvgIcon name="flipX" :size="16" />
+        <SvgIcon name="flipX" :size="18" />
         {{ t('adjust.flip') }}
       </div>
 
       <div class="flip-row">
-        <t-button size="small" variant="outline" @click="api?.flip('x')">
-          <template #icon><SvgIcon name="flipX" :size="16" /></template>
+        <t-button size="medium" variant="outline" @click="api?.flip('x')">
+          <template #icon><SvgIcon name="flipX" :size="18" /></template>
           {{ t('adjust.flipX') }}
         </t-button>
-        <t-button size="small" variant="outline" @click="api?.flip('y')">
-          <template #icon><SvgIcon name="flipY" :size="16" /></template>
+        <t-button size="medium" variant="outline" @click="api?.flip('y')">
+          <template #icon><SvgIcon name="flipY" :size="18" /></template>
           {{ t('adjust.flipY') }}
         </t-button>
       </div>
@@ -836,7 +836,7 @@ watch(
   display: flex;
   align-items: center;
   gap: var(--td-comp-margin-s);
-  font: var(--td-font-title-small);
+  font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
 }
 .angle-head {

@@ -23,7 +23,7 @@ defineEmits<{ click: [] }>()
     :disabled="disabled"
     @click="$emit('click')"
   >
-    <SvgIcon v-if="icon" :name="icon" :size="28" />
+    <SvgIcon v-if="icon" :name="icon" :size="30" />
     <span class="label">{{ label }}</span>
   </button>
 </template>
@@ -63,7 +63,7 @@ defineEmits<{ click: [] }>()
   cursor: not-allowed;
 }
 .label {
-  font-size: 12px;
+  font: var(--td-font-body-medium);
   line-height: 1.2;
 }
 </style>

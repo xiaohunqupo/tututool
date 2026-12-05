@@ -23,21 +23,15 @@ const cropDrag = ref<{
   startX: number
   startY: number
   origin: { left: number; top: number; width: number; height: number }
-  /**
-   * Pasteboard origin in viewport-local px at pointer-down.
-   * During handle drag the pasteboard stays fixed here; only the hole moves.
-   */
+  /** Pasteboard origin in viewport px; scaler screen pos = this + frameEdges. */
   pasteboardScreen: { left: number; top: number }
-  /** Hole edges in viewport-local px at pointer-down — keeps the pinned edge rock-steady. */
-  pinScreen: { left: number; top: number; right: number; bottom: number }
+  /** False until the pointer actually moves — click must not freeze/commit. */
+  moved: boolean
   /** True after a handle-edge snap acquire; cleared when that snap releases. */
   snapLatched: boolean
 } | null>(null)
 
 const hasDocument = computed(() => workspace.canvasWidth > 0 && workspace.canvasHeight > 0)
-const handleDragging = computed(
-  () => Boolean(cropDrag.value && cropDrag.value.mode !== 'move'),
-)
 const docAspect = computed(() => {
   if (workspace.cropping && workspace.cropFrame) {
     return workspace.cropFrame.width / Math.max(1, workspace.cropFrame.height)
@@ -45,69 +39,71 @@ const docAspect = computed(() => {
   return workspace.canvasHeight > 0 ? workspace.canvasWidth / workspace.canvasHeight : 1
 })
 
-/** Layout box = crop selection while cropping; full pasteboard otherwise. */
-const layoutWidth = computed(() => {
-  if (handleDragging.value) return workspace.canvasWidth
-  if (workspace.cropping && workspace.cropFrame) return workspace.cropFrame.width
-  return workspace.canvasWidth
-})
-const layoutHeight = computed(() => {
-  if (handleDragging.value) return workspace.canvasHeight
-  if (workspace.cropping && workspace.cropFrame) return workspace.cropFrame.height
-  return workspace.canvasHeight
-})
+/** Layout box for non-crop fit/nav; crop uses pasteboard via screenEdges(0,0,…). */
+const layoutWidth = computed(() => workspace.canvasWidth)
+const layoutHeight = computed(() => workspace.canvasHeight)
+
+/** Doc box → screen edges via consistent rounding (not round(w*z)). */
+function screenEdges(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  z: number,
+) {
+  const l = Math.round(left * z)
+  const t = Math.round(top * z)
+  const r = Math.round((left + width) * z)
+  const b = Math.round((top + height) * z)
+  return { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t }
+}
 
 const scalerStyle = computed(() => {
   if (!hasDocument.value) return { width: '0px', height: '0px' }
   const z = workspace.zoom
-  const w = Math.round(layoutWidth.value * z)
-  const h = Math.round(layoutHeight.value * z)
+  const frame = workspace.cropFrame
+  const drag = cropDrag.value
+  // Freeze only after real movement; pointerdown alone must keep centered layout.
+  const freezingPasteboard = Boolean(drag && drag.mode !== 'move' && drag.moved && frame)
+
+  // Crop: scaler === pasteboard (hole is inset). A hole-sized scaler + overflowing
+  // frame was clipped because `transform` makes overflow:visible compute like auto.
+  let w: number
+  let h: number
+  if (workspace.cropping) {
+    const board = screenEdges(0, 0, workspace.canvasWidth, workspace.canvasHeight, z)
+    w = Math.max(1, board.width)
+    h = Math.max(1, board.height)
+  } else {
+    w = Math.round(layoutWidth.value * z)
+    h = Math.round(layoutHeight.value * z)
+  }
+
   const style: Record<string, string> = {
     width: `${w}px`,
     height: `${h}px`,
   }
   if (!workspace.cropping) return style
 
-  // Handle drag: freeze pasteboard on screen — hole moves over a still image (no shimmer).
-  const drag = cropDrag.value
-  if (drag && drag.mode !== 'move') {
+  if (freezingPasteboard && drag) {
     style.position = 'absolute'
-    style.left = `${Math.round(drag.pasteboardScreen.left)}px`
-    style.top = `${Math.round(drag.pasteboardScreen.top)}px`
+    style.left = `${drag.pasteboardScreen.left}px`
+    style.top = `${drag.pasteboardScreen.top}px`
     style.transform = 'none'
     return style
   }
 
+  // Center without transform — transform on the scaler clips pasteboard overflow.
   style.position = 'absolute'
-  style.left = '50%'
-  style.top = '50%'
-  style.transform = 'translate(-50%, -50%)'
+  style.left = `calc(50% - ${w / 2}px)`
+  style.top = `calc(50% - ${h / 2}px)`
+  style.transform = 'none'
   return style
 })
 
 const frameStyle = computed(() => {
   if (!hasDocument.value) return {}
   const z = workspace.zoom
-  if (workspace.cropping && workspace.cropFrame) {
-    // During handle drag pasteboard is 1:1 with the scaler — no live -frame offset.
-    if (handleDragging.value) {
-      return {
-        width: `${workspace.canvasWidth}px`,
-        height: `${workspace.canvasHeight}px`,
-        left: '0px',
-        top: '0px',
-        transform: `scale(${z})`,
-      }
-    }
-    const { left, top } = workspace.cropFrame
-    return {
-      width: `${workspace.canvasWidth}px`,
-      height: `${workspace.canvasHeight}px`,
-      left: `${Math.round(-left * z)}px`,
-      top: `${Math.round(-top * z)}px`,
-      transform: `scale(${z})`,
-    }
-  }
   return {
     width: `${workspace.canvasWidth}px`,
     height: `${workspace.canvasHeight}px`,
@@ -135,38 +131,12 @@ const cropHoleStyle = computed(() => {
   const frame = workspace.cropFrame
   if (!workspace.cropping || !frame) return null
   const z = workspace.zoom
-  const drag = cropDrag.value
-
-  let style: Record<string, string>
-  if (drag && drag.mode !== 'move') {
-    // Derive hole from the pinned screen edge so round(l*z)+round(w*z) can't
-    // jitter the opposite side by 1px while left+width stays constant in doc space.
-    const dir = drag.mode
-    const pb = drag.pasteboardScreen
-    const pin = drag.pinScreen
-    const w = Math.max(1, Math.round(frame.width * z))
-    const h = Math.max(1, Math.round(frame.height * z))
-    let left: number
-    let top: number
-    if (dir.includes('w')) left = Math.round(pin.right - pb.left) - w
-    else if (dir.includes('e')) left = Math.round(pin.left - pb.left)
-    else left = Math.round(frame.left * z)
-    if (dir.includes('n')) top = Math.round(pin.bottom - pb.top) - h
-    else if (dir.includes('s')) top = Math.round(pin.top - pb.top)
-    else top = Math.round(frame.top * z)
-    style = {
-      left: `${left}px`,
-      top: `${top}px`,
-      width: `${w}px`,
-      height: `${h}px`,
-    }
-  } else {
-    style = {
-      left: '0px',
-      top: '0px',
-      width: '100%',
-      height: '100%',
-    }
+  const edges = screenEdges(frame.left, frame.top, frame.width, frame.height, z)
+  const style: Record<string, string> = {
+    left: `${edges.left}px`,
+    top: `${edges.top}px`,
+    width: `${Math.max(1, edges.width)}px`,
+    height: `${Math.max(1, edges.height)}px`,
   }
   if (workspace.cropShape === 'ellipse') {
     style.borderRadius = '50%'
@@ -409,17 +379,31 @@ function onViewportScroll() {
   syncNavigator()
 }
 
+/** Match idle scalerStyle (`calc(50% - w/2)`) using post-grow canvas size. */
+function centeredPasteboardScreen(): { left: number; top: number } {
+  const vp = viewportRef.value
+  if (!vp) return { left: 0, top: 0 }
+  const board = screenEdges(0, 0, workspace.canvasWidth, workspace.canvasHeight, workspace.zoom)
+  return {
+    left: Math.round((vp.clientWidth - board.width) / 2),
+    top: Math.round((vp.clientHeight - board.height) / 2),
+  }
+}
+
 function stopCropDrag() {
   const drag = cropDrag.value
   const wasHandle = Boolean(drag && drag.mode !== 'move')
   const wasMove = drag?.mode === 'move'
+  const handleMoved = Boolean(wasHandle && drag?.moved)
   const anchor = wasHandle && drag ? drag.mode : undefined
   cropDrag.value = null
   window.removeEventListener('pointermove', onCropDragMove)
   window.removeEventListener('pointerup', stopCropDrag)
   window.removeEventListener('pointercancel', stopCropDrag)
-  if (wasHandle) api?.commitCropFrameBox(anchor)
-  else if (wasMove) {
+  if (wasHandle) {
+    // Click with no drag: nothing to tear down (snap begins on first move only).
+    if (handleMoved) api?.commitCropFrameBox(anchor)
+  } else if (wasMove) {
     api?.endCropImagePan()
     api?.snapCropImageToFrame()
   }
@@ -440,12 +424,28 @@ function onCropDragMove(e: PointerEvent) {
     return
   }
 
-  // Edge-anchored over a frozen pasteboard: only the hole rect changes.
+  // Ignore zero-delta moves (click often synthesizes a pointermove at rest).
+  if (e.clientX === drag.startX && e.clientY === drag.startY) return
+
+  const dir = drag.mode
+
+  // First real move: unclip full image, start snap, freeze pasteboard.
+  // Use computed center (not getBoundingClientRect) so a same-turn board grow
+  // doesn't freeze the pre-Vue-layout origin.
+  if (!drag.moved) {
+    const fit = api?.beginCropHandleSnap(dir)
+    if (fit && (fit.dx || fit.dy)) {
+      drag.origin.left += fit.dx
+      drag.origin.top += fit.dy
+    }
+    drag.pasteboardScreen = centeredPasteboardScreen()
+    drag.moved = true
+  }
+
   const dx = (e.clientX - drag.startX) / z
   const dy = (e.clientY - drag.startY) / z
   let width = origin.width
   let height = origin.height
-  const dir = drag.mode
 
   if (dir.includes('e')) width = origin.width + dx
   if (dir.includes('w')) width = origin.width - dx
@@ -459,21 +459,15 @@ function onCropDragMove(e: PointerEvent) {
     { fromHandle: true, relayout: false, anchor: dir, origin },
   )
 
-  // Pasteboard grew upward/left: content shifted in doc space. Move the frozen
-  // scaler with pasteboardScreen so the image stays put; leave pinScreen alone
-  // (hole left = pin − pb, so shifting both would jump the hole off the image).
   const boardShift = snap?.pasteboardShift
   if (boardShift && (boardShift.dx || boardShift.dy)) {
-    const sx = boardShift.dx * z
-    const sy = boardShift.dy * z
-    drag.pasteboardScreen.left -= sx
-    drag.pasteboardScreen.top -= sy
+    drag.pasteboardScreen.left -= Math.round(boardShift.dx * z)
+    drag.pasteboardScreen.top -= Math.round(boardShift.dy * z)
     drag.origin.left += boardShift.dx
     drag.origin.top += boardShift.dy
   }
 
-  // Rebaseline only on acquire (not every held frame). Keep the pinned edge from
-  // the pre-move origin so it stays aligned with pinScreen (CSS hole).
+  // Rebaseline once when snap first acquires so the magnet pull doesn't rubber-band.
   const frame = workspace.cropFrame
   const pinOrigin = drag.origin
   if (snap?.held) {
@@ -514,38 +508,18 @@ function onCropPointerDown(e: PointerEvent, mode: 'move' | HandleDir) {
   if (e.button !== 0 || !workspace.cropFrame) return
   e.preventDefault()
   e.stopPropagation()
-  const vp = viewportRef.value
-  const scaler = scalerRef.value
   const frame = workspace.cropFrame
-  const z = workspace.zoom
-  let pasteboardScreen = { left: 0, top: 0 }
-  let pinScreen = { left: 0, top: 0, right: 0, bottom: 0 }
-  if (vp && scaler && frame) {
-    const vpR = vp.getBoundingClientRect()
-    const holeR = scaler.getBoundingClientRect()
-    pinScreen = {
-      left: holeR.left - vpR.left,
-      top: holeR.top - vpR.top,
-      right: holeR.right - vpR.left,
-      bottom: holeR.bottom - vpR.top,
-    }
-    // Hole aligns with frame; back out pasteboard origin in viewport space.
-    pasteboardScreen = {
-      left: pinScreen.left - frame.left * z,
-      top: pinScreen.top - frame.top * z,
-    }
-  }
   cropDrag.value = {
     mode,
     startX: e.clientX,
     startY: e.clientY,
     origin: { ...frame },
-    pasteboardScreen,
-    pinScreen,
+    pasteboardScreen: { left: 0, top: 0 },
+    moved: false,
     snapLatched: false,
   }
+  // Handle snap + pasteboard freeze start on first real move (click stays inert).
   if (mode === 'move') api?.beginCropImagePan()
-  else api?.beginCropHandleSnap(mode)
   window.addEventListener('pointermove', onCropDragMove)
   window.addEventListener('pointerup', stopCropDrag)
   window.addEventListener('pointercancel', stopCropDrag)
@@ -600,7 +574,6 @@ watch(
         :class="{
           ready: hasDocument,
           cropping: workspace.cropping,
-          'handle-dragging': handleDragging,
         }"
         :style="scalerStyle"
       >
@@ -618,7 +591,9 @@ watch(
           v-if="cropHoleStyle"
           class="crop-hole"
           :class="{
-            dragging: Boolean(cropDrag),
+            dragging: Boolean(
+              cropDrag && (cropDrag.mode === 'move' || cropDrag.moved),
+            ),
             'snap-l': workspace.cropSnapEdges.left,
             'snap-r': workspace.cropSnapEdges.right,
             'snap-t': workspace.cropSnapEdges.top,
@@ -728,15 +703,16 @@ watch(
 }
 
 /*
- * Layout box === selection. Pasteboard is larger and offset underneath so
- * image overflow stays visible outside the hole (dimmed by .crop-hole).
+ * Layout box === pasteboard. Crop hole is inset; image overflow stays visible
+ * outside the hole (dimmed by .crop-hole). No transform on the scaler — a
+ * transform would force-clip overflow and hide the bitmap past the hole.
  */
 .canvas-scaler.cropping {
   outline: none;
   box-shadow: none;
   border-radius: 0;
   overflow: visible;
-  /* position/left/top/transform come from scalerStyle */
+  /* position/left/top come from scalerStyle */
 }
 
 .canvas-scaler.cropping .canvas-frame {

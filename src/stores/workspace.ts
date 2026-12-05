@@ -162,7 +162,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   function updateMeta(partial: Partial<ImageMeta>) {
     if (!meta.value) return
     meta.value = { ...meta.value, ...partial }
-    // During crop, canvas size is owned by layoutCropStage (equals selection).
+    // During crop, canvas size is owned by layoutCropStage (pasteboard ≥ selection).
     if (!cropping.value && (partial.width != null || partial.height != null)) {
       setCanvasSize(meta.value.width, meta.value.height)
     }
