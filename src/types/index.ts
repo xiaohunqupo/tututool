@@ -16,6 +16,9 @@ export type EditorTool =
 
 export type ExportFormat = 'image/jpeg' | 'image/png' | 'image/webp'
 
+/** Crop-time rotate behavior (adjust panel). */
+export type CropRotateMode = 'match' | 'free' | 'internal' | 'size'
+
 export interface ImageMeta {
   name: string
   width: number

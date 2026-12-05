@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { ImageMeta, WorkspaceMode } from '@/types'
+import type { CropRotateMode, ImageMeta, WorkspaceMode } from '@/types'
 
 export const useWorkspaceStore = defineStore('workspace', () => {
   const mode = ref<WorkspaceMode>('preview')
@@ -41,10 +41,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const cropAngle = ref(0)
   /**
    * Crop rotate tool (always on while cropping; default match):
-   * - free: center-pivot, no edge snap, scale only grows
    * - match: center-pivot, temp cover-scale from a remembered base until gesture ends
+   * - free: center-pivot, no edge snap, scale only grows
+   * - internal: rotate content inside the crop (behavior TBD)
+   * - size: size-aware rotate (behavior TBD)
    */
-  const cropRotateMode = ref<'free' | 'match'>('match')
+  const cropRotateMode = ref<CropRotateMode>('match')
 
   function setMode(next: WorkspaceMode) {
     mode.value = next
@@ -71,7 +73,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     cropAngle.value = Number.isFinite(n) ? Math.min(180, Math.max(-180, n)) : 0
   }
 
-  function setCropRotateMode(next: 'free' | 'match') {
+  function setCropRotateMode(next: CropRotateMode) {
     cropRotateMode.value = next
   }
 

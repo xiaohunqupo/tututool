@@ -40,7 +40,7 @@ const panelTitle = computed(
 <template>
   <aside class="right">
     <div v-if="editor.activeTool" class="panel">
-      <div class="panel-head">
+      <div v-if="editor.activeTool !== 'adjust'" class="panel-head">
         <div class="panel-title">{{ panelTitle }}</div>
         <t-button
           variant="text"
@@ -125,15 +125,15 @@ const panelTitle = computed(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 14px 8px;
-  border-bottom: 1px solid var(--tt-border);
+  padding: var(--td-comp-paddingTB-m) var(--td-comp-paddingLR-l) var(--td-comp-paddingTB-s);
+  border-bottom: 1px solid var(--td-component-border);
 }
 .panel-title {
-  font-weight: 600;
-  font-size: 14px;
+  font: var(--td-font-title-small);
+  color: var(--td-text-color-primary);
 }
 .panel-body {
-  padding: 14px;
+  padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-l);
   overflow: auto;
   flex: 1;
 }

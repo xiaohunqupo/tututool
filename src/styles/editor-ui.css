@@ -1,56 +1,57 @@
+/* Shared editor panel chrome — prefer TDesign size props + design tokens. */
+
 .tt-submenu {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--td-comp-margin-l);
 }
 
 .tt-submenu-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--td-comp-margin-m);
 }
 
 .tt-submenu-label {
-  font-size: 12px;
-  color: var(--tt-text-secondary);
-  letter-spacing: 0.02em;
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-secondary);
 }
 
 .tt-submenu-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--td-comp-margin-s);
 }
 
 .tt-submenu-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--td-comp-margin-s);
 }
 
 .tt-range-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--td-comp-margin-s);
 }
 
 .tt-range-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 12px;
-  color: var(--tt-text-secondary);
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-secondary);
 }
 
 .tt-chrome-btn {
   display: inline-flex !important;
   align-items: center;
-  gap: 4px;
+  gap: var(--td-comp-margin-xxs);
 }
 
 .tt-divider {
   width: 1px;
-  height: 20px;
-  background: var(--tt-border);
-  margin: 0 4px;
+  height: var(--td-comp-size-xs);
+  background: var(--td-component-border);
+  margin: 0 var(--td-comp-margin-xxs);
 }

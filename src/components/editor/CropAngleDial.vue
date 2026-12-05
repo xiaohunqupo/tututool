@@ -10,8 +10,8 @@ const props = withDefaults(
   }>(),
   {
     modelValue: 0,
-    min: -60,
-    max: 60,
+    min: -180,
+    max: 180,
   },
 )
 

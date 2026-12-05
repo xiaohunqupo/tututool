@@ -135,7 +135,8 @@ let cropCornerRadius = 32
 
 /** Live straighten gesture: remembers pre-rotate pose so match-scale can shrink back. */
 type StraightenSession = {
-  mode: 'free' | 'match'
+  /** `internal` / `size` reserved; currently behave like `free` until implemented. */
+  mode: 'free' | 'match' | 'internal' | 'size'
   baseAngle: number
   baseLeft: number
   baseTop: number
@@ -1277,7 +1278,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const img = getMainImage()
     const session = cropSession
     if (!img || !session?.active) return
-    const mode = workspace.cropRotateMode === 'match' ? 'match' : 'free'
+    const mode = workspace.cropRotateMode
     if (img.originX !== 'center' || img.originY !== 'center') {
       const c = img.getCenterPoint()
       img.set({ originX: 'center', originY: 'center', left: c.x, top: c.y })
@@ -1321,7 +1322,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     // Always use the live crop center (layout may have shifted the pasteboard).
     const pivotX = session.frameLeft + session.frameW / 2
     const pivotY = session.frameTop + session.frameH / 2
-    const mode = gesture?.mode ?? (workspace.cropRotateMode === 'match' ? 'match' : 'free')
+    const mode = gesture?.mode ?? workspace.cropRotateMode
 
     if (mode === 'match') {
       // Always exact cover: enlarge or shrink with angle so the crop stays matched.
@@ -1343,6 +1344,20 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         left: pivotX,
         top: pivotY,
       })
+    } else if (mode === 'internal' || mode === 'size') {
+      // TODO: internal / size rotate — placeholder = free for now.
+      rotateImageAroundPivot(img, nextAngle, pivotX, pivotY)
+      const f =
+        minCoverScaleFactorAboutPivot(
+          img,
+          pivotX,
+          pivotY,
+          session.frameLeft,
+          session.frameTop,
+          session.frameW,
+          session.frameH,
+        ) * 1.002
+      if (f > 1 + 1e-6) scaleImageAroundPivot(img, f, pivotX, pivotY)
     } else {
       rotateImageAroundPivot(img, nextAngle, pivotX, pivotY)
       // Free rotate: grow only to keep cover; never shrink mid-gesture.
