@@ -25,9 +25,19 @@ type FavoriteSize = {
   height: number
 }
 
+type FavoriteRatio = {
+  id: string
+  /** width / height */
+  value: number
+  /** Reduced label like "16:9". */
+  label: string
+}
+
 const FAVORITE_KEY = 'tututool.cropSizeFavorites'
+const FAVORITE_RATIO_KEY = 'tututool.cropRatioFavorites'
 /** CSS / screen DPI — 96px = 1in = 2.54cm (matches common web/image tools). */
 const CSS_DPI = 96
+const RATIO_EPS = 1e-3
 
 const api = inject(fabricApiKey)
 const workspace = useWorkspaceStore()
@@ -44,6 +54,7 @@ const lock = ref(true)
 const ratio = ref((workspace.meta?.width || 1) / (workspace.meta?.height || 1))
 const sizeUnit = ref<SizeUnit>('px')
 const favorites = ref<FavoriteSize[]>(loadFavorites())
+const ratioFavorites = ref<FavoriteRatio[]>(loadRatioFavorites())
 const sourceSize = ref({
   w: workspace.meta?.width || workspace.canvasWidth || 0,
   h: workspace.meta?.height || workspace.canvasHeight || 0,
@@ -70,6 +81,55 @@ function loadFavorites(): FavoriteSize[] {
 
 function saveFavorites() {
   localStorage.setItem(FAVORITE_KEY, JSON.stringify(favorites.value))
+}
+
+function loadRatioFavorites(): FavoriteRatio[] {
+  try {
+    const raw = localStorage.getItem(FAVORITE_RATIO_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as FavoriteRatio[]
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item) =>
+        item &&
+        typeof item.value === 'number' &&
+        item.value > 0 &&
+        typeof item.label === 'string' &&
+        item.label.length > 0,
+    )
+  } catch {
+    return []
+  }
+}
+
+function saveRatioFavorites() {
+  localStorage.setItem(FAVORITE_RATIO_KEY, JSON.stringify(ratioFavorites.value))
+}
+
+function gcd(a: number, b: number): number {
+  let x = Math.abs(Math.round(a))
+  let y = Math.abs(Math.round(b))
+  while (y) {
+    const t = y
+    y = x % y
+    x = t
+  }
+  return x || 1
+}
+
+function formatRatioLabel(w: number, h: number) {
+  const rw = Math.max(1, Math.round(w))
+  const rh = Math.max(1, Math.round(h))
+  const g = gcd(rw, rh)
+  return `${rw / g}:${rh / g}`
+}
+
+function currentAspect() {
+  return width.value / Math.max(height.value, 1)
+}
+
+function ratiosEqual(a: number, b: number) {
+  return Math.abs(a - b) <= RATIO_EPS
 }
 
 function pxToUnit(px: number, unit: SizeUnit) {
@@ -136,9 +196,20 @@ const maxCornerRadius = computed(() => {
   return Math.max(0, Math.floor(Math.min(w, h) / 2))
 })
 
-const isFavorite = computed(() =>
-  favorites.value.some((item) => item.width === width.value && item.height === height.value),
-)
+const isFavorite = computed(() => {
+  if (cropTab.value === 'ratio') {
+    const aspect = currentAspect()
+    return ratioFavorites.value.some((item) => ratiosEqual(item.value, aspect))
+  }
+  return favorites.value.some((item) => item.width === width.value && item.height === height.value)
+})
+
+const favoriteTooltip = computed(() => {
+  if (cropTab.value === 'ratio') {
+    return isFavorite.value ? t('adjust.unfavoriteRatio') : t('adjust.favoriteRatio')
+  }
+  return isFavorite.value ? t('adjust.unfavorite') : t('adjust.favorite')
+})
 
 const shapeOptions: { id: CropShape; icon: ToolSvgName; labelKey: MessageKey }[] = [
   { id: 'rect', icon: 'rect', labelKey: 'adjust.shapeRect' },
@@ -217,11 +288,6 @@ onBeforeUnmount(() => {
   // Commit crop when leaving the tool; undo/redo covers reverts.
   void api?.applyCrop()
 })
-
-function onCropTabChange(_tab: string | number | boolean) {
-  void _tab
-  pickFree()
-}
 
 function startCropMode(opts: {
   width?: number
@@ -351,17 +417,41 @@ function toggleLock() {
 }
 
 function toggleFavorite() {
+  if (cropTab.value === 'ratio') {
+    const aspect = currentAspect()
+    if (!(aspect > 0) || !(width.value > 0 && height.value > 0)) return
+    const idx = ratioFavorites.value.findIndex((item) => ratiosEqual(item.value, aspect))
+    if (idx >= 0) {
+      ratioFavorites.value.splice(idx, 1)
+      selectedSizeId.value = 'free'
+    } else {
+      const id = `fav-ratio-${Date.now()}`
+      ratioFavorites.value.unshift({
+        id,
+        value: aspect,
+        label: formatRatioLabel(width.value, height.value),
+      })
+      selectedSizeId.value = `rfav:${id}`
+    }
+    saveRatioFavorites()
+    return
+  }
+
   const idx = favorites.value.findIndex(
     (item) => item.width === width.value && item.height === height.value,
   )
   if (idx >= 0) {
     favorites.value.splice(idx, 1)
+    // Removed list row — fall back to free crop selection (crop box unchanged).
+    selectedSizeId.value = 'free'
   } else if (width.value > 0 && height.value > 0) {
+    const id = `fav-${width.value}x${height.value}-${Date.now()}`
     favorites.value.unshift({
-      id: `fav-${width.value}x${height.value}-${Date.now()}`,
+      id,
       width: width.value,
       height: height.value,
     })
+    selectedSizeId.value = id
   }
   saveFavorites()
 }
@@ -373,6 +463,12 @@ function pickFavorite(item: FavoriteSize) {
   ratio.value = item.width / Math.max(item.height, 1)
   lock.value = true
   startCropMode({ width: item.width, height: item.height })
+}
+
+function pickRatioFavorite(item: FavoriteRatio) {
+  selectedSizeId.value = `rfav:${item.id}`
+  ratio.value = item.value
+  startCropMode({ ratio: item.value })
 }
 
 function setCropRotateMode(mode: string | number | boolean) {
@@ -462,7 +558,6 @@ watch(
         v-model="cropTab"
         class="seg"
         variant="primary-filled"
-        @change="onCropTabChange"
       >
         <t-radio-button value="size">{{ t('adjust.tabSize') }}</t-radio-button>
         <t-radio-button value="ratio">{{ t('adjust.tabRatio') }}</t-radio-button>
@@ -508,6 +603,15 @@ watch(
           @click="pickOriginalRatio"
         >
           {{ t('adjust.originalRatio') }}
+        </t-list-item>
+        <t-list-item
+          v-for="item in ratioFavorites"
+          :key="item.id"
+          :class="{ 'is-active': selectedSizeId === `rfav:${item.id}` }"
+          @click="pickRatioFavorite(item)"
+        >
+          {{ item.label }}
+          <template #action>{{ t('adjust.favorites') }}</template>
         </t-list-item>
         <t-list-item
           v-for="item in ratioPresets"
@@ -562,7 +666,7 @@ watch(
           :options="unitOptions"
           :popup-props="{ overlayClassName: 'unit-select-popup' }"
         />
-        <t-tooltip :content="isFavorite ? t('adjust.unfavorite') : t('adjust.favorite')">
+        <t-tooltip :content="favoriteTooltip">
           <t-button
             size="small"
             variant="outline"
