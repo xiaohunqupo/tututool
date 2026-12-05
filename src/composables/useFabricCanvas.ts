@@ -123,7 +123,14 @@ export interface FabricCanvasApi {
       anchor?: string
       origin?: { left: number; top: number; width: number; height: number }
     },
-  ) => void
+  ) =>
+    | {
+        held: boolean
+        acquired: boolean
+        /** Pasteboard grew and content shifted by this many doc px (prepend). */
+        pasteboardShift?: { dx: number; dy: number }
+      }
+    | void
   commitCropFrameBox: (anchor?: string) => void
   /** Soft-snap image edges to the selection (call on drag end). */
   snapCropImageToFrame: () => void
@@ -642,13 +649,71 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   const CROP_SNAP_ACQUIRE_PX = 8
   /** Once snapped, raw gap must exceed acquire×this to release (avnac ≈ 2.5). */
   const CROP_SNAP_RELEASE_MULT = 2.5
+  /**
+   * Floor in document px so pasteboard inset (`expandPasteboardIfNeeded` margin 8)
+   * stays inside the acquire band when view zoom > 1 (otherwise 8/zoom < 8 and
+   * edges near the pasteboard never catch).
+   */
+  const CROP_SNAP_ACQUIRE_DOC_FLOOR = 8
 
   function cropSnapAcquire() {
-    return CROP_SNAP_ACQUIRE_PX / Math.max(workspace.zoom, 0.05)
+    return Math.max(
+      CROP_SNAP_ACQUIRE_DOC_FLOOR,
+      CROP_SNAP_ACQUIRE_PX / Math.max(workspace.zoom, 0.05),
+    )
   }
 
   function cropSnapRelease() {
     return cropSnapAcquire() * CROP_SNAP_RELEASE_MULT
+  }
+
+  /**
+   * Axis-aligned image box in scene/pasteboard px. Prefer Fabric AABB after
+   * strokeWidth:0; fall back to center+source size if coords are unavailable.
+   */
+  function imageSceneBounds(img: FabricImage) {
+    if ((img.strokeWidth || 0) !== 0) img.set({ strokeWidth: 0 })
+    img.setCoords()
+    const r = img.getBoundingRect()
+    if (
+      Number.isFinite(r.left) &&
+      Number.isFinite(r.top) &&
+      r.width > 0 &&
+      r.height > 0
+    ) {
+      return {
+        left: r.left,
+        top: r.top,
+        width: r.width,
+        height: r.height,
+        right: r.left + r.width,
+        bottom: r.top + r.height,
+      }
+    }
+    if (img.originX !== 'center' || img.originY !== 'center') {
+      const c = img.getCenterPoint()
+      img.set({ originX: 'center', originY: 'center', left: c.x, top: c.y })
+    }
+    const { width: iw, height: ih } = imageSourceSize(img)
+    const sx = Math.abs(img.scaleX || 1)
+    const sy = Math.abs(img.scaleY || 1)
+    const ang = ((img.angle || 0) * Math.PI) / 180
+    const cos = Math.abs(Math.cos(ang))
+    const sin = Math.abs(Math.sin(ang))
+    const sw = iw * sx
+    const sh = ih * sy
+    const bw = sw * cos + sh * sin
+    const bh = sw * sin + sh * cos
+    const cx = img.left || 0
+    const cy = img.top || 0
+    return {
+      left: cx - bw / 2,
+      top: cy - bh / 2,
+      width: bw,
+      height: bh,
+      right: cx + bw / 2,
+      bottom: cy + bh / 2,
+    }
   }
 
   type CropConstrainOpts = {
@@ -851,8 +916,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       }
     }
 
-    img.setCoords()
-    const b = img.getBoundingRect()
+    const b = imageSceneBounds(img)
     const setHoldX = live || pinHeld ? (h: CropSnapHold | null) => { cropEdgeHold.x = h } : null
     const setHoldY = live || pinHeld ? (h: CropSnapHold | null) => { cropEdgeHold.y = h } : null
     const dx = alignCropAxis(
@@ -889,13 +953,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const img = getMainImage()
     const session = cropSession
     if (!img || !session?.active) return
-    img.setCoords()
-    const b = img.getBoundingRect()
+    const b = imageSceneBounds(img)
     const tol = cropSnapAcquire()
     const distL = session.frameLeft - b.left
-    const distR = b.left + b.width - (session.frameLeft + session.frameW)
+    const distR = b.right - (session.frameLeft + session.frameW)
     const distT = session.frameTop - b.top
-    const distB = b.top + b.height - (session.frameTop + session.frameH)
+    const distB = b.bottom - (session.frameTop + session.frameH)
     if (distL >= -0.5 && distL <= tol) cropEdgeHold.x = 'start'
     else if (distR >= -0.5 && distR <= tol) cropEdgeHold.x = 'end'
     else cropEdgeHold.x = null
@@ -912,15 +975,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       workspace.setCropSnapEdges({})
       return
     }
-    img.setCoords()
-    const b = img.getBoundingRect()
+    const b = imageSceneBounds(img)
     const tol = cropSnapAcquire()
     const handle = cropHandleSnap
     const pin = handle?.pinSnap
     const distL = session.frameLeft - b.left
-    const distR = b.left + b.width - (session.frameLeft + session.frameW)
+    const distR = b.right - (session.frameLeft + session.frameW)
     const distT = session.frameTop - b.top
-    const distB = b.top + b.height - (session.frameTop + session.frameH)
+    const distB = b.bottom - (session.frameTop + session.frameH)
     workspace.setCropSnapEdges({
       left:
         cropEdgeHold.x === 'start' ||
@@ -957,6 +1019,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       lockRotation: true,
       lockScalingFlip: true,
       objectCaching: false,
+      // Default Fabric strokeWidth (1) inflates AABB and shifts snap targets.
+      strokeWidth: 0,
     })
   }
 
@@ -1312,6 +1376,51 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas) return
     canvas.setDimensions({ width, height })
     workspace.setCanvasSize(width, height)
+  }
+
+  /**
+   * Grow the pasteboard so `box` fits with margin. Prefers extending right/bottom.
+   * If the box needs space above/left, prepend and shift image + frame (caller must
+   * compensate pinScreen / pasteboardScreen by the returned shift).
+   */
+  function growPasteboardToFit(box: {
+    left: number
+    top: number
+    width: number
+    height: number
+  }): { dx: number; dy: number } {
+    const canvas = canvasRef.value
+    const session = cropSession
+    if (!canvas || !session?.active) return { dx: 0, dy: 0 }
+    const margin = 40
+    const curW = canvas.getWidth()
+    const curH = canvas.getHeight()
+    let dx = 0
+    let dy = 0
+    if (box.left < margin) dx = Math.ceil(margin - box.left)
+    if (box.top < margin) dy = Math.ceil(margin - box.top)
+    const left = box.left + dx
+    const top = box.top + dy
+    const needW = Math.ceil(left + box.width + margin)
+    const needH = Math.ceil(top + box.height + margin)
+    const newW = Math.max(curW + dx, needW)
+    const newH = Math.max(curH + dy, needH)
+    if (dx === 0 && dy === 0 && newW === curW && newH === curH) {
+      return { dx: 0, dy: 0 }
+    }
+    if (dx || dy) {
+      const img = getMainImage()
+      if (img) {
+        img.set({
+          left: (img.left || 0) + dx,
+          top: (img.top || 0) + dy,
+        })
+      }
+      session.frameLeft += dx
+      session.frameTop += dy
+    }
+    syncDocumentSize(newW, newH)
+    return { dx, dy }
   }
 
   function setInteractive(enabled: boolean) {
@@ -2062,18 +2171,21 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   function beginCropHandleSnap(anchor: string) {
     const pinSnap = { left: false, right: false, top: false, bottom: false }
+    // Seed prev gaps at pointer-down so the first move can detect crossing the
+    // snap line (a single pointerjump often skips the whole acquire band).
+    let prevX: number | null = null
+    let prevY: number | null = null
     const img = getMainImage()
     const session = cropSession
     if (img && session?.active) {
-      img.setCoords()
-      const b = img.getBoundingRect()
+      const b = imageSceneBounds(img)
       // Release band: edges still “held” by pan hysteresis count as pinned-snap.
       const tol = cropSnapRelease()
       const flush = (d: number) => d >= -0.5 && d <= tol
       const distL = session.frameLeft - b.left
-      const distR = b.left + b.width - (session.frameLeft + session.frameW)
+      const distR = b.right - (session.frameLeft + session.frameW)
       const distT = session.frameTop - b.top
-      const distB = b.top + b.height - (session.frameTop + session.frameH)
+      const distB = b.bottom - (session.frameTop + session.frameH)
       // Opposite edge is pinned for this handle; keep its snap chrome if flush/held.
       if (anchor.includes('n')) {
         pinSnap.bottom =
@@ -2091,13 +2203,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         pinSnap.left =
           cropEdgeHold.x === 'start' || flush(distL)
       }
+      // Signed gaps match snapFrameEdgesToImage (frameEdge - imageEdge).
+      if (anchor.includes('w')) prevX = distL
+      else if (anchor.includes('e')) prevX = -distR
+      if (anchor.includes('n')) prevY = distT
+      else if (anchor.includes('s')) prevY = -distB
     }
     clearCropEdgeHold()
     cropHandleSnap = {
       edgeX: null,
       edgeY: null,
-      prevX: null,
-      prevY: null,
+      prevX,
+      prevY,
       anchor,
       pinSnap,
     }
@@ -2219,69 +2336,114 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     anchor: string,
     aspect: number | null,
     origin: { left: number; top: number; width: number; height: number },
-  ) {
+  ): {
+    held: boolean
+    acquired: boolean
+    pasteboardShift?: { dx: number; dy: number }
+  } {
     const session = cropSession
     const canvas = canvasRef.value
-    if (!session?.active || !canvas) return
+    if (!session?.active || !canvas) return { held: false, acquired: false }
 
-    const pinRight = origin.left + origin.width
-    const pinBottom = origin.top + origin.height
-    const pinCx = origin.left + origin.width / 2
-    const pinCy = origin.top + origin.height / 2
+    let pinOrigin = origin
+    let pinRight = pinOrigin.left + pinOrigin.width
+    let pinBottom = pinOrigin.top + pinOrigin.height
+    const prevHoldX = cropHandleSnap?.edgeX ?? null
+    const prevHoldY = cropHandleSnap?.edgeY ?? null
 
     let w = Math.max(8, Math.round(width))
     let h = Math.max(8, Math.round(height))
     if (aspect && aspect > 0) {
       if (anchor === 'e' || anchor === 'w') h = Math.max(8, Math.round(w / aspect))
       else if (anchor === 'n' || anchor === 's') w = Math.max(8, Math.round(h * aspect))
-      else if (Math.abs(w - origin.width) >= Math.abs(h - origin.height)) {
+      else if (Math.abs(w - pinOrigin.width) >= Math.abs(h - pinOrigin.height)) {
         h = Math.max(8, Math.round(w / aspect))
       } else {
         w = Math.max(8, Math.round(h * aspect))
       }
     }
 
-    const maxW = canvas.getWidth()
-    const maxH = canvas.getHeight()
-    // Clamp into pasteboard without breaking a locked aspect.
-    if (aspect && aspect > 0) {
-      if (w > maxW) {
-        w = maxW
-        h = Math.max(8, Math.round(w / aspect))
-      }
-      if (h > maxH) {
-        h = maxH
-        w = Math.max(8, Math.round(h * aspect))
-      }
-      if (w > maxW) {
-        w = maxW
-        h = Math.max(8, Math.round(w / aspect))
-      }
-    } else {
-      w = Math.min(w, maxW)
-      h = Math.min(h, maxH)
-    }
-
     let left: number
     let top: number
     if (anchor.includes('w')) left = pinRight - w
-    else if (anchor.includes('e')) left = origin.left
-    else left = Math.round(pinCx - w / 2)
+    else if (anchor.includes('e')) left = pinOrigin.left
+    else left = Math.round(pinOrigin.left + pinOrigin.width / 2 - w / 2)
 
     if (anchor.includes('n')) top = pinBottom - h
-    else if (anchor.includes('s')) top = origin.top
-    else top = Math.round(pinCy - h / 2)
+    else if (anchor.includes('s')) top = pinOrigin.top
+    else top = Math.round(pinOrigin.top + pinOrigin.height / 2 - h / 2)
 
-    left = Math.min(Math.max(0, left), Math.max(0, maxW - w))
-    top = Math.min(Math.max(0, top), Math.max(0, maxH - h))
+    // Grow pasteboard when the hole would hit the frozen board edge (not aspect).
+    // Extending past the image is intentional (commit cover-scales up).
+    const shift = growPasteboardToFit({ left, top, width: w, height: h })
+    if (shift.dx || shift.dy) {
+      left += shift.dx
+      top += shift.dy
+      pinRight += shift.dx
+      pinBottom += shift.dy
+      pinOrigin = {
+        left: pinOrigin.left + shift.dx,
+        top: pinOrigin.top + shift.dy,
+        width: pinOrigin.width,
+        height: pinOrigin.height,
+      }
+    }
 
-    // Restore pinned edge after pasteboard clamp when possible (keeps left+w stable).
-    if (anchor.includes('w') && pinRight <= maxW) left = pinRight - w
-    if (anchor.includes('e')) left = Math.min(Math.max(0, origin.left), maxW - w)
-    if (anchor.includes('n') && pinBottom <= maxH) top = pinBottom - h
-    if (anchor.includes('s')) top = Math.min(Math.max(0, origin.top), maxH - h)
-    left = Math.min(Math.max(0, left), Math.max(0, maxW - w))
-    top = Math.min(Math.max(0, top), Math.max(0, maxH - h))
+    // Snap against the *raw* pointer box first (pin edge unchanged).
+    session.frameLeft = left
+    session.frameTop = top
+    session.frameW = w
+    session.frameH = h
+    snapFrameEdgesToImage(anchor, pinOrigin, aspect, true)
+
+    left = session.frameLeft
+    top = session.frameTop
+    w = session.frameW
+    h = session.frameH
+
+    const maxW = canvas.getWidth()
+    const maxH = canvas.getHeight()
+
+    // Size-only clamp from the pinned edge (pin coordinate stays put).
+    if (anchor.includes('s')) {
+      top = pinOrigin.top
+      h = Math.min(Math.max(8, h), Math.max(8, maxH - top))
+    } else if (anchor.includes('n')) {
+      const bottom = pinBottom
+      h = Math.min(Math.max(8, h), Math.max(8, bottom))
+      top = bottom - h
+      if (top < 0) {
+        top = 0
+        h = Math.min(h, bottom)
+      }
+      if (top + h > maxH) h = Math.max(8, maxH - top)
+    } else {
+      h = Math.min(Math.max(8, h), maxH)
+      top = Math.min(Math.max(0, top), Math.max(0, maxH - h))
+    }
+
+    if (anchor.includes('e')) {
+      left = pinOrigin.left
+      w = Math.min(Math.max(8, w), Math.max(8, maxW - left))
+    } else if (anchor.includes('w')) {
+      const right = pinRight
+      w = Math.min(Math.max(8, w), Math.max(8, right))
+      left = right - w
+      if (left < 0) {
+        left = 0
+        w = Math.min(w, right)
+      }
+      if (left + w > maxW) w = Math.max(8, maxW - left)
+    } else {
+      w = Math.min(Math.max(8, w), maxW)
+      left = Math.min(Math.max(0, left), Math.max(0, maxW - w))
+    }
+
+    // Re-pin after size clamp (snap may have rewritten left/top via aspect).
+    if (anchor.includes('s')) top = pinOrigin.top
+    if (anchor.includes('n')) top = pinBottom - h
+    if (anchor.includes('e')) left = pinOrigin.left
+    if (anchor.includes('w')) left = pinRight - w
 
     session.frameLeft = left
     session.frameTop = top
@@ -2294,8 +2456,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
 
     syncCropFrameToWorkspace()
-    // Live edge snap against raw pointer-derived frame (acquire / release hysteresis).
-    snapFrameEdgesToImage(anchor, origin, aspect, true)
     syncCropSnapEdges()
     // Only preview a higher cover scale when the hole outgrew the bitmap.
     // Shrinking below the image must NOT rewrite the % (that caused snap-zoom).
@@ -2306,6 +2466,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       syncCropImageZoom({ previewCover: needed > cur + 1e-6 })
     }
     // Do not requestRenderAll — Fabric image is frozen; redrawing it causes shimmer.
+    const holdX = cropHandleSnap?.edgeX ?? null
+    const holdY = cropHandleSnap?.edgeY ?? null
+    const held = holdX != null || holdY != null
+    const acquired =
+      (holdX != null && prevHoldX == null) || (holdY != null && prevHoldY == null)
+    return {
+      held,
+      acquired,
+      pasteboardShift:
+        shift.dx || shift.dy ? { dx: shift.dx, dy: shift.dy } : undefined,
+    }
   }
 
   /**
@@ -2323,8 +2494,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!img || !session?.active) return
     const acquire = cropSnapAcquire()
     const release = live ? cropSnapRelease() : acquire
-    img.setCoords()
-    const b = img.getBoundingRect()
+    const b = imageSceneBounds(img)
     let { frameLeft: left, frameTop: top, frameW: w, frameH: h } = session
     const pinRight = origin.left + origin.width
     const pinBottom = origin.top + origin.height
@@ -2348,6 +2518,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
       const held = isX ? hold?.edgeX === side : hold?.edgeY === side
       if (held) {
+        // Stay snapped while |gap| within release. Past that → escape so the
+        // frame can grow beyond the image (commit will cover-scale up).
         if (rawDist <= release || crossed) {
           apply()
           if (hold) {
@@ -2362,7 +2534,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         }
         return
       }
-      // Acquire when inside band, or when this drag step crossed the target.
+      // Acquire only inside the tight band, or when this step crosses the edge.
+      // Do NOT use a wide overhang catch / commit pull-back — that bounced the
+      // frame back to the bitmap and blocked “larger than image” crops.
       if (rawDist <= acquire || crossed) {
         if (hold) {
           if (isX) hold.edgeX = side
@@ -2380,8 +2554,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         w = pinRight - left
       })
     } else if (anchor.includes('e')) {
-      stickEdge('e', left + w - (b.left + b.width), () => {
-        w = Math.round(b.left + b.width - left)
+      stickEdge('e', left + w - b.right, () => {
+        w = Math.round(b.right - left)
       })
     }
     if (anchor.includes('n')) {
@@ -2390,8 +2564,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         h = pinBottom - top
       })
     } else if (anchor.includes('s')) {
-      stickEdge('s', top + h - (b.top + b.height), () => {
-        h = Math.round(b.top + b.height - top)
+      stickEdge('s', top + h - b.bottom, () => {
+        h = Math.round(b.bottom - top)
       })
     }
 
@@ -2463,8 +2637,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     // Handle drag: freeze image, pin opposite edge — no pasteboard rebuild.
     if (opts?.fromHandle && anchor && opts?.relayout === false) {
-      applyAnchoredFrameResize(box.width, box.height, anchor, aspect, origin)
-      return
+      return applyAnchoredFrameResize(box.width, box.height, anchor, aspect, origin)
     }
 
     const next = clampCropFrame(0, 0, box.width, box.height, aspect)

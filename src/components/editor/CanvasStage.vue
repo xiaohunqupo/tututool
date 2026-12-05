@@ -32,6 +32,8 @@ const cropDrag = ref<{
   pasteboardScreen: { left: number; top: number }
   /** Hole edges in viewport-local px at pointer-down — keeps the pinned edge rock-steady. */
   pinScreen: { left: number; top: number; right: number; bottom: number }
+  /** True after a handle-edge snap acquire; cleared when that snap releases. */
+  snapLatched: boolean
 } | null>(null)
 
 const hasDocument = computed(() => workspace.canvasWidth > 0 && workspace.canvasHeight > 0)
@@ -456,10 +458,62 @@ function onCropDragMove(e: PointerEvent) {
   if (dir === 'e' || dir === 'w') height = origin.height
   if (dir === 'n' || dir === 's') width = origin.width
 
-  api?.setCropFrameBox(
+  const snap = api?.setCropFrameBox(
     { left: 0, top: 0, width, height },
     { fromHandle: true, relayout: false, anchor: dir, origin },
   )
+
+  // Pasteboard grew upward/left: content shifted in doc space — keep screen pins.
+  const boardShift = snap?.pasteboardShift
+  if (boardShift && (boardShift.dx || boardShift.dy)) {
+    const sx = boardShift.dx * z
+    const sy = boardShift.dy * z
+    drag.pasteboardScreen.left -= sx
+    drag.pasteboardScreen.top -= sy
+    drag.pinScreen.left -= sx
+    drag.pinScreen.top -= sy
+    drag.pinScreen.right -= sx
+    drag.pinScreen.bottom -= sy
+    drag.origin.left += boardShift.dx
+    drag.origin.top += boardShift.dy
+  }
+
+  // Rebaseline only on acquire (not every held frame). Keep the pinned edge from
+  // the pre-move origin so it stays aligned with pinScreen (CSS hole).
+  const frame = workspace.cropFrame
+  const pinOrigin = drag.origin
+  if (snap?.held) {
+    if (snap.acquired && frame && !drag.snapLatched) {
+      const next = {
+        left: frame.left,
+        top: frame.top,
+        width: frame.width,
+        height: frame.height,
+      }
+      if (dir.includes('s')) {
+        next.top = pinOrigin.top
+        next.height = frame.top + frame.height - pinOrigin.top
+      } else if (dir.includes('n')) {
+        const pinBottom = pinOrigin.top + pinOrigin.height
+        next.height = pinBottom - frame.top
+        next.top = frame.top
+      }
+      if (dir.includes('e')) {
+        next.left = pinOrigin.left
+        next.width = frame.left + frame.width - pinOrigin.left
+      } else if (dir.includes('w')) {
+        const pinRight = pinOrigin.left + pinOrigin.width
+        next.width = pinRight - frame.left
+        next.left = frame.left
+      }
+      drag.origin = next
+      drag.startX = e.clientX
+      drag.startY = e.clientY
+      drag.snapLatched = true
+    }
+  } else {
+    drag.snapLatched = false
+  }
 }
 
 function onCropPointerDown(e: PointerEvent, mode: 'move' | HandleDir) {
@@ -496,6 +550,7 @@ function onCropPointerDown(e: PointerEvent, mode: 'move' | HandleDir) {
     origin: { ...frame },
     pasteboardScreen,
     pinScreen,
+    snapLatched: false,
   }
   if (mode === 'move') api?.beginCropImagePan()
   else api?.beginCropHandleSnap(mode)
