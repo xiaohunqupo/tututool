@@ -9,7 +9,7 @@ import type { MessageKey } from '@/i18n/messages'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 
-type CropTab = 'size' | 'ratio' | 'shape'
+type CropTab = 'size' | 'ratio'
 type SizeUnit = 'px' | 'cm' | 'in'
 
 type SizePreset = {
@@ -90,9 +90,51 @@ const unitOptions = computed(() => [
   { label: t('adjust.unit.in'), value: 'in' },
 ])
 
+/** Static angle ticks for marks + magnetic snap. */
+const angleSliderMarks = [-180, -135, -90, -45, 0, 45, 90, 135, 180]
+/** Snap when within this many degrees of a tick. */
+const ANGLE_SNAP_DEG = 4
+const angleRailRef = ref<HTMLElement | null>(null)
+
+function snapAngleToMarks(deg: number) {
+  let nearest = angleSliderMarks[0]
+  let best = Number.POSITIVE_INFINITY
+  for (const mark of angleSliderMarks) {
+    const d = Math.abs(deg - mark)
+    if (d < best) {
+      best = d
+      nearest = mark
+    }
+  }
+  return best <= ANGLE_SNAP_DEG ? nearest : deg
+}
+
+function angleToPercent(deg: number) {
+  return ((Math.min(180, Math.max(-180, deg)) + 180) / 360) * 100
+}
+
+const angleThumbPercent = computed(() => `${angleToPercent(angle.value)}%`)
+
+function angleFromClientX(clientX: number) {
+  const el = angleRailRef.value
+  if (!el) return angle.value
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0) return angle.value
+  const pct = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+  return -180 + pct * 360
+}
+
 const displayWidth = computed(() => pxToUnit(width.value, sizeUnit.value))
 const displayHeight = computed(() => pxToUnit(height.value, sizeUnit.value))
 const sizeDecimals = computed(() => (sizeUnit.value === 'px' ? 0 : 2))
+
+/** Geometric max for round-rect corners: half the shorter crop edge. */
+const maxCornerRadius = computed(() => {
+  const frame = workspace.cropFrame
+  const w = Math.max(1, frame?.width || width.value || 1)
+  const h = Math.max(1, frame?.height || height.value || 1)
+  return Math.max(0, Math.floor(Math.min(w, h) / 2))
+})
 
 const isFavorite = computed(() =>
   favorites.value.some((item) => item.width === width.value && item.height === height.value),
@@ -176,12 +218,8 @@ onBeforeUnmount(() => {
   void api?.applyCrop()
 })
 
-function onCropTabChange(tab: string | number | boolean) {
-  if (tab === 'shape') {
-    pickShape(cropShape.value || 'rect')
-    return
-  }
-  cropShape.value = 'rect'
+function onCropTabChange(_tab: string | number | boolean) {
+  void _tab
   pickFree()
 }
 
@@ -213,8 +251,8 @@ function startCropMode(opts: {
 
 function pickShape(shape: string | number | boolean | CropShape) {
   const next = (typeof shape === 'string' ? shape : cropShape.value) as CropShape
+  if (next !== 'rect' && next !== 'roundRect' && next !== 'ellipse') return
   cropShape.value = next
-  selectedSizeId.value = `shape:${next}`
   startCropMode({
     width: width.value || undefined,
     height: height.value || undefined,
@@ -225,9 +263,15 @@ function pickShape(shape: string | number | boolean | CropShape) {
 function onCornerRadius(val: unknown) {
   const n = Number(val)
   if (!Number.isFinite(n) || n < 0) return
-  cornerRadius.value = Math.round(n)
+  cornerRadius.value = Math.min(maxCornerRadius.value, Math.round(n))
   api?.setCropCornerRadius(cornerRadius.value)
 }
+
+watch(maxCornerRadius, (max) => {
+  if (cornerRadius.value <= max) return
+  cornerRadius.value = max
+  api?.setCropCornerRadius(max)
+})
 
 function pickFree() {
   selectedSizeId.value = 'free'
@@ -340,31 +384,58 @@ function setCropRotateMode(mode: string | number | boolean) {
 /** Angle slider gesture — match/free straighten; never used by crop pan/handles. */
 let angleSliding = false
 
-function onAngleInput(val: unknown) {
-  const n = Number(val)
-  if (!Number.isFinite(n)) return
-  angle.value = n
+function applyLiveAngle(raw: number) {
+  const snapped = snapAngleToMarks(raw)
+  const next = Math.max(-180, Math.min(180, Math.round(snapped)))
+  angle.value = next
   if (!api?.isCropping()) return
   if (!angleSliding) {
     angleSliding = true
     api.beginCropStraighten()
   }
-  api.setAngle(n, { history: false, straighten: true })
+  api.setAngle(next, { history: false, straighten: true })
 }
 
-function onAngleChange(val: unknown) {
-  const n = Number(val)
-  if (!Number.isFinite(n)) return
-  const clamped = Math.max(-180, Math.min(180, Math.round(n)))
-  angle.value = clamped
+function commitAngleGesture() {
   if (!api?.isCropping()) {
     angleSliding = false
     return
   }
   if (!angleSliding) api.beginCropStraighten()
-  api.setAngle(clamped, { history: false, straighten: true })
+  api.setAngle(angle.value, { history: false, straighten: true })
   api.endCropStraighten({ history: true })
   angleSliding = false
+}
+
+/** Number input / blur — snap then commit. */
+function onAngleChange(val: unknown) {
+  const n = Number(val)
+  if (!Number.isFinite(n)) return
+  applyLiveAngle(n)
+  commitAngleGesture()
+}
+
+function onAngleRailPointerDown(e: PointerEvent) {
+  if (e.button !== 0) return
+  const el = angleRailRef.value
+  if (!el) return
+  e.preventDefault()
+  el.setPointerCapture(e.pointerId)
+  applyLiveAngle(angleFromClientX(e.clientX))
+
+  const onMove = (ev: PointerEvent) => {
+    applyLiveAngle(angleFromClientX(ev.clientX))
+  }
+  const onUp = () => {
+    el.releasePointerCapture(e.pointerId)
+    el.removeEventListener('pointermove', onMove)
+    el.removeEventListener('pointerup', onUp)
+    el.removeEventListener('pointercancel', onUp)
+    commitAngleGesture()
+  }
+  el.addEventListener('pointermove', onMove)
+  el.addEventListener('pointerup', onUp)
+  el.addEventListener('pointercancel', onUp)
 }
 
 watch(
@@ -395,7 +466,6 @@ watch(
       >
         <t-radio-button value="size">{{ t('adjust.tabSize') }}</t-radio-button>
         <t-radio-button value="ratio">{{ t('adjust.tabRatio') }}</t-radio-button>
-        <t-radio-button value="shape">{{ t('adjust.tabShape') }}</t-radio-button>
       </t-radio-group>
 
       <t-list v-if="cropTab === 'size'" size="small" class="preset-list">
@@ -429,7 +499,7 @@ watch(
         </t-list-item>
       </t-list>
 
-      <t-list v-else-if="cropTab === 'ratio'" size="small" class="preset-list">
+      <t-list v-else size="small" class="preset-list">
         <t-list-item :class="{ 'is-active': selectedSizeId === 'free' }" @click="pickFree">
           {{ t('adjust.freeCrop') }}
         </t-list-item>
@@ -448,32 +518,6 @@ watch(
           {{ t(item.labelKey) }}
         </t-list-item>
       </t-list>
-
-      <template v-else>
-        <t-radio-group
-          v-model="cropShape"
-          class="seg"
-          variant="primary-filled"
-          @change="pickShape"
-        >
-          <t-radio-button
-            v-for="item in shapeOptions"
-            :key="item.id"
-            :value="item.id"
-            :title="t(item.labelKey)"
-          >
-            <SvgIcon :name="item.icon" :size="16" />
-          </t-radio-button>
-        </t-radio-group>
-
-        <div v-if="cropShape === 'roundRect'" class="tt-range-block">
-          <div class="tt-range-head">
-            <span>{{ t('adjust.cornerRadius') }}</span>
-            <strong>{{ cornerRadius }}</strong>
-          </div>
-          <t-slider v-model="cornerRadius" :min="0" :max="200" @change="onCornerRadius" />
-        </div>
-      </template>
 
       <div class="size-row">
         <t-input-number
@@ -533,6 +577,47 @@ watch(
           </t-button>
         </t-tooltip>
       </div>
+
+      <t-radio-group
+        v-model="cropShape"
+        class="seg shape-seg"
+        variant="primary-filled"
+        @change="pickShape"
+      >
+        <t-radio-button
+          v-for="item in shapeOptions"
+          :key="item.id"
+          :value="item.id"
+          :title="t(item.labelKey)"
+        >
+          <SvgIcon :name="item.icon" :size="16" />
+        </t-radio-button>
+      </t-radio-group>
+
+      <div v-if="cropShape === 'roundRect'" class="tt-range-block radius-block">
+        <div class="radius-head">
+          <span class="radius-label">{{ t('adjust.cornerRadius') }}</span>
+          <t-input-number
+            class="radius-input"
+            size="small"
+            theme="normal"
+            align="center"
+            :model-value="cornerRadius"
+            :min="0"
+            :max="maxCornerRadius"
+            :step="1"
+            :decimal-places="0"
+            @change="onCornerRadius"
+          />
+        </div>
+        <t-slider
+          :model-value="cornerRadius"
+          :min="0"
+          :max="maxCornerRadius"
+          @update:model-value="onCornerRadius"
+          @change="onCornerRadius"
+        />
+      </div>
     </section>
 
     <div class="section-divider" role="separator" />
@@ -572,13 +657,26 @@ watch(
             @change="onAngleChange"
           />
         </div>
-        <t-slider
-          :model-value="angle"
-          :min="-180"
-          :max="180"
-          @update:model-value="onAngleInput"
-          @change="onAngleChange"
-        />
+        <div
+          ref="angleRailRef"
+          class="angle-rail"
+          role="slider"
+          tabindex="0"
+          :aria-valuemin="-180"
+          :aria-valuemax="180"
+          :aria-valuenow="angle"
+          @pointerdown="onAngleRailPointerDown"
+        >
+          <div class="angle-rail-track" />
+          <div class="angle-rail-fill" :style="{ width: angleThumbPercent }" />
+          <span
+            v-for="mark in angleSliderMarks"
+            :key="mark"
+            class="angle-rail-mark"
+            :style="{ left: `${angleToPercent(mark)}%` }"
+          />
+          <span class="angle-rail-thumb" :style="{ left: angleThumbPercent }" />
+        </div>
       </div>
 
       <div class="nudge-row">
@@ -643,7 +741,7 @@ watch(
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  width: calc(var(--td-comp-size-xxxl) + var(--td-comp-size-xs));
+  width: calc(var(--td-comp-size-xxxl) + var(--td-comp-size-xxs));
 }
 .angle-input :deep(.t-input-number),
 .angle-input :deep(.t-input__wrap),
@@ -652,6 +750,81 @@ watch(
 }
 .angle-input :deep(.t-input__inner) {
   text-align: center;
+}
+.radius-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: var(--td-comp-size-m);
+}
+.radius-label {
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-secondary);
+}
+.radius-input {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--td-comp-size-xxl);
+}
+.radius-input :deep(.t-input-number),
+.radius-input :deep(.t-input__wrap),
+.radius-input :deep(.t-input) {
+  width: 100%;
+}
+.radius-input :deep(.t-input__inner) {
+  text-align: center;
+}
+/* TDesign sets `.t-slider { padding: TB 0 }`, which clears inline padding — pad the container instead. */
+.radius-block :deep(.t-slider__container) {
+  padding-inline: var(--td-comp-paddingLR-l);
+  box-sizing: border-box;
+}
+.angle-rail {
+  position: relative;
+  height: calc(var(--td-comp-paddingTB-xs) * 2 + var(--td-size-2));
+  margin-inline: var(--td-comp-paddingLR-l);
+  touch-action: none;
+  cursor: pointer;
+  user-select: none;
+}
+.angle-rail-track,
+.angle-rail-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--td-size-2);
+  border-radius: calc(var(--td-size-2) / 2);
+  transform: translateY(-50%);
+  background: var(--td-bg-color-component);
+}
+.angle-rail-fill {
+  right: auto;
+  background: var(--td-brand-color);
+  pointer-events: none;
+}
+.angle-rail-mark {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: var(--td-size-3);
+  background: var(--td-bg-color-secondarycomponent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.angle-rail-thumb {
+  position: absolute;
+  top: 50%;
+  width: var(--td-comp-size-xxs);
+  height: var(--td-comp-size-xxs);
+  border-radius: var(--td-radius-circle);
+  border: 2px solid var(--td-brand-color);
+  background: var(--td-bg-color-container);
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  box-shadow: var(--td-shadow-1);
 }
 .seg {
   width: 100%;

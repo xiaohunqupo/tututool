@@ -59,7 +59,9 @@ const zh = {
   'adjust.matchRotate': '匹配',
   'adjust.matchRotateHint': '旋转分组（角度滑条 / ±90° / ±30° / 翻转）生效：旋转并自动缩放，使裁剪区始终贴合图片',
   'adjust.internalRotate': '内部',
+  'adjust.internalRotateHint': '裁剪尺寸不变，旋转后缩小/放大图片，使整图完全落在裁剪区域内',
   'adjust.sizeRotate': '尺寸',
+  'adjust.sizeRotateHint': '图片大小不变，旋转后调整裁剪空间，使整图完全落在裁剪区域内',
   'adjust.rotateLeft90': '-90°',
   'adjust.rotateLeft45': '-45°',
   'adjust.rotateLeft30': '-30°',
@@ -186,7 +188,11 @@ const en: Record<MessageKey, string> = {
   'adjust.matchRotateHint':
     'Applies to the rotate group (angle slider / ±90° / ±30° / flip): rotate and auto-scale so the crop stays matched to the image',
   'adjust.internalRotate': 'Internal',
+  'adjust.internalRotateHint':
+    'Crop size stays fixed; scale the image so it fits entirely inside the crop after rotate',
   'adjust.sizeRotate': 'Size',
+  'adjust.sizeRotateHint':
+    'Image scale stays fixed; expand the crop frame so the rotated image fits entirely inside',
   'adjust.rotateLeft90': '-90°',
   'adjust.rotateLeft45': '-45°',
   'adjust.rotateLeft30': '-30°',

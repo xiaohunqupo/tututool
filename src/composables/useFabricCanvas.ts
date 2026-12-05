@@ -133,9 +133,8 @@ let cropSession: CropSession | null = null
 let cropShape: CropShape = 'rect'
 let cropCornerRadius = 32
 
-/** Live straighten gesture: remembers pre-rotate pose so match-scale can shrink back. */
+/** Live straighten gesture: remembers pre-rotate pose so match/internal/size can restore base. */
 type StraightenSession = {
-  /** `internal` / `size` reserved; currently behave like `free` until implemented. */
   mode: 'free' | 'match' | 'internal' | 'size'
   baseAngle: number
   baseLeft: number
@@ -454,6 +453,33 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const c = Math.abs(Math.cos(rad))
     const s = Math.abs(Math.sin(rad))
     return Math.max((frameW * c + frameH * s) / iw, (frameW * s + frameH * c) / ih)
+  }
+
+  /**
+   * Contain scale when image center == crop center (internal-rotate model).
+   * Largest uniform scale so the full rotated image stays inside the crop.
+   */
+  function maxCenteredContainScale(img: FabricImage, frameW: number, frameH: number) {
+    const { width: iw, height: ih } = imageSourceSize(img)
+    const rad = ((img.angle || 0) * Math.PI) / 180
+    const c = Math.abs(Math.cos(rad))
+    const s = Math.abs(Math.sin(rad))
+    const denomW = iw * c + ih * s
+    const denomH = iw * s + ih * c
+    return Math.min(frameW / Math.max(denomW, 1e-6), frameH / Math.max(denomH, 1e-6))
+  }
+
+  /** Smallest frame that contains the image AABB, optionally locked to an aspect. */
+  function frameSizeContainingImage(img: FabricImage, aspect: number | null) {
+    img.setCoords()
+    const bound = img.getBoundingRect()
+    let width = Math.max(8, Math.ceil(bound.width))
+    let height = Math.max(8, Math.ceil(bound.height))
+    if (aspect && aspect > 0) {
+      if (width / height > aspect) height = Math.max(8, Math.ceil(width / aspect))
+      else width = Math.max(8, Math.ceil(height * aspect))
+    }
+    return { width, height }
   }
 
   /**
@@ -1187,7 +1213,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.freeDrawingBrush.color = editor.brushColor
       canvas.freeDrawingBrush.width = editor.brushWidth
     }
-    if (tool !== 'adjust') cancelCrop()
+    // Leaving Adjust commits the crop (same as Apply). Other tools already
+    // write to the canvas as you go; closing/switching them keeps that work.
+    if (tool !== 'adjust' && isCropping()) {
+      void applyCrop()
+    }
   }
 
   function flip(axis: 'x' | 'y') {
@@ -1286,9 +1316,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     // Live selection center — pasteboard may recenter during the gesture.
     const pivotX = session.frameLeft + session.frameW / 2
     const pivotY = session.frameTop + session.frameH / 2
-    if (mode === 'match') {
-      // Match rotate requires image center == crop center; otherwise cover math
-      // + pasteboard relayout feedback loops into runaway zoom.
+    if (mode === 'match' || mode === 'internal') {
+      // Match/internal require image center == crop center for stable scale math.
       img.set({ left: pivotX, top: pivotY })
     }
     straightenSession = {
@@ -1304,11 +1333,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function endCropStraighten(opts?: { history?: boolean }) {
+    const mode = workspace.cropRotateMode
     straightenSession = null
     // Last live frame already applied the committed angle/scale.
     syncCropImageZoom()
+    syncCropFrameToWorkspace()
     // Allow pasteboard to catch up now that the gesture is done.
     expandPasteboardIfNeeded({ lockPivot: true })
+    if (mode === 'size') fitViewToStage()
     workspace.markDirty()
     if (opts?.history !== false) history.push()
   }
@@ -1344,34 +1376,80 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         left: pivotX,
         top: pivotY,
       })
-    } else if (mode === 'internal' || mode === 'size') {
-      // TODO: internal / size rotate — placeholder = free for now.
-      rotateImageAroundPivot(img, nextAngle, pivotX, pivotY)
-      const f =
-        minCoverScaleFactorAboutPivot(
-          img,
-          pivotX,
-          pivotY,
-          session.frameLeft,
-          session.frameTop,
-          session.frameW,
-          session.frameH,
-        ) * 1.002
-      if (f > 1 + 1e-6) scaleImageAroundPivot(img, f, pivotX, pivotY)
+    } else if (mode === 'internal') {
+      // Frame fixed; scale image down/up so the whole bitmap fits inside (contain).
+      const sx = img.scaleX || 1
+      const sy = img.scaleY || 1
+      const signX = sx < 0 ? -1 : 1
+      const signY = sy < 0 ? -1 : 1
+      img.set({
+        originX: 'center',
+        originY: 'center',
+        left: pivotX,
+        top: pivotY,
+        angle: nextAngle,
+      })
+      const target = maxCenteredContainScale(img, session.frameW, session.frameH) * 0.998
+      img.set({
+        scaleX: signX * Math.max(target, 1e-6),
+        scaleY: signY * Math.max(target, 1e-6),
+        left: pivotX,
+        top: pivotY,
+      })
+    } else if (mode === 'size') {
+      // Image scale fixed; expand crop so the rotated image stays fully inside.
+      const baseSx = gesture?.baseScaleX ?? img.scaleX ?? 1
+      const baseSy = gesture?.baseScaleY ?? img.scaleY ?? 1
+      if (img.originX !== 'center' || img.originY !== 'center') {
+        const c = img.getCenterPoint()
+        img.set({ originX: 'center', originY: 'center', left: c.x, top: c.y })
+      }
+      const cx = img.left || pivotX
+      const cy = img.top || pivotY
+      img.set({
+        angle: nextAngle,
+        scaleX: baseSx,
+        scaleY: baseSy,
+        left: cx,
+        top: cy,
+      })
+      const sized = frameSizeContainingImage(
+        img,
+        session.sizeLocked ? session.aspect : null,
+      )
+      session.frameW = sized.width
+      session.frameH = sized.height
+      session.outputW = sized.width
+      session.outputH = sized.height
+      session.fixedOutput = false
+      layoutCropStage({
+        preserveImage: true,
+        lockPivot: true,
+        constrain: { scale: false, snap: false },
+      })
+      img.set({
+        left: session.frameLeft + session.frameW / 2,
+        top: session.frameTop + session.frameH / 2,
+        scaleX: baseSx,
+        scaleY: baseSy,
+        angle: nextAngle,
+      })
+      syncCropFrameToWorkspace()
     } else {
+      // Free: rotate about the crop center only — no cover/contain auto-scale
+      // (match / internal / size own those behaviors).
+      if (gesture) {
+        img.set({
+          originX: 'center',
+          originY: 'center',
+          left: gesture.baseLeft,
+          top: gesture.baseTop,
+          scaleX: gesture.baseScaleX,
+          scaleY: gesture.baseScaleY,
+          angle: gesture.baseAngle,
+        })
+      }
       rotateImageAroundPivot(img, nextAngle, pivotX, pivotY)
-      // Free rotate: grow only to keep cover; never shrink mid-gesture.
-      const f =
-        minCoverScaleFactorAboutPivot(
-          img,
-          pivotX,
-          pivotY,
-          session.frameLeft,
-          session.frameTop,
-          session.frameW,
-          session.frameH,
-        ) * 1.002
-      if (f > 1 + 1e-6) scaleImageAroundPivot(img, f, pivotX, pivotY)
     }
 
     workspace.setCropAngle(nextAngle)
@@ -1720,8 +1798,24 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     const maxW = canvas.getWidth()
     const maxH = canvas.getHeight()
-    w = Math.min(w, maxW)
-    h = Math.min(h, maxH)
+    // Clamp into pasteboard without breaking a locked aspect.
+    if (aspect && aspect > 0) {
+      if (w > maxW) {
+        w = maxW
+        h = Math.max(8, Math.round(w / aspect))
+      }
+      if (h > maxH) {
+        h = maxH
+        w = Math.max(8, Math.round(h * aspect))
+      }
+      if (w > maxW) {
+        w = maxW
+        h = Math.max(8, Math.round(w / aspect))
+      }
+    } else {
+      w = Math.min(w, maxW)
+      h = Math.min(h, maxH)
+    }
 
     let left: number
     let top: number
@@ -1756,7 +1850,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     syncCropFrameToWorkspace()
     // Frame-only snap toward image edges (may adjust L/T/W/H); never move the image.
-    snapFrameEdgesToImage(anchor, origin)
+    snapFrameEdgesToImage(anchor, origin, aspect)
     syncCropSnapEdges()
     // Only preview a higher cover scale when the hole outgrew the bitmap.
     // Shrinking below the image must NOT rewrite the % (that caused snap-zoom).
@@ -1773,6 +1867,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   function snapFrameEdgesToImage(
     anchor: string,
     origin: { left: number; top: number; width: number; height: number },
+    aspect: number | null = null,
   ) {
     const img = getMainImage()
     const session = cropSession
@@ -1783,6 +1878,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     let { frameLeft: left, frameTop: top, frameW: w, frameH: h } = session
     const pinRight = origin.left + origin.width
     const pinBottom = origin.top + origin.height
+    const pinCx = origin.left + origin.width / 2
+    const pinCy = origin.top + origin.height / 2
 
     // Only the dragged side snaps; rebuild size from the pinned opposite edge.
     if (anchor.includes('w') && Math.abs(left - b.left) <= snap) {
@@ -1799,6 +1896,24 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
 
     if (w < 8 || h < 8) return
+
+    // Keep locked ratio after an edge snap (snap alone would skew the box).
+    if (aspect && aspect > 0) {
+      if (anchor === 'e' || anchor === 'w') h = Math.max(8, Math.round(w / aspect))
+      else if (anchor === 'n' || anchor === 's') w = Math.max(8, Math.round(h * aspect))
+      else if (Math.abs(w - origin.width) >= Math.abs(h - origin.height)) {
+        h = Math.max(8, Math.round(w / aspect))
+      } else {
+        w = Math.max(8, Math.round(h * aspect))
+      }
+      if (anchor.includes('w')) left = pinRight - w
+      else if (anchor.includes('e')) left = origin.left
+      else left = Math.round(pinCx - w / 2)
+      if (anchor.includes('n')) top = pinBottom - h
+      else if (anchor.includes('s')) top = origin.top
+      else top = Math.round(pinCy - h / 2)
+    }
+
     session.frameLeft = left
     session.frameTop = top
     session.frameW = w
@@ -1828,16 +1943,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const sizeChanged =
       Math.round(box.width) !== oldW || Math.round(box.height) !== oldH
 
-    // Size/ratio preset stays locked until a resize handle changes the size → free crop.
-    if (session.sizeLocked && sizeChanged && opts?.fromHandle) {
+    // Fixed pixel presets unlock to free crop on handle drag.
+    // Ratio presets keep `aspect` so handles resize proportionally.
+    if (session.sizeLocked && sizeChanged && opts?.fromHandle && session.fixedOutput) {
       session.sizeLocked = false
       session.aspect = null
       session.fixedOutput = false
-    } else if (session.sizeLocked && sizeChanged && !opts?.fromHandle) {
+    } else if (session.sizeLocked && sizeChanged && !opts?.fromHandle && session.fixedOutput) {
       box = { ...box, width: oldW, height: oldH }
     }
 
-    const aspect = session.sizeLocked ? session.aspect : null
+    const aspect = session.aspect
     const anchor = opts?.fromHandle ? opts.anchor : undefined
     const origin = opts?.origin ?? {
       left: session.frameLeft,

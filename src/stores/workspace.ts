@@ -41,10 +41,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const cropAngle = ref(0)
   /**
    * Crop rotate tool (always on while cropping; default match):
-   * - match: center-pivot, temp cover-scale from a remembered base until gesture ends
-   * - free: center-pivot, no edge snap, scale only grows
-   * - internal: rotate content inside the crop (behavior TBD)
-   * - size: size-aware rotate (behavior TBD)
+   * - match: center-pivot; auto cover-scale so the crop stays filled by the image
+   * - free: center-pivot; keep image scale; no cover/contain auto-scale
+   * - internal: center-pivot; crop size fixed; contain-scale so the image fits inside
+   * - size: image scale fixed; expand the crop frame so the image fits inside
    */
   const cropRotateMode = ref<CropRotateMode>('match')
 
