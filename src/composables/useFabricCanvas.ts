@@ -100,8 +100,6 @@ export interface FabricCanvasApi {
   applyCrop: () => Promise<void>
   cancelCrop: () => void
   isCropping: () => boolean
-  /** Move the crop image in document pixels (selection stays fixed). */
-  panMainImageBy: (dx: number, dy: number) => void
   /** Begin a crop image pan (cursor-anchored live snap). */
   beginCropImagePan: () => void
   /** Pan to gesture-start + (dx,dy) doc px with live edge snap + release hysteresis. */
@@ -339,10 +337,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       dataUrl = await scaleDataUrl(dataUrl, outW, outH)
     }
     return { dataUrl, outW, outH }
-  }
-
-  function isCropChrome(obj: FabricObject) {
-    return Boolean((obj as FabricObject & { ttCropChrome?: boolean }).ttCropChrome)
   }
 
   function syncCropFrameToWorkspace() {
@@ -1029,21 +1023,44 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (fit.grown) syncCropFrameToWorkspace()
   }
 
-  function clearCropChrome() {
-    const canvas = canvasRef.value
-    if (!canvas) return
-    canvas
-      .getObjects()
-      .slice()
-      .forEach((obj) => {
-        if (isCropChrome(obj)) canvas.remove(obj)
-      })
+  /**
+   * Lock w/h to aspect for a handle drag. Mid-side drives the free axis;
+   * corners follow the dominant delta (`preferWidth`).
+   */
+  function applyHandleAspect(
+    width: number,
+    height: number,
+    aspect: number,
+    anchor: string,
+    preferWidth: boolean,
+  ) {
+    let w = width
+    let h = height
+    if (anchor === 'e' || anchor === 'w') h = Math.max(8, Math.round(w / aspect))
+    else if (anchor === 'n' || anchor === 's') w = Math.max(8, Math.round(h * aspect))
+    else if (preferWidth) h = Math.max(8, Math.round(w / aspect))
+    else w = Math.max(8, Math.round(h * aspect))
+    return { width: w, height: h }
   }
 
-  function rebuildCropChrome() {
-    // Selection chrome is a DOM overlay on CanvasStage (not Fabric).
-    clearCropChrome()
-    canvasRef.value?.requestRenderAll()
+  /** Place a sized frame against the pinned edge(s) of `origin` for `anchor`. */
+  function pinFrameToOrigin(
+    width: number,
+    height: number,
+    anchor: string,
+    origin: { left: number; top: number; width: number; height: number },
+  ) {
+    const pinRight = origin.left + origin.width
+    const pinBottom = origin.top + origin.height
+    let left: number
+    let top: number
+    if (anchor.includes('w')) left = pinRight - width
+    else if (anchor.includes('e')) left = origin.left
+    else left = Math.round(origin.left + origin.width / 2 - width / 2)
+    if (anchor.includes('n')) top = pinBottom - height
+    else if (anchor.includes('s')) top = origin.top
+    else top = Math.round(origin.top + origin.height / 2 - height / 2)
+    return { left, top }
   }
 
   /**
@@ -1146,7 +1163,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.setCropStyle(cropShape, cropCornerRadius)
     syncCropFrameToWorkspace()
     syncCropImageZoom()
-    rebuildCropChrome()
     canvas.requestRenderAll()
   }
 
@@ -1355,11 +1371,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     // Crop: overlay owns pointers — never let Fabric retarget the main image.
     canvas.skipTargetFind = !enabled || cropping
     canvas.getObjects().forEach((obj) => {
-      if (isCropChrome(obj)) {
-        obj.selectable = false
-        obj.evented = false
-        return
-      }
       const isMain = (obj as FabricObject & { ttMain?: boolean }).ttMain
       if (isMain) {
         if (cropping) enableCropImage(obj as FabricImage)
@@ -1943,7 +1954,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.clipPath = undefined
     canvas.getObjects().forEach((obj) => {
       if ((obj as FabricObject & { ttMain?: boolean }).ttMain) return
-      if (isCropChrome(obj)) return
       obj.selectable = false
       obj.evented = false
     })
@@ -1959,8 +1969,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   function setCropCornerRadius(radius: number) {
     cropCornerRadius = Math.max(0, radius)
     workspace.setCropStyle(cropShape, cropCornerRadius)
-    if (!isCropping()) return
-    rebuildCropChrome()
   }
 
   async function applyCrop() {
@@ -1968,7 +1976,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const img = getMainImage()
     if (!canvas || !img || !cropSession?.active) return
 
-    clearCropChrome()
     canvas.clipPath = undefined
     canvas.discardActiveObject()
     canvas.requestRenderAll()
@@ -2013,12 +2020,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       cropSession = null
       straightenSession = null
       workspace.setCropping(false)
-      clearCropChrome()
       if (canvas) canvas.clipPath = undefined
       return
     }
 
-    clearCropChrome()
     clearAllCropSnapState()
     cropSession = null
     straightenSession = null
@@ -2052,18 +2057,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     fitToView()
     scheduleFitToView()
     canvas.requestRenderAll()
-  }
-
-  function panMainImageBy(dx: number, dy: number) {
-    const canvas = canvasRef.value
-    const img = getMainImage()
-    if (!canvas || !img || !isCropping()) return
-    if (!dx && !dy) return
-    img.set({
-      left: (img.left || 0) + dx,
-      top: (img.top || 0) + dy,
-    })
-    afterCropImageTransform({ scale: false, snap: false })
   }
 
   function beginCropImagePan() {
@@ -2285,24 +2278,20 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     let w = Math.max(8, Math.round(width))
     let h = Math.max(8, Math.round(height))
     if (aspect && aspect > 0) {
-      if (anchor === 'e' || anchor === 'w') h = Math.max(8, Math.round(w / aspect))
-      else if (anchor === 'n' || anchor === 's') w = Math.max(8, Math.round(h * aspect))
-      else if (Math.abs(w - pinOrigin.width) >= Math.abs(h - pinOrigin.height)) {
-        h = Math.max(8, Math.round(w / aspect))
-      } else {
-        w = Math.max(8, Math.round(h * aspect))
-      }
+      const sized = applyHandleAspect(
+        w,
+        h,
+        aspect,
+        anchor,
+        Math.abs(w - pinOrigin.width) >= Math.abs(h - pinOrigin.height),
+      )
+      w = sized.width
+      h = sized.height
     }
 
-    let left: number
-    let top: number
-    if (anchor.includes('w')) left = pinRight - w
-    else if (anchor.includes('e')) left = pinOrigin.left
-    else left = Math.round(pinOrigin.left + pinOrigin.width / 2 - w / 2)
-
-    if (anchor.includes('n')) top = pinBottom - h
-    else if (anchor.includes('s')) top = pinOrigin.top
-    else top = Math.round(pinOrigin.top + pinOrigin.height / 2 - h / 2)
+    const pinned = pinFrameToOrigin(w, h, anchor, pinOrigin)
+    let left = pinned.left
+    let top = pinned.top
 
     // Grow pasteboard when the hole would hit the frozen board edge (not aspect).
     // Extending past the image is intentional (commit cover-scales up).
@@ -2478,8 +2467,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     let { frameLeft: left, frameTop: top, frameW: w, frameH: h } = session
     const pinRight = origin.left + origin.width
     const pinBottom = origin.top + origin.height
-    const pinCx = origin.left + origin.width / 2
-    const pinCy = origin.top + origin.height / 2
     const hold = live ? cropHandleSnap : null
 
     const stickEdge = (
@@ -2578,19 +2565,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (w < 8 || h < 8) return
 
     if (aspect && aspect > 0) {
-      if (anchor === 'e' || anchor === 'w') h = Math.max(8, Math.round(w / aspect))
-      else if (anchor === 'n' || anchor === 's') w = Math.max(8, Math.round(h * aspect))
-      else if (driveX) {
-        h = Math.max(8, Math.round(w / aspect))
-      } else {
-        w = Math.max(8, Math.round(h * aspect))
-      }
-      if (anchor.includes('w')) left = pinRight - w
-      else if (anchor.includes('e')) left = origin.left
-      else left = Math.round(pinCx - w / 2)
-      if (anchor.includes('n')) top = pinBottom - h
-      else if (anchor.includes('s')) top = origin.top
-      else top = Math.round(pinCy - h / 2)
+      const sized = applyHandleAspect(w, h, aspect, anchor, Boolean(driveX))
+      w = sized.width
+      h = sized.height
+      const pinned = pinFrameToOrigin(w, h, anchor, origin)
+      left = pinned.left
+      top = pinned.top
     }
 
     session.frameLeft = left
@@ -3019,7 +2999,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     applyCrop,
     cancelCrop,
     isCropping,
-    panMainImageBy,
     beginCropImagePan,
     panMainImageToOffset,
     endCropImagePan,
