@@ -26,8 +26,8 @@ type FavoriteSize = {
 }
 
 const FAVORITE_KEY = 'tututool.cropSizeFavorites'
-/** Physical units use print DPI so cm/in match photo-size presets. */
-const PRINT_DPI = 300
+/** CSS / screen DPI — 96px = 1in = 2.54cm (matches common web/image tools). */
+const CSS_DPI = 96
 
 const api = inject(fabricApiKey)
 const workspace = useWorkspaceStore()
@@ -74,14 +74,14 @@ function saveFavorites() {
 
 function pxToUnit(px: number, unit: SizeUnit) {
   if (unit === 'px') return Math.round(px)
-  if (unit === 'in') return Math.round((px / PRINT_DPI) * 100) / 100
-  return Math.round((px / PRINT_DPI) * 2.54 * 100) / 100
+  if (unit === 'in') return Math.round((px / CSS_DPI) * 100) / 100
+  return Math.round(((px / CSS_DPI) * 2.54) * 100) / 100
 }
 
 function unitToPx(value: number, unit: SizeUnit) {
   if (unit === 'px') return Math.max(1, Math.round(value))
-  if (unit === 'in') return Math.max(1, Math.round(value * PRINT_DPI))
-  return Math.max(1, Math.round((value / 2.54) * PRINT_DPI))
+  if (unit === 'in') return Math.max(1, Math.round(value * CSS_DPI))
+  return Math.max(1, Math.round((value / 2.54) * CSS_DPI))
 }
 
 const unitOptions = computed(() => [
