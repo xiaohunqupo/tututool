@@ -181,7 +181,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDo
   align-items: center;
   height: 28px;
   border: 1px solid var(--tt-border);
-  border-radius: 6px;
+  border-radius: var(--td-radius-default);
   background: var(--tt-chrome-bg);
   overflow: hidden;
 }
@@ -228,7 +228,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDo
   z-index: 20;
   min-width: 108px;
   padding: 6px;
-  border-radius: 10px;
+  border-radius: var(--td-radius-large);
   border: 1px solid var(--tt-border);
   background: var(--tt-chrome-bg);
   box-shadow: 0 12px 32px color-mix(in srgb, #000 22%, transparent);
@@ -241,7 +241,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', onDocPointerDo
   color: var(--tt-text);
   text-align: left;
   padding: 7px 10px;
-  border-radius: 6px;
+  border-radius: var(--td-radius-default);
   cursor: pointer;
   font-size: 12px;
   font-variant-numeric: tabular-nums;

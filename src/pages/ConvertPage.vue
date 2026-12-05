@@ -167,7 +167,7 @@ emit('ready')
   display: block;
   min-height: 280px;
   border: 1px dashed var(--tt-border);
-  border-radius: 12px;
+  border-radius: var(--td-radius-extraLarge);
   background: var(--tt-chrome-bg);
   cursor: pointer;
   overflow: hidden;

@@ -102,7 +102,7 @@ const panelTitle = computed(
 .rail-item {
   height: auto !important;
   padding: 10px 4px !important;
-  border-radius: 10px !important;
+  border-radius: var(--td-radius-large) !important;
 }
 .rail-inner {
   display: flex;

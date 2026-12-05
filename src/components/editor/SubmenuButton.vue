@@ -39,7 +39,7 @@ defineEmits<{ click: [] }>()
   min-height: 72px;
   padding: 10px 8px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--td-radius-large);
   background: var(--td-bg-color-secondarycontainer);
   color: var(--tt-text-secondary);
   cursor: pointer;

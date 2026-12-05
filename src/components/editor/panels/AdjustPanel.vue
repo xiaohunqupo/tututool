@@ -938,7 +938,7 @@ watch(
   right: 0;
   top: 50%;
   height: var(--td-size-2);
-  border-radius: calc(var(--td-size-2) / 2);
+  border-radius: var(--td-radius-round);
   transform: translateY(-50%);
   background: var(--td-bg-color-component);
 }
@@ -1005,6 +1005,7 @@ watch(
 }
 .preset-list :deep(.t-list-item__action) {
   flex-shrink: 0;
+  font: var(--td-font-body-small);
   color: var(--td-text-color-secondary);
 }
 .preset-list :deep(.t-list-item.is-active) {
@@ -1053,9 +1054,12 @@ watch(
 .unit-select :deep(.t-input.t-input--suffix) {
   padding-right: var(--td-comp-paddingLR-xxs);
 }
+/* Match t-input-number.t-size-s line-height so unit text aligns with W/H fields. */
+.unit-select :deep(.t-input.t-size-s) {
+  line-height: var(--td-comp-size-xs);
+}
 .unit-select :deep(.t-input__inner) {
   padding-right: 0;
-  text-align: center;
 }
 .unit-select :deep(.t-input .t-input__suffix:not(:empty)) {
   margin-left: 0;

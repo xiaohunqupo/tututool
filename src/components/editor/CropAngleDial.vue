@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
   cursor: ns-resize;
   user-select: none;
   touch-action: none;
-  border-radius: 10px;
+  border-radius: var(--td-radius-large);
   /* Always dark so the dial stays visible on light & dark themes. */
   background: rgba(28, 28, 30, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.14);

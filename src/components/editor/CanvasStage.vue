@@ -651,7 +651,7 @@ watch(
   flex-shrink: 0;
   visibility: hidden;
   pointer-events: none;
-  border-radius: 3px;
+  border-radius: var(--td-radius-default);
   outline: 1px solid color-mix(in srgb, var(--tt-text) 28%, transparent);
   box-shadow:
     0 0 0 10px color-mix(in srgb, var(--tt-chrome-bg) 88%, #000 12%),
@@ -696,7 +696,7 @@ watch(
   top: 0;
   left: 0;
   transform-origin: top left;
-  border-radius: 2px;
+  border-radius: var(--td-radius-small);
   overflow: hidden;
   background: #fff;
 }
@@ -810,7 +810,7 @@ watch(
   left: 0;
   top: calc(100% + 12px);
   padding: 2px 6px;
-  border-radius: 3px;
+  border-radius: var(--td-radius-default);
   background: rgba(0, 0, 0, 0.55);
   color: #fff;
   font-size: 11px;

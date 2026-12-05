@@ -38,7 +38,7 @@ const { t } = useI18n()
   text-align: center;
   padding: 36px 44px;
   border: 1px dashed var(--tt-border);
-  border-radius: 16px;
+  border-radius: var(--td-radius-extraLarge);
   background: color-mix(in srgb, var(--tt-chrome-bg) 92%, transparent);
   box-shadow: 0 12px 40px color-mix(in srgb, #000 10%, transparent);
   backdrop-filter: blur(8px);
@@ -47,7 +47,7 @@ const { t } = useI18n()
   width: 64px;
   height: 64px;
   margin: 0 auto 14px;
-  border-radius: 16px;
+  border-radius: var(--td-radius-extraLarge);
   display: grid;
   place-items: center;
   color: var(--tt-brand);

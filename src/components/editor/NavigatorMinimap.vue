@@ -139,7 +139,7 @@ watch(
   bottom: 12px;
   z-index: 8;
   box-sizing: content-box;
-  border-radius: 8px;
+  border-radius: var(--td-radius-medium);
   overflow: hidden;
   border: 1px solid color-mix(in srgb, var(--tt-text) 24%, transparent);
   box-shadow: 0 10px 28px color-mix(in srgb, #000 28%, transparent);

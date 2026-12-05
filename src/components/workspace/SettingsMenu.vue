@@ -65,7 +65,7 @@ const localeValue = computed<LocaleCode>({
   padding: 14px;
   background: var(--tt-chrome-bg);
   border: 1px solid var(--tt-border);
-  border-radius: 12px;
+  border-radius: var(--td-radius-extraLarge);
   box-shadow: 0 12px 32px color-mix(in srgb, #000 18%, transparent);
   display: flex;
   flex-direction: column;
