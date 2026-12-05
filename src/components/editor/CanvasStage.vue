@@ -324,15 +324,22 @@ watch(
   },
 )
 
+/** Middle-button crop pan start in screen px (cursor-anchored offset). */
+const imagePanStart = ref<{ x: number; y: number } | null>(null)
+
 function stopPan() {
   const wasImageDrag = imageDragging.value
   if (!panning.value && !imageDragging.value) return
   panning.value = false
   imageDragging.value = false
+  imagePanStart.value = null
   window.removeEventListener('pointermove', onPanMove)
   window.removeEventListener('pointerup', stopPan)
   window.removeEventListener('pointercancel', stopPan)
-  if (wasImageDrag) api?.snapCropImageToFrame()
+  if (wasImageDrag) {
+    api?.endCropImagePan()
+    api?.snapCropImageToFrame()
+  }
   syncNavigator()
 }
 
@@ -344,7 +351,10 @@ function onPanMove(e: PointerEvent) {
 
   if (imageDragging.value) {
     const zoom = Math.max(workspace.zoom, 0.0001)
-    api?.panMainImageBy(dx / zoom, dy / zoom)
+    const start = imagePanStart.value
+    if (start) {
+      api?.panMainImageToOffset((e.clientX - start.x) / zoom, (e.clientY - start.y) / zoom)
+    }
     return
   }
 
@@ -361,8 +371,11 @@ function onViewportPointerDown(e: PointerEvent) {
   e.stopPropagation()
   if (!viewportRef.value) return
   panLast.value = { x: e.clientX, y: e.clientY }
-  if (api?.isCropping()) imageDragging.value = true
-  else panning.value = true
+  if (api?.isCropping()) {
+    imageDragging.value = true
+    imagePanStart.value = { x: e.clientX, y: e.clientY }
+    api.beginCropImagePan()
+  } else panning.value = true
   window.addEventListener('pointermove', onPanMove)
   window.addEventListener('pointerup', stopPan)
   window.addEventListener('pointercancel', stopPan)
@@ -405,9 +418,11 @@ function stopCropDrag() {
   window.removeEventListener('pointermove', onCropDragMove)
   window.removeEventListener('pointerup', stopCropDrag)
   window.removeEventListener('pointercancel', stopCropDrag)
-  // After resizing, soft-snap and refit the selection to ~75% of the viewport.
   if (wasHandle) api?.commitCropFrameBox(anchor)
-  else if (wasMove) api?.snapCropImageToFrame()
+  else if (wasMove) {
+    api?.endCropImagePan()
+    api?.snapCropImageToFrame()
+  }
 }
 
 function onCropDragMove(e: PointerEvent) {
@@ -418,12 +433,12 @@ function onCropDragMove(e: PointerEvent) {
   const z = Math.max(workspace.zoom, 0.0001)
 
   if (drag.mode === 'move') {
-    // Selection stays fixed & centered — drag moves the image underneath.
-    const dx = (e.clientX - drag.lastX) / z
-    const dy = (e.clientY - drag.lastY) / z
+    // Cursor-anchored total travel → live snap with release hysteresis.
+    const dx = (e.clientX - drag.startX) / z
+    const dy = (e.clientY - drag.startY) / z
     drag.lastX = e.clientX
     drag.lastY = e.clientY
-    api?.panMainImageBy(dx, dy)
+    api?.panMainImageToOffset(dx, dy)
     return
   }
 
@@ -482,6 +497,8 @@ function onCropPointerDown(e: PointerEvent, mode: 'move' | HandleDir) {
     pasteboardScreen,
     pinScreen,
   }
+  if (mode === 'move') api?.beginCropImagePan()
+  else api?.beginCropHandleSnap()
   window.addEventListener('pointermove', onCropDragMove)
   window.addEventListener('pointerup', stopCropDrag)
   window.addEventListener('pointercancel', stopCropDrag)
@@ -676,7 +693,8 @@ watch(
 }
 
 .canvas-scaler.cropping .canvas-frame {
-  pointer-events: auto;
+  /* Hole + handles own all crop pointers; Fabric must not receive overflow drags. */
+  pointer-events: none;
   border-radius: 0;
   background: transparent;
   overflow: visible;
