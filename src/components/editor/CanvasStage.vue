@@ -22,8 +22,6 @@ const cropDrag = ref<{
   mode: 'move' | HandleDir
   startX: number
   startY: number
-  lastX: number
-  lastY: number
   origin: { left: number; top: number; width: number; height: number }
   /**
    * Pasteboard origin in viewport-local px at pointer-down.
@@ -438,8 +436,6 @@ function onCropDragMove(e: PointerEvent) {
     // Cursor-anchored total travel → live snap with release hysteresis.
     const dx = (e.clientX - drag.startX) / z
     const dy = (e.clientY - drag.startY) / z
-    drag.lastX = e.clientX
-    drag.lastY = e.clientY
     api?.panMainImageToOffset(dx, dy)
     return
   }
@@ -463,17 +459,15 @@ function onCropDragMove(e: PointerEvent) {
     { fromHandle: true, relayout: false, anchor: dir, origin },
   )
 
-  // Pasteboard grew upward/left: content shifted in doc space — keep screen pins.
+  // Pasteboard grew upward/left: content shifted in doc space. Move the frozen
+  // scaler with pasteboardScreen so the image stays put; leave pinScreen alone
+  // (hole left = pin − pb, so shifting both would jump the hole off the image).
   const boardShift = snap?.pasteboardShift
   if (boardShift && (boardShift.dx || boardShift.dy)) {
     const sx = boardShift.dx * z
     const sy = boardShift.dy * z
     drag.pasteboardScreen.left -= sx
     drag.pasteboardScreen.top -= sy
-    drag.pinScreen.left -= sx
-    drag.pinScreen.top -= sy
-    drag.pinScreen.right -= sx
-    drag.pinScreen.bottom -= sy
     drag.origin.left += boardShift.dx
     drag.origin.top += boardShift.dy
   }
@@ -545,8 +539,6 @@ function onCropPointerDown(e: PointerEvent, mode: 'move' | HandleDir) {
     mode,
     startX: e.clientX,
     startY: e.clientY,
-    lastX: e.clientX,
-    lastY: e.clientY,
     origin: { ...frame },
     pasteboardScreen,
     pinScreen,

@@ -585,33 +585,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   /**
-   * Factor f (>= 1) to scale about `pivot` so the crop is inside the image.
-   * Free-rotate only (centers may differ). Match-rotate uses minCenteredCoverScale.
-   */
-  function minCoverScaleFactorAboutPivot(
-    img: FabricImage,
-    pivotX: number,
-    pivotY: number,
-    frameLeft: number,
-    frameTop: number,
-    frameW: number,
-    frameH: number,
-  ) {
-    const s = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
-    const fMin = coverScaleFactorAboutPivot(
-      img,
-      pivotX,
-      pivotY,
-      frameLeft,
-      frameTop,
-      frameW,
-      frameH,
-    )
-    if (!Number.isFinite(fMin)) return Math.max(1, 8 / Math.max(s, 1e-6))
-    return Math.max(1, Math.min(fMin, 8 / Math.max(s, 1e-6)))
-  }
-
-  /**
    * Absolute cover floor when scaling about an edge/corner pivot.
    * Center-based minCoverScale is wrong here: a flush side makes every smaller
    * center-scaled step uncover that side, so zoom-out freezes while edged.
@@ -726,27 +699,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
      * step opens a gap larger than the release band if scaled about center).
      */
     pinHeld?: boolean
-    /**
-     * Handle being dragged (e.g. "w", "ne"). Soft-snap only the pinned opposite
-     * edge — never the dragged side.
-     */
-    anchor?: string
-  }
-
-  /** Opposite edge to keep pinned for a given handle letter. */
-  function anchorPrefer(
-    anchor: string | undefined,
-    axis: 'x' | 'y',
-  ): 'start' | 'end' | null {
-    if (!anchor) return null
-    if (axis === 'x') {
-      if (anchor.includes('w')) return 'end' // left handle → pin right
-      if (anchor.includes('e')) return 'start' // right handle → pin left
-      return null
-    }
-    if (anchor.includes('n')) return 'end' // top handle → pin bottom
-    if (anchor.includes('s')) return 'start' // bottom handle → pin top
-    return null
   }
 
   /**
@@ -758,7 +710,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     size: number,
     frameStart: number,
     frameSize: number,
-    prefer: 'start' | 'end' | null,
     hold: CropSnapHold | null,
     setHold: ((next: CropSnapHold | null) => void) | null,
     enableSnap: boolean,
@@ -799,21 +750,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       setHold(null)
     }
 
-    if (prefer === 'end') {
-      if (distEnd <= acquire) {
-        setHold?.('end')
-        return -distEnd
-      }
-      return 0
-    }
-    if (prefer === 'start') {
-      if (distStart <= acquire) {
-        setHold?.('start')
-        return distStart
-      }
-      return 0
-    }
-
     if (distStart <= acquire) {
       setHold?.('start')
       return distStart
@@ -827,17 +763,26 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   /**
    * Soft-snap uniform scale to exact cover while zooming OUT (or crossing).
-   * Zooming IN always clears the cover hold. Skipped when an edge is pinned
-   * (edge-anchored zoom continues until the hard cover floor).
+   * Zooming IN always clears the cover hold. Floor uses the same pivot as
+   * applyCropImageScaleAbs (selection center / held edge) — center-based
+   * minCoverScale is too high after a pan and freezes zoom-out early.
    */
   function softSnapCoverScale(
     img: FabricImage,
-    frameW: number,
-    frameH: number,
+    session: NonNullable<typeof cropSession>,
     prevAbs: number,
     nextAbs: number,
   ) {
-    const minScale = minCoverScale(img, frameW, frameH)
+    const pivot = cropZoomPivot(session)
+    const minScale = minCoverScaleAboutPivot(
+      img,
+      pivot.x,
+      pivot.y,
+      session.frameLeft,
+      session.frameTop,
+      session.frameW,
+      session.frameH,
+    )
 
     const zoomingIn = nextAbs > prevAbs + 1e-9
     if (zoomingIn) {
@@ -847,8 +792,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     const acquire = cropSnapAcquire()
     const release = cropSnapRelease()
+    const span = Math.min(session.frameW, session.frameH)
     const excessDoc = (s: number) =>
-      Math.min(frameW, frameH) * Math.max(0, s / Math.max(minScale, 1e-6) - 1)
+      span * Math.max(0, s / Math.max(minScale, 1e-6) - 1)
     const acquireExcess = acquire * 2
     const releaseExcess = release * 2
 
@@ -873,8 +819,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!session?.active) return
     const { frameLeft, frameTop, frameW, frameH } = session
     const enableSnap = Boolean(opts?.snap)
-    const preferX = anchorPrefer(opts?.anchor, 'x')
-    const preferY = anchorPrefer(opts?.anchor, 'y')
     const live = Boolean(opts?.live)
     const pinHeld = Boolean(opts?.pinHeld)
 
@@ -924,7 +868,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       b.width,
       frameLeft,
       frameW,
-      preferX,
       cropEdgeHold.x,
       setHoldX,
       enableSnap,
@@ -935,7 +878,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       b.height,
       frameTop,
       frameH,
-      preferY,
       cropEdgeHold.y,
       setHoldY,
       enableSnap,
@@ -1381,7 +1323,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   /**
    * Grow the pasteboard so `box` fits with margin. Prefers extending right/bottom.
    * If the box needs space above/left, prepend and shift image + frame (caller must
-   * compensate pinScreen / pasteboardScreen by the returned shift).
+   * compensate pasteboardScreen / origin by the returned shift — not pinScreen).
    */
   function growPasteboardToFit(box: {
     left: number
@@ -1532,15 +1474,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     fitViewToStage()
   }
 
-  function setCropImageZoomRatio(ratio: number) {
-    const canvas = canvasRef.value
-    const img = getMainImage()
-    const session = cropSession
-    if (!canvas || !img || !session?.active) return
-    const cur = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
-    const proposed = Math.min(8, Math.max(0.05, ratio))
-    const zoomingIn = proposed > cur + 1e-9
-    const zoomingOut = proposed < cur - 1e-9
+  /** Resolve absolute crop-image scale for wheel / slider zoom. */
+  function resolveCropZoomTarget(
+    img: FabricImage,
+    session: NonNullable<typeof cropSession>,
+    prevAbs: number,
+    proposed: number,
+  ) {
+    const zoomingIn = proposed > prevAbs + 1e-9
+    const zoomingOut = proposed < prevAbs - 1e-9
     if (zoomingIn) {
       cropEdgeHold = { x: null, y: null }
       cropCoverHold = false
@@ -1562,14 +1504,24 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       target = Math.max(minScale, proposed)
       cropCoverHold = false
     } else {
-      target = softSnapCoverScale(
-        img,
-        session.frameW,
-        session.frameH,
-        cur,
-        proposed,
-      )
+      target = softSnapCoverScale(img, session, prevAbs, proposed)
     }
+    return { target, edged, zoomingOut }
+  }
+
+  function setCropImageZoomRatio(ratio: number) {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return
+    const cur = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
+    const proposed = Math.min(8, Math.max(0.05, ratio))
+    const { target, edged, zoomingOut } = resolveCropZoomTarget(
+      img,
+      session,
+      cur,
+      proposed,
+    )
     applyCropImageScaleAbs(img, session, target)
     afterCropImageTransform({
       scale: true,
@@ -1842,6 +1794,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     // Skip pasteboard expand while gesturing — relayout mid-drag desyncs bases.
     const canvas = canvasRef.value
     syncCropImageZoom()
+    // Rotation invalidates flush sides; drop pins so wheel won't pivot on stale edges.
+    clearCropEdgeHold()
     workspace.setCropSnapEdges({})
     canvas?.requestRenderAll()
   }
@@ -1964,6 +1918,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       cropCornerRadius = Math.max(0, opts.cornerRadius)
     }
 
+    const wasCropping = Boolean(cropSession?.active)
     if (!cropSession?.active) {
       cropSession = {
         active: true,
@@ -1984,6 +1939,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     const preserveImage =
       Boolean(opts?.preserveImage) && !opts?.width && !opts?.height && opts?.ratio == null
+    // Entering crop or changing frame/preset: drop stale pan/handle/zoom pins.
+    // Shape-only updates keep the current pose and its edge holds.
+    if (!wasCropping || !preserveImage) clearAllCropSnapState()
     const frame = resolveCropFrame(opts)
     if (!preserveImage) {
       cropSession.frameLeft = frame.left
@@ -2277,46 +2235,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas || !img || !session?.active) return
     const safe = Math.min(8, Math.max(0.05, factor))
     if (Math.abs(safe - 1) < 1e-6) return
-    const zoomingIn = safe > 1
-    const zoomingOut = safe < 1
-    // Zooming in: drop sticks so a flush side cannot re-attract every tick.
-    if (zoomingIn) {
-      cropEdgeHold = { x: null, y: null }
-      cropCoverHold = false
-    }
-
     const prevAbs = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
     const proposed = Math.min(8, Math.max(0.05, prevAbs * safe))
-    const edged =
-      zoomingOut && (cropEdgeHold.x != null || cropEdgeHold.y != null)
-
-    // Snapped edge while zooming out: shrink toward that edge until the
-    // pivot-based cover floor (center-based minCoverScale freezes on a flush side).
-    let nextAbs: number
-    if (edged) {
-      const pivot = cropZoomPivot(session)
-      const minScale = minCoverScaleAboutPivot(
-        img,
-        pivot.x,
-        pivot.y,
-        session.frameLeft,
-        session.frameTop,
-        session.frameW,
-        session.frameH,
-      )
-      nextAbs = Math.max(minScale, proposed)
-      cropCoverHold = false
-    } else {
-      nextAbs = softSnapCoverScale(
-        img,
-        session.frameW,
-        session.frameH,
-        prevAbs,
-        proposed,
-      )
-    }
-
-    applyCropImageScaleAbs(img, session, nextAbs)
+    const { target, edged, zoomingOut } = resolveCropZoomTarget(
+      img,
+      session,
+      prevAbs,
+      proposed,
+    )
+    applyCropImageScaleAbs(img, session, target)
     afterCropImageTransform({
       scale: true,
       snap: zoomingOut,
@@ -2326,9 +2253,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   /**
-   * Handle drag: keep the image frozen; move only the selection with the opposite
-   * edge pinned from drag-start origin (integer identity: left+w === pinRight).
-   * Do not constrain/pan the image mid-drag — that caused 1px shimmer.
+   * Handle drag: move only the selection with the opposite edge pinned
+   * (integer identity: left+w === pinRight). Image stays frozen unless the
+   * hole outgrows it — then cover-scale up about the pin so the hole never
+   * goes blank. Do not pan/constrain mid-drag (that caused 1px shimmer).
    */
   function applyAnchoredFrameResize(
     width: number,
@@ -2457,15 +2385,53 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     syncCropFrameToWorkspace()
     syncCropSnapEdges()
-    // Only preview a higher cover scale when the hole outgrew the bitmap.
-    // Shrinking below the image must NOT rewrite the % (that caused snap-zoom).
+    // When the hole outgrows the bitmap, scale the image UP about the pinned
+    // edge so the selection doesn't go blank mid-drag. Never scale down here —
+    // shrinking below the image must keep the frozen pose (fine-tune).
     const img = getMainImage()
+    let didScale = false
     if (img) {
+      const pivotX = anchor.includes('e')
+        ? session.frameLeft
+        : anchor.includes('w')
+          ? session.frameLeft + session.frameW
+          : session.frameLeft + session.frameW / 2
+      const pivotY = anchor.includes('s')
+        ? session.frameTop
+        : anchor.includes('n')
+          ? session.frameTop + session.frameH
+          : session.frameTop + session.frameH / 2
       const cur = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
-      const needed = minCoverScale(img, session.frameW, session.frameH)
-      syncCropImageZoom({ previewCover: needed > cur + 1e-6 })
+      const needed = minCoverScaleAboutPivot(
+        img,
+        pivotX,
+        pivotY,
+        session.frameLeft,
+        session.frameTop,
+        session.frameW,
+        session.frameH,
+      )
+      if (needed > cur + 1e-6) {
+        const sx = img.scaleX || 1
+        const sy = img.scaleY || 1
+        const applied = needed / Math.max(cur, 1e-6)
+        const left0 = img.left || 0
+        const top0 = img.top || 0
+        img.set({
+          originX: 'center',
+          originY: 'center',
+          scaleX: (sx < 0 ? -1 : 1) * needed,
+          scaleY: (sy < 0 ? -1 : 1) * needed,
+          left: pivotX + (left0 - pivotX) * applied,
+          top: pivotY + (top0 - pivotY) * applied,
+        })
+        img.setCoords()
+        didScale = true
+      }
+      syncCropImageZoom()
     }
-    // Do not requestRenderAll — Fabric image is frozen; redrawing it causes shimmer.
+    // Skip redraw while the image is frozen; only paint when scale/board changed.
+    if (didScale || shift.dx || shift.dy) canvas.requestRenderAll()
     const holdX = cropHandleSnap?.edgeX ?? null
     const holdY = cropHandleSnap?.edgeY ?? null
     const held = holdX != null || holdY != null
@@ -2518,13 +2484,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
       const held = isX ? hold?.edgeX === side : hold?.edgeY === side
       if (held) {
-        // Stay snapped while |gap| within release. Past that → escape so the
-        // frame can grow beyond the image (commit will cover-scale up).
-        if (rawDist <= release || crossed) {
+        // Stay only while |gap| within release. Do NOT keep hold on a fast
+        // cross past the band — that blocked “larger than image” crops.
+        if (rawDist <= release) {
           apply()
           if (hold) {
             if (isX) hold.edgeX = side
             else hold.edgeY = side
+            // Post-snap gap ≈ 0 so the next sample isn't a spurious cross.
+            if (isX) hold.prevX = 0
+            else hold.prevY = 0
           }
           return
         }
@@ -2534,36 +2503,51 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         }
         return
       }
-      // Acquire only inside the tight band, or when this step crosses the edge.
-      // Do NOT use a wide overhang catch / commit pull-back — that bounced the
-      // frame back to the bitmap and blocked “larger than image” crops.
+      // Acquire inside the tight band, or when this step crosses the edge.
       if (rawDist <= acquire || crossed) {
         if (hold) {
           if (isX) hold.edgeX = side
           else hold.edgeY = side
         }
         apply()
+        if (hold) {
+          if (isX) hold.prevX = 0
+          else hold.prevY = 0
+        }
       }
     }
 
+    // Aspect-locked corners: snap only the driving axis, then derive the other
+    // so a latched edge isn't left glowing after aspect overwrites it.
+    const isCorner =
+      (anchor.includes('w') || anchor.includes('e')) &&
+      (anchor.includes('n') || anchor.includes('s'))
+    const driveX =
+      !aspect || aspect <= 0 || !isCorner
+        ? null
+        : Math.abs(w - origin.width) >= Math.abs(h - origin.height)
+
+    const snapX = driveX !== false
+    const snapY = driveX !== true
+
     // Only the dragged side snaps; rebuild size from the pinned opposite edge.
     // signed: frameEdge - imageEdge (doc px); crossing 0 = passed the snap line.
-    if (anchor.includes('w')) {
+    if (snapX && anchor.includes('w')) {
       stickEdge('w', left - b.left, () => {
         left = Math.round(b.left)
         w = pinRight - left
       })
-    } else if (anchor.includes('e')) {
+    } else if (snapX && anchor.includes('e')) {
       stickEdge('e', left + w - b.right, () => {
         w = Math.round(b.right - left)
       })
     }
-    if (anchor.includes('n')) {
+    if (snapY && anchor.includes('n')) {
       stickEdge('n', top - b.top, () => {
         top = Math.round(b.top)
         h = pinBottom - top
       })
-    } else if (anchor.includes('s')) {
+    } else if (snapY && anchor.includes('s')) {
       stickEdge('s', top + h - b.bottom, () => {
         h = Math.round(b.bottom - top)
       })
@@ -2574,7 +2558,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (aspect && aspect > 0) {
       if (anchor === 'e' || anchor === 'w') h = Math.max(8, Math.round(w / aspect))
       else if (anchor === 'n' || anchor === 's') w = Math.max(8, Math.round(h * aspect))
-      else if (Math.abs(w - origin.width) >= Math.abs(h - origin.height)) {
+      else if (driveX) {
         h = Math.max(8, Math.round(w / aspect))
       } else {
         w = Math.max(8, Math.round(h * aspect))
@@ -2662,10 +2646,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
    *   free-crop resize impossible to fine-tune.
    */
   function commitCropFrameBox(anchor?: string) {
+    // Always clear handle-snap chrome, even if the image/session is already gone.
+    endCropHandleSnap()
     const session = cropSession
     const img = getMainImage()
     if (!isCropping() || !session || !img) return
-    endCropHandleSnap()
     if (anchor) {
       // Final one-shot with acquire band (holds already cleared).
       snapFrameEdgesToImage(anchor, {
@@ -2685,6 +2670,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
     fitViewToStage()
     syncCropImageZoom()
+    // Latch flush edges so the next wheel zoom can pin those sides (same as pan-end).
+    latchEdgeHoldsFromPose()
+    syncCropSnapEdges()
   }
 
   function addText() {
