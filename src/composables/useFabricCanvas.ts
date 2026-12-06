@@ -98,7 +98,6 @@ export interface FabricCanvasApi {
   startCrop: (opts?: StartCropOptions) => void
   setCropCornerRadius: (radius: number) => void
   applyCrop: () => Promise<void>
-  cancelCrop: () => void
   isCropping: () => boolean
   /** Begin a crop image pan (cursor-anchored live snap). */
   beginCropImagePan: () => void
@@ -449,7 +448,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   ) {
     // Selection owns the canvas — do not clamp to the current canvas size
     // (that would freeze free-crop resize at the previous frame).
-    const maxEdge = 16384
+    // Cap to pasteboard max so the hole never outgrows the board (A.2).
+    const maxEdge = MAX_PASTEBOARD_EDGE
     let w = Math.max(8, Math.round(width))
     let h = Math.max(8, Math.round(height))
     if (aspect && aspect > 0) {
@@ -627,6 +627,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (aspect && aspect > 0) {
       if (width / height > aspect) height = Math.max(8, Math.ceil(width / aspect))
       else width = Math.max(8, Math.ceil(height * aspect))
+    }
+    width = Math.min(width, MAX_PASTEBOARD_EDGE)
+    height = Math.min(height, MAX_PASTEBOARD_EDGE)
+    if (aspect && aspect > 0) {
+      if (width / aspect > height) width = Math.max(8, Math.round(height * aspect))
+      else height = Math.max(8, Math.round(width / aspect))
+      width = Math.min(width, MAX_PASTEBOARD_EDGE)
+      height = Math.min(height, MAX_PASTEBOARD_EDGE)
     }
     return { width, height }
   }
@@ -1285,6 +1293,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.setCropStyle(cropShape, cropCornerRadius)
     syncCropFrameToWorkspace()
     syncCropImageZoom()
+    // Fresh cover layout often seats flush sides — show pins without moving geometry.
+    if (!lockPivot) {
+      latchEdgeHoldsFromPose()
+      syncCropSnapEdges()
+    }
     canvas.requestRenderAll()
   }
 
@@ -3256,7 +3269,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     startCrop,
     setCropCornerRadius,
     applyCrop,
-    cancelCrop,
     isCropping,
     beginCropImagePan,
     panMainImageToOffset,

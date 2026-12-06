@@ -17,7 +17,6 @@ const label = computed(() => {
   return theme.isDark ? '深色' : '浅色'
 })
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function onClick(dropdownItem: any) {
   const value = dropdownItem?.value as ThemePreference | undefined
   if (value === 'light' || value === 'dark' || value === 'system') {

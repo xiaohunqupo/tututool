@@ -9,7 +9,7 @@ withDefaults(
     active?: boolean
     disabled?: boolean
   }>(),
-  { active: false, disabled: false },
+  { icon: undefined, active: false, disabled: false },
 )
 
 defineEmits<{ click: [] }>()

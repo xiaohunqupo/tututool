@@ -38,7 +38,6 @@
   }
 
   function setRotateMode(mode) {
-    const input = document.querySelector('input.t-radio-button__former[value="' + mode + '"]');
     // Prefer the rotate-group radios: match/free/internal appear once; size appears twice.
     const radios = [...document.querySelectorAll('input.t-radio-button__former[value="' + mode + '"]')];
     const target = mode === 'size' ? radios[radios.length - 1] : radios[0];

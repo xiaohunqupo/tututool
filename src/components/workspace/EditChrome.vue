@@ -34,7 +34,6 @@ const saveOptions = computed(() => [
   { content: t('chrome.saveWebp'), value: 'image/webp' as ExportFormat },
 ])
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function onSave(item: any) {
   const value = item?.value as ExportFormat | undefined
   if (value === 'image/png' || value === 'image/jpeg' || value === 'image/webp') {
