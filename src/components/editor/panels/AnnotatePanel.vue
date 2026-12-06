@@ -1,0 +1,921 @@
+<script setup lang="ts">
+import { computed, inject } from 'vue'
+import { useEditorStore } from '@/stores/editor'
+import { useI18n } from '@/composables/useI18n'
+import { fabricApiKey } from '@/composables/canvasContext'
+import type { AnnotateLayout } from '@/types'
+import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
+import type { MessageKey } from '@/i18n/messages'
+import SvgIcon from '@/components/editor/SvgIcon.vue'
+
+const editor = useEditorStore()
+const api = inject(fabricApiKey)
+const { t } = useI18n()
+
+type LayoutItem = {
+  key: AnnotateLayout
+  icon: ToolSvgName
+  labelKey: MessageKey
+}
+
+const layouts: LayoutItem[] = [
+  { key: 'text', icon: 'text', labelKey: 'annotate.layout.text' },
+  { key: 'rect', icon: 'rect', labelKey: 'annotate.layout.rect' },
+  { key: 'circle', icon: 'circle', labelKey: 'annotate.layout.circle' },
+  { key: 'triangle', icon: 'triangle', labelKey: 'annotate.layout.triangle' },
+  { key: 'line', icon: 'line', labelKey: 'annotate.layout.line' },
+  { key: 'free', icon: 'freeDraw', labelKey: 'annotate.layout.free' },
+  { key: 'arrow', icon: 'arrow', labelKey: 'annotate.layout.arrow' },
+  { key: 'star', icon: 'star', labelKey: 'annotate.layout.star' },
+  { key: 'heart', icon: 'heart', labelKey: 'annotate.layout.heart' },
+  { key: 'location', icon: 'location', labelKey: 'annotate.layout.location' },
+  { key: 'polygon', icon: 'icon', labelKey: 'annotate.layout.polygon' },
+]
+
+const fontOptions = [
+  { label: '微软雅黑', value: 'Microsoft YaHei' },
+  { label: '黑体', value: 'SimHei' },
+  { label: '宋体', value: 'SimSun' },
+  { label: '楷体', value: 'KaiTi' },
+  { label: 'Arial', value: 'Arial' },
+  { label: 'sans-serif', value: 'sans-serif' },
+]
+
+const sizeOptions = [12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 64, 72, 96, 128].map((n) => ({
+  label: `${n}px`,
+  value: n,
+}))
+
+const lineHeightOptions = [
+  { label: '1.0', value: 1 },
+  { label: '1.2', value: 1.2 },
+  { label: '1.5', value: 1.5 },
+  { label: '1.8', value: 1.8 },
+  { label: '2.0', value: 2 },
+  { label: '2.5', value: 2.5 },
+]
+
+const alignOptions = [
+  { value: 'left' as const, icon: 'alignLeft' as const, labelKey: 'annotate.alignLeft' as MessageKey },
+  { value: 'center' as const, icon: 'alignCenter' as const, labelKey: 'annotate.alignCenter' as MessageKey },
+  { value: 'right' as const, icon: 'alignRight' as const, labelKey: 'annotate.alignRight' as MessageKey },
+]
+
+const strokeStyleOptions = [
+  { value: 'solid' as const, labelKey: 'annotate.strokeSolid' as MessageKey },
+  { value: 'dashed' as const, labelKey: 'annotate.strokeDashed' as MessageKey },
+  { value: 'dotted' as const, labelKey: 'annotate.strokeDotted' as MessageKey },
+]
+
+const strokeWidthOptions = [1, 2, 3, 4, 6, 8, 10, 12, 16, 20].map((n) => ({
+  label: `${n}px`,
+  value: n,
+}))
+
+const layout = computed(() => editor.annotateLayout)
+const isText = computed(() => layout.value === 'text')
+const isRect = computed(() => layout.value === 'rect')
+const isCircle = computed(() => layout.value === 'circle')
+const isShapeToolbar = computed(() => isRect.value || isCircle.value)
+const isTriangle = computed(() => layout.value === 'triangle')
+const isLine = computed(() => layout.value === 'line')
+const isArrow = computed(() => layout.value === 'arrow')
+const isStrokeToolbar = computed(() => isLine.value || isArrow.value)
+const isFree = computed(() => layout.value === 'free')
+const shapeSectionTitle = computed(() =>
+  isRect.value ? t('annotate.layout.rect') : t('annotate.layout.circle'),
+)
+const shapeSectionIcon = computed(() => (isRect.value ? 'rect' : 'circle'))
+const strokeSectionTitle = computed(() =>
+  isArrow.value ? t('annotate.layout.arrow') : t('annotate.layout.line'),
+)
+const strokeSectionIcon = computed(() => (isArrow.value ? 'arrow' : 'line'))
+const isIcon = computed(
+  () =>
+    layout.value === 'star' ||
+    layout.value === 'heart' ||
+    layout.value === 'location' ||
+    layout.value === 'polygon',
+)
+
+const opacityPercent = computed({
+  get: () => Math.round(editor.textOpacity * 100),
+  set: (n: number) => {
+    const next = Math.min(100, Math.max(0, Number(n) || 0)) / 100
+    editor.textOpacity = next
+    api?.styleActiveText({ opacity: next })
+  },
+})
+
+const shapeOpacityPercent = computed({
+  get: () => Math.round(editor.shapeOpacity * 100),
+  set: (n: number) => {
+    const next = Math.min(100, Math.max(0, Number(n) || 0)) / 100
+    editor.shapeOpacity = next
+    api?.styleActiveShape({ opacity: next })
+  },
+})
+
+const brushOpacityPercent = computed({
+  get: () => Math.round(editor.brushOpacity * 100),
+  set: (n: number) => {
+    const next = Math.min(100, Math.max(0, Number(n) || 0)) / 100
+    editor.brushOpacity = next
+    api?.styleActiveShape({ opacity: next })
+  },
+})
+
+function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
+  if (style === 'dashed') return [Math.max(8, width * 3), Math.max(4, width * 2)]
+  if (style === 'dotted') return [Math.max(1, width), Math.max(4, width * 2)]
+  return null
+}
+
+function pickLayout(next: AnnotateLayout) {
+  const same = editor.annotateLayout === next
+  editor.setAnnotateLayout(next)
+  if (next === 'star' || next === 'heart' || next === 'location' || next === 'polygon') {
+    void api?.addIcon(next)
+  } else if (next === 'arrow') {
+    void api?.addIcon('arrow')
+  } else if (next === 'text' && same) {
+    api?.addText()
+  } else if ((next === 'rect' || next === 'circle' || next === 'triangle') && same) {
+    api?.addShape()
+  }
+}
+
+function applyText(patch: Record<string, unknown>) {
+  api?.styleActiveText(patch)
+}
+
+function applyShape(patch: Record<string, unknown>) {
+  api?.styleActiveShape(patch)
+}
+
+function setShapeStrokeStyle(value: 'solid' | 'dashed' | 'dotted') {
+  editor.shapeStrokeStyle = value
+  applyShape({
+    strokeDashArray: shapeDashArray(value, editor.shapeStrokeWidth),
+  })
+}
+
+function setShapeStrokeWidth(value: number) {
+  editor.shapeStrokeWidth = value
+  applyShape({
+    strokeWidth: value,
+    strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, value),
+  })
+}
+
+function setShapeFill(value: string) {
+  editor.shapeFill = value
+  applyShape({ fill: value })
+}
+
+function setShapeStroke(value: string) {
+  editor.shapeStroke = value
+  applyShape({ stroke: value })
+}
+
+function setShapeCornerRadius(value: number) {
+  const next = Math.max(0, Math.min(80, Number(value) || 0))
+  editor.shapeCornerRadius = next
+  applyShape({ rx: next, ry: next })
+}
+
+function setBrushStrokeStyle(value: 'solid' | 'dashed' | 'dotted') {
+  editor.brushStrokeStyle = value
+  applyShape({
+    strokeDashArray: shapeDashArray(value, editor.brushWidth),
+  })
+}
+
+function setBrushWidth(value: number) {
+  editor.brushWidth = value
+  applyShape({
+    strokeWidth: value,
+    strokeDashArray: shapeDashArray(editor.brushStrokeStyle, value),
+  })
+}
+
+function setBrushColor(value: string) {
+  editor.brushColor = value
+  applyShape({ stroke: value })
+}
+
+function setFontFamily(value: string) {
+  editor.textFontFamily = value
+  applyText({ fontFamily: value })
+}
+
+function setFontSize(value: number) {
+  editor.textSize = value
+  applyText({ fontSize: value })
+}
+
+function toggleBold() {
+  editor.textBold = !editor.textBold
+  applyText({ fontWeight: editor.textBold ? 'bold' : 'normal' })
+}
+
+function toggleItalic() {
+  editor.textItalic = !editor.textItalic
+  applyText({ fontStyle: editor.textItalic ? 'italic' : 'normal' })
+}
+
+function toggleUnderline() {
+  editor.textUnderline = !editor.textUnderline
+  applyText({ underline: editor.textUnderline })
+}
+
+function setAlign(value: 'left' | 'center' | 'right') {
+  editor.textAlign = value
+  applyText({ textAlign: value })
+}
+
+function setLineHeight(value: number) {
+  editor.textLineHeight = value
+  applyText({ lineHeight: value })
+}
+
+function setTextColor(value: string) {
+  editor.textColor = value
+  applyText({ fill: value })
+}
+
+function setTextBackground(value: string) {
+  editor.textBackground = value
+  applyText({ textBackgroundColor: value || undefined })
+}
+
+function setTextStroke(value: string) {
+  editor.textStroke = value
+  if (editor.textStrokeWidth <= 0) editor.textStrokeWidth = 1
+  applyText({ stroke: value, strokeWidth: editor.textStrokeWidth })
+}
+</script>
+
+<template>
+  <div class="tt-submenu annotate">
+    <section class="tt-submenu-section">
+      <div class="section-title">
+        <SvgIcon name="draw" :size="18" />
+        {{ t('annotate.layout') }}
+      </div>
+      <div class="layout-grid">
+        <button
+          v-for="item in layouts"
+          :key="item.key"
+          type="button"
+          class="layout-btn"
+          :class="{ active: layout === item.key }"
+          :title="t(item.labelKey)"
+          :aria-label="t(item.labelKey)"
+          @click="pickLayout(item.key)"
+        >
+          <SvgIcon :name="item.icon" :size="22" />
+        </button>
+      </div>
+    </section>
+
+    <div class="section-divider" role="separator" />
+
+    <section v-if="isText" class="tt-submenu-section">
+      <div class="section-title">
+        <SvgIcon name="text" :size="18" />
+        {{ t('annotate.props.text') }}
+        <t-button size="small" variant="outline" class="add-text-btn" @click="api?.addText()">
+          {{ t('annotate.addText') }}
+        </t-button>
+      </div>
+
+      <div class="text-toolbar" role="toolbar" :aria-label="t('annotate.props.text')">
+        <div class="tool-group">
+          <t-select
+            :model-value="editor.textFontFamily"
+            class="font-select"
+            size="small"
+            :options="fontOptions"
+            :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
+            @change="(v: string) => setFontFamily(v)"
+          />
+          <t-select
+            :model-value="editor.textSize"
+            class="size-select"
+            size="small"
+            :options="sizeOptions"
+            :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
+            @change="(v: number) => setFontSize(v)"
+          />
+        </div>
+
+        <span class="tool-sep" aria-hidden="true" />
+
+        <div class="tool-group">
+          <button
+            type="button"
+            class="tool-btn"
+            :class="{ active: editor.textBold }"
+            :title="t('annotate.bold')"
+            @click="toggleBold"
+          >
+            <SvgIcon name="bold" :size="18" />
+          </button>
+          <button
+            type="button"
+            class="tool-btn"
+            :class="{ active: editor.textItalic }"
+            :title="t('annotate.italic')"
+            @click="toggleItalic"
+          >
+            <SvgIcon name="italic" :size="18" />
+          </button>
+          <button
+            type="button"
+            class="tool-btn"
+            :class="{ active: editor.textUnderline }"
+            :title="t('annotate.underline')"
+            @click="toggleUnderline"
+          >
+            <SvgIcon name="underline" :size="18" />
+          </button>
+
+          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
+            <button type="button" class="tool-btn" :title="t('annotate.align')">
+              <SvgIcon name="align" :size="18" />
+            </button>
+            <template #content>
+              <div class="popup-row">
+                <button
+                  v-for="item in alignOptions"
+                  :key="item.value"
+                  type="button"
+                  class="tool-btn"
+                  :class="{ active: editor.textAlign === item.value }"
+                  :title="t(item.labelKey)"
+                  @click="setAlign(item.value)"
+                >
+                  <SvgIcon :name="item.icon" :size="18" />
+                </button>
+              </div>
+            </template>
+          </t-popup>
+
+          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '8px 10px' }">
+            <button type="button" class="tool-btn" :title="t('annotate.lineHeight')">
+              <SvgIcon name="lineHeight" :size="18" />
+            </button>
+            <template #content>
+              <div class="popup-col">
+                <button
+                  v-for="item in lineHeightOptions"
+                  :key="item.value"
+                  type="button"
+                  class="popup-item"
+                  :class="{ active: editor.textLineHeight === item.value }"
+                  @click="setLineHeight(item.value)"
+                >
+                  {{ item.label }}
+                </button>
+              </div>
+            </template>
+          </t-popup>
+        </div>
+
+        <span class="tool-sep" aria-hidden="true" />
+
+        <div class="tool-group">
+          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '10px 12px', minWidth: '160px' }">
+            <button type="button" class="tool-btn" :title="t('annotate.opacity')">
+              <SvgIcon name="opacity" :size="18" />
+            </button>
+            <template #content>
+              <div class="opacity-panel">
+                <div class="tt-range-head">
+                  <span>{{ t('annotate.opacity') }}</span>
+                  <strong>{{ opacityPercent }}%</strong>
+                </div>
+                <t-slider v-model="opacityPercent" :min="0" :max="100" />
+              </div>
+            </template>
+          </t-popup>
+
+          <t-popup trigger="click" placement="bottom">
+            <button type="button" class="tool-btn swatch" :title="t('annotate.textColor')">
+              <SvgIcon name="textColor" :size="18" />
+              <i class="swatch-bar" :style="{ background: editor.textColor }" />
+            </button>
+            <template #content>
+              <t-color-picker-panel
+                :model-value="editor.textColor"
+                format="HEX"
+                :color-modes="['monochrome']"
+                :recent-colors="null"
+                @change="(v: string) => setTextColor(v)"
+              />
+            </template>
+          </t-popup>
+
+          <t-popup trigger="click" placement="bottom">
+            <button type="button" class="tool-btn swatch" :title="t('annotate.textFill')">
+              <SvgIcon name="textBucket" :size="18" />
+              <i class="swatch-bar" :style="{ background: editor.textBackground || 'transparent' }" />
+            </button>
+            <template #content>
+              <div class="color-panel">
+                <t-color-picker-panel
+                  :model-value="editor.textBackground || '#000000'"
+                  format="HEX"
+                  :color-modes="['monochrome']"
+                  :recent-colors="null"
+                  @change="(v: string) => setTextBackground(v)"
+                />
+                <t-button size="small" variant="outline" block @click="setTextBackground('')">
+                  {{ t('annotate.clearFill') }}
+                </t-button>
+              </div>
+            </template>
+          </t-popup>
+
+          <t-popup trigger="click" placement="bottom">
+            <button type="button" class="tool-btn swatch" :title="t('annotate.textStroke')">
+              <SvgIcon name="textStroke" :size="18" />
+              <i class="swatch-bar" :style="{ background: editor.textStroke }" />
+            </button>
+            <template #content>
+              <div class="color-panel">
+                <t-color-picker-panel
+                  :model-value="editor.textStroke"
+                  format="HEX"
+                  :color-modes="['monochrome']"
+                  :recent-colors="null"
+                  @change="(v: string) => setTextStroke(v)"
+                />
+                <t-button
+                  size="small"
+                  variant="outline"
+                  block
+                  @click="
+                    editor.textStrokeWidth = 0;
+                    applyText({ strokeWidth: 0, stroke: undefined })
+                  "
+                >
+                  {{ t('annotate.clearStroke') }}
+                </t-button>
+              </div>
+            </template>
+          </t-popup>
+        </div>
+      </div>
+    </section>
+
+    <section v-else-if="isShapeToolbar" class="tt-submenu-section">
+      <div class="section-title">
+        <SvgIcon :name="shapeSectionIcon" :size="18" />
+        {{ shapeSectionTitle }}
+        <t-button size="small" variant="outline" class="add-text-btn" @click="api?.addShape()">
+          {{ t('annotate.addShape') }}
+        </t-button>
+      </div>
+
+      <div class="text-toolbar" role="toolbar" :aria-label="shapeSectionTitle">
+        <div class="tool-group">
+          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
+            <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
+              <span
+                class="stroke-preview"
+                :class="`is-${editor.shapeStrokeStyle}`"
+                :style="{ borderColor: editor.shapeStroke }"
+              />
+            </button>
+            <template #content>
+              <div class="popup-col">
+                <button
+                  v-for="item in strokeStyleOptions"
+                  :key="item.value"
+                  type="button"
+                  class="popup-item stroke-item"
+                  :class="{ active: editor.shapeStrokeStyle === item.value }"
+                  @click="setShapeStrokeStyle(item.value)"
+                >
+                  <span class="stroke-preview" :class="`is-${item.value}`" />
+                  {{ t(item.labelKey) }}
+                </button>
+              </div>
+            </template>
+          </t-popup>
+
+          <t-select
+            :model-value="editor.shapeStrokeWidth"
+            class="size-select"
+            size="small"
+            :options="strokeWidthOptions"
+            :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
+            @change="(v: number) => setShapeStrokeWidth(v)"
+          />
+        </div>
+
+        <span class="tool-sep" aria-hidden="true" />
+
+        <div class="tool-group">
+          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '10px 12px', minWidth: '160px' }">
+            <button type="button" class="tool-btn" :title="t('annotate.opacity')">
+              <SvgIcon name="opacity" :size="18" />
+            </button>
+            <template #content>
+              <div class="opacity-panel">
+                <div class="tt-range-head">
+                  <span>{{ t('annotate.opacity') }}</span>
+                  <strong>{{ shapeOpacityPercent }}%</strong>
+                </div>
+                <t-slider v-model="shapeOpacityPercent" :min="0" :max="100" />
+              </div>
+            </template>
+          </t-popup>
+
+          <t-popup trigger="click" placement="bottom">
+            <button type="button" class="tool-btn swatch" :title="t('annotate.fill')">
+              <SvgIcon name="textBucket" :size="18" />
+              <i class="swatch-bar" :style="{ background: editor.shapeFill }" />
+            </button>
+            <template #content>
+              <t-color-picker-panel
+                :model-value="editor.shapeFill"
+                format="HEX"
+                :color-modes="['monochrome']"
+                :recent-colors="null"
+                @change="(v: string) => setShapeFill(v)"
+              />
+            </template>
+          </t-popup>
+
+          <t-popup trigger="click" placement="bottom">
+            <button type="button" class="tool-btn swatch" :title="t('annotate.stroke')">
+              <SvgIcon name="textStroke" :size="18" />
+              <i class="swatch-bar" :style="{ background: editor.shapeStroke }" />
+            </button>
+            <template #content>
+              <t-color-picker-panel
+                :model-value="editor.shapeStroke"
+                format="HEX"
+                :color-modes="['monochrome']"
+                :recent-colors="null"
+                @change="(v: string) => setShapeStroke(v)"
+              />
+            </template>
+          </t-popup>
+
+          <t-popup
+            v-if="isRect"
+            trigger="click"
+            placement="bottom"
+            :overlay-inner-style="{ padding: '10px 12px', minWidth: '160px' }"
+          >
+            <button type="button" class="tool-btn" :title="t('annotate.cornerRadius')">
+              <SvgIcon name="cornerRadius" :size="18" />
+            </button>
+            <template #content>
+              <div class="opacity-panel">
+                <div class="tt-range-head">
+                  <span>{{ t('annotate.cornerRadius') }}</span>
+                  <strong>{{ editor.shapeCornerRadius }}</strong>
+                </div>
+                <t-slider
+                  :model-value="editor.shapeCornerRadius"
+                  :min="0"
+                  :max="80"
+                  @change="(v: number) => setShapeCornerRadius(v)"
+                />
+              </div>
+            </template>
+          </t-popup>
+        </div>
+      </div>
+    </section>
+
+    <section v-else-if="isTriangle" class="tt-submenu-section">
+      <div class="section-title">
+        <SvgIcon name="triangle" :size="18" />
+        {{ t('annotate.layout.triangle') }}
+        <t-button size="small" variant="outline" class="add-text-btn" @click="api?.addShape()">
+          {{ t('annotate.addShape') }}
+        </t-button>
+      </div>
+      <div class="tt-submenu-label">{{ t('annotate.fill') }}</div>
+      <t-color-picker v-model="editor.shapeFill" format="HEX" :color-modes="['monochrome']" />
+      <div class="tt-submenu-label">{{ t('annotate.stroke') }}</div>
+      <t-color-picker v-model="editor.shapeStroke" format="HEX" :color-modes="['monochrome']" />
+      <div class="tt-range-block">
+        <div class="tt-range-head">
+          <span>{{ t('annotate.strokeWidth') }}</span>
+          <strong>{{ editor.shapeStrokeWidth }}</strong>
+        </div>
+        <t-slider v-model="editor.shapeStrokeWidth" :min="0" :max="20" />
+      </div>
+    </section>
+
+    <section v-else-if="isStrokeToolbar" class="tt-submenu-section">
+      <div class="section-title">
+        <SvgIcon :name="strokeSectionIcon" :size="18" />
+        {{ strokeSectionTitle }}
+        <t-button
+          v-if="isArrow"
+          size="small"
+          variant="outline"
+          class="add-text-btn"
+          @click="api?.addIcon('arrow')"
+        >
+          {{ t('annotate.addArrow') }}
+        </t-button>
+      </div>
+
+      <div class="text-toolbar" role="toolbar" :aria-label="strokeSectionTitle">
+        <div class="tool-group">
+          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
+            <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
+              <span
+                class="stroke-preview"
+                :class="`is-${editor.brushStrokeStyle}`"
+                :style="{ borderColor: editor.brushColor }"
+              />
+            </button>
+            <template #content>
+              <div class="popup-col">
+                <button
+                  v-for="item in strokeStyleOptions"
+                  :key="item.value"
+                  type="button"
+                  class="popup-item stroke-item"
+                  :class="{ active: editor.brushStrokeStyle === item.value }"
+                  @click="setBrushStrokeStyle(item.value)"
+                >
+                  <span class="stroke-preview" :class="`is-${item.value}`" />
+                  {{ t(item.labelKey) }}
+                </button>
+              </div>
+            </template>
+          </t-popup>
+
+          <t-select
+            :model-value="editor.brushWidth"
+            class="size-select"
+            size="small"
+            :options="strokeWidthOptions"
+            :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
+            @change="(v: number) => setBrushWidth(v)"
+          />
+        </div>
+
+        <span class="tool-sep" aria-hidden="true" />
+
+        <div class="tool-group">
+          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '10px 12px', minWidth: '160px' }">
+            <button type="button" class="tool-btn" :title="t('annotate.opacity')">
+              <SvgIcon name="opacity" :size="18" />
+            </button>
+            <template #content>
+              <div class="opacity-panel">
+                <div class="tt-range-head">
+                  <span>{{ t('annotate.opacity') }}</span>
+                  <strong>{{ brushOpacityPercent }}%</strong>
+                </div>
+                <t-slider v-model="brushOpacityPercent" :min="0" :max="100" />
+              </div>
+            </template>
+          </t-popup>
+
+          <t-popup trigger="click" placement="bottom">
+            <button type="button" class="tool-btn swatch" :title="t('annotate.color')">
+              <SvgIcon name="textStroke" :size="18" />
+              <i class="swatch-bar" :style="{ background: editor.brushColor }" />
+            </button>
+            <template #content>
+              <t-color-picker-panel
+                :model-value="editor.brushColor"
+                format="HEX"
+                :color-modes="['monochrome']"
+                :recent-colors="null"
+                @change="(v: string) => setBrushColor(v)"
+              />
+            </template>
+          </t-popup>
+        </div>
+      </div>
+    </section>
+
+    <section v-else-if="isFree" class="tt-submenu-section">
+      <div class="section-title">
+        <SvgIcon name="freeDraw" :size="18" />
+        {{ t('annotate.layout.free') }}
+      </div>
+      <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
+      <t-color-picker
+        v-model="editor.brushColor"
+        format="HEX"
+        :color-modes="['monochrome']"
+        :swatch-colors="['#e34d59', '#ed7b2f', '#00a870', '#0052d9', '#ffffff', '#000000']"
+      />
+      <div class="tt-range-block">
+        <div class="tt-range-head">
+          <span>{{ t('annotate.brushWidth') }}</span>
+          <strong>{{ editor.brushWidth }}</strong>
+        </div>
+        <t-slider v-model="editor.brushWidth" :min="1" :max="40" />
+      </div>
+    </section>
+
+    <section v-else-if="isIcon" class="tt-submenu-section">
+      <div class="section-title">
+        <SvgIcon name="icon" :size="18" />
+        {{ t('annotate.props.icon') }}
+      </div>
+      <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
+      <t-color-picker v-model="editor.shapeFill" format="HEX" :color-modes="['monochrome']" />
+      <p class="hint">{{ t('annotate.iconHint') }}</p>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.annotate.tt-submenu {
+  gap: 0;
+}
+.section-divider {
+  height: 1px;
+  background: var(--td-component-border);
+  margin-block: var(--td-comp-margin-xxl);
+  margin-inline: calc(-1 * var(--td-comp-paddingLR-l));
+}
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  font: var(--td-font-title-medium);
+  color: var(--td-text-color-primary);
+}
+.add-text-btn {
+  margin-left: auto;
+}
+.layout-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--td-comp-margin-s);
+}
+.layout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 1;
+  min-height: var(--td-comp-size-xxl);
+  border: 1px solid transparent;
+  border-radius: var(--td-radius-large);
+  background: var(--td-bg-color-secondarycontainer);
+  color: var(--tt-text-secondary);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.layout-btn:hover {
+  color: var(--tt-text);
+  background: var(--td-bg-color-container-hover);
+}
+.layout-btn.active {
+  color: var(--tt-brand);
+  border-color: color-mix(in srgb, var(--tt-brand) 45%, transparent);
+  background: color-mix(in srgb, var(--tt-brand) 12%, var(--tt-panel-bg));
+}
+.text-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px;
+  border-radius: var(--td-radius-large);
+  background: var(--td-bg-color-secondarycontainer);
+}
+.tool-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.tool-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--td-component-border);
+  flex: 0 0 auto;
+}
+.font-select {
+  width: 108px;
+}
+.size-select {
+  width: 84px;
+}
+.tool-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--td-radius-default);
+  background: transparent;
+  color: var(--tt-text-secondary);
+  cursor: pointer;
+}
+.tool-btn:hover {
+  color: var(--tt-text);
+  background: var(--td-bg-color-container-hover);
+}
+.tool-btn.active {
+  color: var(--tt-brand);
+  background: color-mix(in srgb, var(--tt-brand) 12%, transparent);
+  border-color: color-mix(in srgb, var(--tt-brand) 35%, transparent);
+}
+.tool-btn.swatch {
+  flex-direction: column;
+  gap: 2px;
+  height: 34px;
+}
+.swatch-bar {
+  display: block;
+  width: 14px;
+  height: 3px;
+  border-radius: 1px;
+  border: 1px solid color-mix(in srgb, var(--td-component-border) 80%, transparent);
+}
+.popup-row {
+  display: flex;
+  gap: 4px;
+}
+.popup-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 72px;
+}
+.popup-item {
+  border: 0;
+  border-radius: var(--td-radius-default);
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--tt-text-secondary);
+  text-align: left;
+  cursor: pointer;
+}
+.popup-item:hover,
+.popup-item.active {
+  color: var(--tt-brand);
+  background: color-mix(in srgb, var(--tt-brand) 12%, transparent);
+}
+.opacity-panel,
+.color-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 180px;
+}
+.hint {
+  margin: 0;
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-secondary);
+}
+.tool-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 56px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--td-radius-default);
+  background: var(--td-bg-color-container);
+  color: var(--tt-text-secondary);
+  cursor: pointer;
+}
+.tool-chip:hover {
+  background: var(--td-bg-color-container-hover);
+}
+.stroke-preview {
+  display: block;
+  width: 36px;
+  height: 0;
+  border-top: 2px solid var(--tt-text);
+}
+.stroke-preview.is-dashed {
+  border-top-style: dashed;
+}
+.stroke-preview.is-dotted {
+  border-top-style: dotted;
+}
+.stroke-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+</style>

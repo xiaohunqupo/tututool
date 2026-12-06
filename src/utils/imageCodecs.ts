@@ -1,12 +1,19 @@
 import { GIFEncoder, quantize, applyPalette } from 'gifenc'
 import * as UTIF from 'utif2'
 import type { ExportFormat } from '@/types'
+import { encodeIco } from '@/utils/icoEncode'
+import type { IcoEncodeOptions } from '@/utils/icoOptions'
 import {
   formatNeedsOpaqueBackground,
   isHeicMime,
   isTiffMime,
   resolveInputMime,
 } from '@/utils/imageFormats'
+
+export type EncodeCanvasOptions = {
+  quality?: number
+  ico?: Partial<IcoEncodeOptions>
+}
 
 export async function loadImageElement(src: string | Blob | File): Promise<HTMLImageElement> {
   const url = typeof src === 'string' ? src : URL.createObjectURL(src)
@@ -195,36 +202,6 @@ function encodeTiff(rgba: Uint8ClampedArray, width: number, height: number): Blo
   return new Blob([buffer], { type: 'image/tiff' })
 }
 
-async function encodeIco(canvas: HTMLCanvasElement): Promise<Blob> {
-  const size = Math.min(256, Math.max(1, Math.min(canvas.width, canvas.height)))
-  const side = Math.min(canvas.width, canvas.height)
-  const off = document.createElement('canvas')
-  off.width = size
-  off.height = size
-  const ctx = off.getContext('2d')
-  if (!ctx) throw new Error('Canvas 不可用')
-  const sx = Math.floor((canvas.width - side) / 2)
-  const sy = Math.floor((canvas.height - side) / 2)
-  ctx.drawImage(canvas, sx, sy, side, side, 0, 0, size, size)
-
-  const pngBlob = await canvasToPngBlob(off)
-  const png = new Uint8Array(await pngBlob.arrayBuffer())
-  const header = new ArrayBuffer(6 + 16)
-  const view = new DataView(header)
-  view.setUint16(0, 0, true) // reserved
-  view.setUint16(2, 1, true) // type icon
-  view.setUint16(4, 1, true) // count
-  view.setUint8(6, size >= 256 ? 0 : size)
-  view.setUint8(7, size >= 256 ? 0 : size)
-  view.setUint8(8, 0)
-  view.setUint8(9, 0)
-  view.setUint16(10, 1, true)
-  view.setUint16(12, 32, true)
-  view.setUint32(14, png.byteLength, true)
-  view.setUint32(18, 6 + 16, true)
-  return new Blob([header, png], { type: 'image/x-icon' })
-}
-
 function nativeCanvasToBlob(
   canvas: HTMLCanvasElement,
   mime: string,
@@ -250,6 +227,7 @@ export async function encodeCanvas(
   source: HTMLCanvasElement,
   mime: ExportFormat,
   quality = 0.92,
+  options?: EncodeCanvasOptions,
 ): Promise<Blob> {
   const opaque = formatNeedsOpaqueBackground(mime)
   let canvas = source
@@ -271,10 +249,10 @@ export async function encodeCanvas(
     mime === 'image/webp' ||
     mime === 'image/avif'
   ) {
-    return nativeCanvasToBlob(canvas, mime, quality)
+    return nativeCanvasToBlob(canvas, mime, options?.quality ?? quality)
   }
 
-  if (mime === 'image/x-icon') return encodeIco(canvas)
+  if (mime === 'image/x-icon') return encodeIco(canvas, options?.ico)
 
   const { data, width, height } = getRgba(canvas, false)
   if (mime === 'image/bmp') return encodeBmp(data, width, height)
@@ -288,9 +266,10 @@ export async function encodeImageSource(
   input: Blob | File | HTMLImageElement | HTMLCanvasElement,
   mime: ExportFormat,
   quality = 0.92,
+  options?: EncodeCanvasOptions,
 ): Promise<Blob> {
   if (input instanceof HTMLCanvasElement) {
-    return encodeCanvas(input, mime, quality)
+    return encodeCanvas(input, mime, quality, options)
   }
   if (input instanceof HTMLImageElement) {
     const canvas = document.createElement('canvas')
@@ -299,8 +278,8 @@ export async function encodeImageSource(
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('Canvas 不可用')
     ctx.drawImage(input, 0, 0)
-    return encodeCanvas(canvas, mime, quality)
+    return encodeCanvas(canvas, mime, quality, options)
   }
   const canvas = await decodeImageToCanvas(input)
-  return encodeCanvas(canvas, mime, quality)
+  return encodeCanvas(canvas, mime, quality, options)
 }

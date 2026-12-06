@@ -8,10 +8,7 @@ import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import AdjustPanel from '@/components/editor/panels/AdjustPanel.vue'
-import DrawPanel from '@/components/editor/panels/DrawPanel.vue'
-import ShapePanel from '@/components/editor/panels/ShapePanel.vue'
-import IconPanel from '@/components/editor/panels/IconPanel.vue'
-import TextPanel from '@/components/editor/panels/TextPanel.vue'
+import AnnotatePanel from '@/components/editor/panels/AnnotatePanel.vue'
 import MaskPanel from '@/components/editor/panels/MaskPanel.vue'
 import FilterPanel from '@/components/editor/panels/FilterPanel.vue'
 
@@ -20,10 +17,7 @@ const { t } = useI18n()
 
 const toolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: ToolSvgName }[] = [
   { key: 'adjust', labelKey: 'tool.adjust', icon: 'adjust' },
-  { key: 'draw', labelKey: 'tool.draw', icon: 'draw' },
-  { key: 'shape', labelKey: 'tool.shape', icon: 'shape' },
-  { key: 'icon', labelKey: 'tool.icon', icon: 'icon' },
-  { key: 'text', labelKey: 'tool.text', icon: 'text' },
+  { key: 'annotate', labelKey: 'tool.annotate', icon: 'annotate' },
   { key: 'mask', labelKey: 'tool.mask', icon: 'mask' },
   { key: 'filter', labelKey: 'tool.filter', icon: 'filter' },
 ]
@@ -40,7 +34,10 @@ const panelTitle = computed(
 <template>
   <aside class="right">
     <div v-if="editor.activeTool" class="panel">
-      <div v-if="editor.activeTool !== 'adjust'" class="panel-head">
+      <div
+        v-if="editor.activeTool !== 'adjust' && editor.activeTool !== 'annotate'"
+        class="panel-head"
+      >
         <div class="panel-title">{{ panelTitle }}</div>
         <t-button
           variant="text"
@@ -55,10 +52,7 @@ const panelTitle = computed(
       </div>
       <div class="panel-body">
         <AdjustPanel v-if="editor.activeTool === 'adjust'" />
-        <DrawPanel v-else-if="editor.activeTool === 'draw'" />
-        <ShapePanel v-else-if="editor.activeTool === 'shape'" />
-        <IconPanel v-else-if="editor.activeTool === 'icon'" />
-        <TextPanel v-else-if="editor.activeTool === 'text'" />
+        <AnnotatePanel v-else-if="editor.activeTool === 'annotate'" />
         <MaskPanel v-else-if="editor.activeTool === 'mask'" />
         <FilterPanel v-else-if="editor.activeTool === 'filter'" />
       </div>

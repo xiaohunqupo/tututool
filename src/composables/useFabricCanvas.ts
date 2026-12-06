@@ -141,6 +141,7 @@ export interface FabricCanvasApi {
   addShape: () => void
   addIcon: (kind?: 'star' | 'heart' | 'location' | 'arrow' | 'polygon') => Promise<void>
   styleActiveText: (patch: Record<string, unknown>) => void
+  styleActiveShape: (patch: Record<string, unknown>) => void
   applyFilter: (name: string, value?: number) => void
   clearFilters: () => void
   deleteActive: () => void
@@ -2053,7 +2054,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     if (!canvas) return
     const tool = editor.activeTool
-    canvas.isDrawingMode = tool === 'draw' && editor.drawMode === 'free'
+    canvas.isDrawingMode =
+      tool === 'annotate' && editor.annotateLayout === 'free'
     if (canvas.freeDrawingBrush) {
       canvas.freeDrawingBrush.color = editor.brushColor
       canvas.freeDrawingBrush.width = editor.brushWidth
@@ -3244,6 +3246,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const text = new IText('双击编辑文字', {
       fill: editor.textColor,
       fontSize: editor.textSize,
+      fontFamily: editor.textFontFamily,
+      fontWeight: editor.textBold ? 'bold' : 'normal',
+      fontStyle: editor.textItalic ? 'italic' : 'normal',
+      underline: editor.textUnderline,
+      textAlign: editor.textAlign,
+      lineHeight: editor.textLineHeight,
+      opacity: editor.textOpacity,
+      textBackgroundColor: editor.textBackground || undefined,
+      stroke: editor.textStrokeWidth > 0 ? editor.textStroke : undefined,
+      strokeWidth: editor.textStrokeWidth,
       left: canvas.getWidth() / 2,
       top: canvas.getHeight() / 2,
       originX: 'center',
@@ -3254,6 +3266,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.requestRenderAll()
     history.push()
     workspace.markDirty()
+  }
+
+  function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
+    if (style === 'dashed') return [Math.max(8, width * 3), Math.max(4, width * 2)]
+    if (style === 'dotted') return [Math.max(1, width), Math.max(4, width * 2)]
+    return undefined
   }
 
   function addShape() {
@@ -3267,12 +3285,23 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       fill: editor.shapeFill,
       stroke: editor.shapeStroke,
       strokeWidth: editor.shapeStrokeWidth,
+      strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, editor.shapeStrokeWidth),
+      opacity: editor.shapeOpacity,
     }
     let shape: FabricObject
     if (editor.shapeType === 'circle') shape = new Circle({ ...common, radius: 60 })
     else if (editor.shapeType === 'triangle')
       shape = new Triangle({ ...common, width: 120, height: 120 })
-    else shape = new Rect({ ...common, width: 140, height: 100 })
+    else {
+      const radius = Math.max(0, editor.shapeCornerRadius)
+      shape = new Rect({
+        ...common,
+        width: 140,
+        height: 100,
+        rx: radius,
+        ry: radius,
+      })
+    }
     canvas.add(shape)
     canvas.setActiveObject(shape)
     canvas.requestRenderAll()
@@ -3304,13 +3333,25 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         common,
       )
     } else if (kind === 'arrow') {
+      const width = editor.brushWidth
+      const style = editor.brushStrokeStyle
+      const dash =
+        style === 'dashed'
+          ? [Math.max(8, width * 3), Math.max(4, width * 2)]
+          : style === 'dotted'
+            ? [Math.max(1, width), Math.max(4, width * 2)]
+            : undefined
       obj = new Path('M4 12 H16 M12 6 L18 12 L12 18', {
         ...common,
         fill: '',
-        stroke: editor.shapeFill,
-        strokeWidth: 3,
+        stroke: editor.brushColor,
+        strokeWidth: width,
+        strokeDashArray: dash,
+        opacity: editor.brushOpacity,
         strokeLineCap: 'round',
         strokeLineJoin: 'round',
+        scaleX: 4,
+        scaleY: 4,
       })
     } else if (kind === 'polygon') {
       obj = new Polygon(
@@ -3351,8 +3392,32 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     if (!canvas) return
     const active = canvas.getActiveObject()
-    if (!active || active.type !== 'i-text') return
+    if (!active || (active.type !== 'i-text' && active.type !== 'textbox')) return
     active.set(patch)
+    active.setCoords()
+    canvas.requestRenderAll()
+    history.push()
+    workspace.markDirty()
+  }
+
+  function styleActiveShape(patch: Record<string, unknown>) {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    const active = canvas.getActiveObject()
+    if (!active) return
+    const type = active.type
+    if (
+      type !== 'rect' &&
+      type !== 'circle' &&
+      type !== 'triangle' &&
+      type !== 'polygon' &&
+      type !== 'path' &&
+      type !== 'line'
+    ) {
+      return
+    }
+    active.set(patch)
+    active.setCoords()
     canvas.requestRenderAll()
     history.push()
     workspace.markDirty()
@@ -3489,25 +3554,38 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   )
 
   watch(
-    () => [editor.activeTool, editor.drawMode, editor.brushColor, editor.brushWidth],
+    () => [
+      editor.activeTool,
+      editor.annotateLayout,
+      editor.drawMode,
+      editor.brushColor,
+      editor.brushWidth,
+    ],
     () => applyToolEffects(),
   )
 
   watch(
-    () => [editor.activeTool, editor.drawMode] as const,
-    ([tool, mode]) => {
+    () => [editor.activeTool, editor.annotateLayout] as const,
+    ([tool, layout]) => {
       const canvas = canvasRef.value
       if (!canvas) return
       canvas.off('mouse:down')
       canvas.off('mouse:move')
       canvas.off('mouse:up')
-      if (tool === 'draw' && mode === 'line') {
+      if (tool === 'annotate' && layout === 'line') {
         let line: Line | null = null
+        const dashFor = (style: 'solid' | 'dashed' | 'dotted', width: number) => {
+          if (style === 'dashed') return [Math.max(8, width * 3), Math.max(4, width * 2)]
+          if (style === 'dotted') return [Math.max(1, width), Math.max(4, width * 2)]
+          return undefined
+        }
         canvas.on('mouse:down', (opt) => {
           const p = canvas.getScenePoint(opt.e)
           line = new Line([p.x, p.y, p.x, p.y], {
             stroke: editor.brushColor,
             strokeWidth: editor.brushWidth,
+            strokeDashArray: dashFor(editor.brushStrokeStyle, editor.brushWidth),
+            opacity: editor.brushOpacity,
             selectable: true,
           })
           canvas.add(line)
@@ -3563,6 +3641,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     addShape,
     addIcon,
     styleActiveText,
+    styleActiveShape,
     applyFilter,
     clearFilters,
     deleteActive,

@@ -5,13 +5,23 @@ export type ThemePreference = 'light' | 'dark' | 'system'
 export type LocaleCode = 'zh' | 'en'
 export type EditorTool =
   | 'adjust'
-  | 'draw'
-  | 'shape'
-  | 'icon'
-  | 'text'
+  | 'annotate'
   | 'mask'
   | 'filter'
   | null
+
+export type AnnotateLayout =
+  | 'text'
+  | 'rect'
+  | 'circle'
+  | 'triangle'
+  | 'free'
+  | 'line'
+  | 'arrow'
+  | 'star'
+  | 'heart'
+  | 'location'
+  | 'polygon'
 export type ExportFormat =
   | 'image/jpeg'
   | 'image/png'

@@ -6,13 +6,24 @@ export type LocaleCode = 'zh' | 'en'
 
 export type EditorTool =
   | 'adjust'
-  | 'draw'
-  | 'shape'
-  | 'icon'
-  | 'text'
+  | 'annotate'
   | 'mask'
   | 'filter'
   | null
+
+/** Sub-layouts inside the unified annotate tool (text / shapes / draw / icons). */
+export type AnnotateLayout =
+  | 'text'
+  | 'rect'
+  | 'circle'
+  | 'triangle'
+  | 'free'
+  | 'line'
+  | 'arrow'
+  | 'star'
+  | 'heart'
+  | 'location'
+  | 'polygon'
 
 export type ExportFormat =
   | 'image/jpeg'

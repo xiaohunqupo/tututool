@@ -1,16 +1,27 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import CompressMethodPanel from '@/components/convert/CompressMethodPanel.vue'
+import IcoOptionsPanel from '@/components/convert/IcoOptionsPanel.vue'
+import { useI18n } from '@/composables/useI18n'
 import {
   convertImageBlob,
   decodeToDisplayBlob,
   downloadBlob,
   EXPORT_FORMAT_OPTIONS,
   formatBytes,
-  formatSupportsQuality,
   OPEN_ACCEPT,
   renameWithExt,
 } from '@/composables/useImageIO'
-import { isOpenableImageFile } from '@/utils/imageFormats'
+import { isOpenableImageFile, resolveInputMime } from '@/utils/imageFormats'
+import {
+  compressImage,
+  formatSupportsCompress,
+  isCompressUnsupportedSource,
+  targetBytesFromValue,
+  type CompressMethod,
+  type TargetSizeUnit,
+} from '@/utils/imageCompress'
+import { defaultIcoEncodeOptions, type IcoColorDepth, type IcoSize } from '@/utils/icoOptions'
 import type { ExportFormat, ThemePreference } from '@/types'
 import { useThemeStore } from '@/stores/theme'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -38,10 +49,21 @@ const emit = defineEmits<{
 }>()
 
 const themeStore = useThemeStore()
+const { t } = useI18n()
 const file = ref<File | null>(null)
 const previewUrl = ref<string | null>(null)
+const sourceWidth = ref(0)
+const sourceHeight = ref(0)
 const format = ref<ExportFormat>('image/jpeg')
 const quality = ref(props.intent === 'compress' ? 0.7 : 0.85)
+const compressMethod = ref<CompressMethod>('standard')
+const targetValue = ref(200)
+const targetUnit = ref<TargetSizeUnit>('KB')
+const outWidth = ref(0)
+const outHeight = ref(0)
+const lockRatio = ref(true)
+const icoColorDepth = ref<IcoColorDepth>(32)
+const icoSizes = ref<IcoSize[]>(defaultIcoEncodeOptions().sizes)
 const outSize = ref<number | null>(null)
 const busy = ref(false)
 
@@ -54,31 +76,97 @@ watch(
 )
 
 const title = computed(() => (props.intent === 'compress' ? '压缩' : '格式转换'))
+const showIcoOptions = computed(() => format.value === 'image/x-icon')
+const icoEncodeOpts = computed(() => ({
+  ico: { colorDepth: icoColorDepth.value, sizes: icoSizes.value },
+}))
+
+const compressEnabled = computed(() => {
+  if (!file.value) return formatSupportsCompress(format.value)
+  return formatSupportsCompress(format.value) && !isCompressUnsupportedSource(file.value)
+})
+
+const unsupportedSourceLabel = computed(() => {
+  if (!file.value) return ''
+  return resolveInputMime(file.value) === 'image/svg+xml' ? 'SVG' : 'GIF'
+})
+
+async function runCompress(): Promise<Blob> {
+  if (!file.value) throw new Error('请先选择图片')
+  if (showIcoOptions.value) {
+    if (!icoSizes.value.length) throw new Error(t('convert.ico.sizeRequired'))
+    return convertImageBlob(file.value, format.value, quality.value, icoEncodeOpts.value)
+  }
+  if (!compressEnabled.value) {
+    return convertImageBlob(file.value, format.value, quality.value)
+  }
+  const result = await compressImage({
+    input: file.value,
+    mime: format.value,
+    method: compressMethod.value,
+    quality: quality.value,
+    targetBytes: targetBytesFromValue(targetValue.value, targetUnit.value),
+    maxWidth: compressMethod.value === 'targetSize' ? outWidth.value || undefined : undefined,
+    maxHeight: compressMethod.value === 'targetSize' ? outHeight.value || undefined : undefined,
+  })
+  return result.blob
+}
 
 async function setFile(next: File) {
   if (!isOpenableImageFile(next)) throw new Error('不支持的图片格式')
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   file.value = next
-  // HEIC/TIFF need a decoded preview blob for <img>.
   const decoded = await decodeToDisplayBlob(next)
   previewUrl.value = URL.createObjectURL(decoded.blob)
-  await refreshEstimate()
+  sourceWidth.value = decoded.width
+  sourceHeight.value = decoded.height
+  outWidth.value = decoded.width
+  outHeight.value = decoded.height
+  scheduleEstimate()
 }
+
+let estimateSeq = 0
+let estimateTimer: ReturnType<typeof setTimeout> | null = null
 
 async function refreshEstimate() {
   if (!file.value) {
     outSize.value = null
     return
   }
+  const seq = ++estimateSeq
   try {
-    const blob = await convertImageBlob(file.value, format.value, quality.value)
+    const blob = await runCompress()
+    if (seq !== estimateSeq) return
     outSize.value = blob.size
   } catch {
+    if (seq !== estimateSeq) return
     outSize.value = null
   }
 }
 
-watch([format, quality], () => refreshEstimate())
+function scheduleEstimate() {
+  if (estimateTimer) clearTimeout(estimateTimer)
+  estimateTimer = setTimeout(() => {
+    estimateTimer = null
+    void refreshEstimate()
+  }, 180)
+}
+
+watch(
+  [
+    format,
+    quality,
+    compressMethod,
+    targetValue,
+    targetUnit,
+    outWidth,
+    outHeight,
+    icoColorDepth,
+    icoSizes,
+  ],
+  () => scheduleEstimate(),
+  { deep: true },
+)
 
 async function onPick(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
@@ -92,9 +180,13 @@ async function onPick(e: Event) {
 
 async function download() {
   if (!file.value) return
+  if (showIcoOptions.value && !icoSizes.value.length) {
+    MessagePlugin.warning(t('convert.ico.sizeRequired'))
+    return
+  }
   busy.value = true
   try {
-    const blob = await convertImageBlob(file.value, format.value, quality.value)
+    const blob = await runCompress()
     const name = renameWithExt(file.value.name, format.value)
     downloadBlob(blob, name)
     emit('saved', { blob, name, mime: format.value })
@@ -143,16 +235,37 @@ emit('ready')
         </template>
       </t-upload>
 
-      <t-space direction="vertical" style="width: 100%; max-width: 420px">
-        <t-radio-group class="format-group" v-model="format" variant="default-filled">
+      <t-space direction="vertical" style="width: 100%; max-width: 420px" :size="16">
+        <t-radio-group v-model="format" class="format-group" variant="default-filled">
           <t-radio-button v-for="opt in EXPORT_FORMAT_OPTIONS" :key="opt.mime" :value="opt.mime">
             {{ opt.label }}
           </t-radio-button>
         </t-radio-group>
-        <div v-if="formatSupportsQuality(format)">
-          <div class="label">质量 {{ Math.round(quality * 100) }}%</div>
-          <t-slider v-model="quality" :min="0.1" :max="1" :step="0.01" />
+
+        <IcoOptionsPanel
+          v-if="showIcoOptions"
+          v-model:color-depth="icoColorDepth"
+          v-model:sizes="icoSizes"
+        />
+
+        <CompressMethodPanel
+          v-else
+          v-model:method="compressMethod"
+          v-model:quality="quality"
+          v-model:target-value="targetValue"
+          v-model:target-unit="targetUnit"
+          v-model:out-width="outWidth"
+          v-model:out-height="outHeight"
+          v-model:lock-ratio="lockRatio"
+          :enabled="compressEnabled"
+          :source-width="sourceWidth"
+          :source-height="sourceHeight"
+        />
+
+        <div v-if="!showIcoOptions && file && isCompressUnsupportedSource(file)" class="warn">
+          当前源图为 {{ unsupportedSourceLabel }}，不支持压缩方式
         </div>
+
         <div class="meta">
           原始：{{ file ? formatBytes(file.size) : '—' }} · 预估：
           {{ outSize == null ? '—' : formatBytes(outSize) }}
@@ -209,14 +322,13 @@ img {
   flex-wrap: wrap;
   gap: 8px;
 }
-.label {
-  margin-bottom: 8px;
+.meta,
+.warn {
   color: var(--tt-text-secondary);
   font-size: 13px;
 }
-.meta {
-  color: var(--tt-text-secondary);
-  font-size: 13px;
+.warn {
+  color: var(--td-warning-color-text, #e37318);
 }
 @media (max-width: 860px) {
   .content {

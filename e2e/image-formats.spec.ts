@@ -88,6 +88,13 @@ test.describe('image open / save formats', () => {
     await expect(dialog.getByText(/质量/)).toBeVisible()
     await expect(dialog.getByText(/预估体积/)).toContainText(/[KM]|B|计算/, { timeout: 15_000 })
 
+    await dialog.getByText('ICO', { exact: true }).click()
+    await expect(dialog.getByText('输出颜色')).toBeVisible()
+    await expect(dialog.getByText('输出尺寸')).toBeVisible()
+    await expect(dialog.getByText(/24位真色彩\+Alpha通道/)).toBeVisible()
+    await expect(dialog.getByText(/预估体积/)).toContainText(/[KM]|B|计算/, { timeout: 15_000 })
+
+    await dialog.getByText('JPG', { exact: true }).click()
     const downloadPromise = page.waitForEvent('download')
     await dialog.getByRole('button', { name: '下载' }).click()
     const download = await downloadPromise

@@ -1,20 +1,45 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { EditorTool } from '@/types'
+import type { AnnotateLayout, EditorTool } from '@/types'
 
 export const useEditorStore = defineStore('editor', () => {
   const activeTool = ref<EditorTool>(null)
+  const annotateLayout = ref<AnnotateLayout>('text')
   const brushColor = ref('#e34d59')
   const brushWidth = ref(4)
+  const brushStrokeStyle = ref<'solid' | 'dashed' | 'dotted'>('solid')
+  const brushOpacity = ref(1)
   const drawMode = ref<'free' | 'line'>('free')
   const shapeType = ref<'rect' | 'circle' | 'triangle'>('rect')
-  const shapeFill = ref('#0052d9')
-  const shapeStroke = ref('#ffffff')
-  const shapeStrokeWidth = ref(2)
-  const textColor = ref('#ffffff')
-  const textSize = ref(36)
+  const shapeFill = ref('#e34d59')
+  const shapeStroke = ref('#e34d59')
+  const shapeStrokeWidth = ref(4)
+  const shapeStrokeStyle = ref<'solid' | 'dashed' | 'dotted'>('solid')
+  const shapeOpacity = ref(1)
+  const shapeCornerRadius = ref(0)
+  const textColor = ref('#e34d59')
+  const textSize = ref(28)
+  const textFontFamily = ref('Microsoft YaHei')
+  const textBold = ref(false)
+  const textItalic = ref(false)
+  const textUnderline = ref(false)
+  const textAlign = ref<'left' | 'center' | 'right'>('left')
+  const textLineHeight = ref(1.2)
+  const textOpacity = ref(1)
+  const textBackground = ref('')
+  const textStroke = ref('#e34d59')
+  const textStrokeWidth = ref(0)
   const canUndo = ref(false)
   const canRedo = ref(false)
+
+  function setAnnotateLayout(layout: AnnotateLayout) {
+    annotateLayout.value = layout
+    if (layout === 'free' || layout === 'line') {
+      drawMode.value = layout
+    } else if (layout === 'rect' || layout === 'circle' || layout === 'triangle') {
+      shapeType.value = layout
+    }
+  }
 
   function setTool(tool: EditorTool) {
     if (tool === null) {
@@ -26,17 +51,34 @@ export const useEditorStore = defineStore('editor', () => {
 
   return {
     activeTool,
+    annotateLayout,
     brushColor,
     brushWidth,
+    brushStrokeStyle,
+    brushOpacity,
     drawMode,
     shapeType,
     shapeFill,
     shapeStroke,
     shapeStrokeWidth,
+    shapeStrokeStyle,
+    shapeOpacity,
+    shapeCornerRadius,
     textColor,
     textSize,
+    textFontFamily,
+    textBold,
+    textItalic,
+    textUnderline,
+    textAlign,
+    textLineHeight,
+    textOpacity,
+    textBackground,
+    textStroke,
+    textStrokeWidth,
     canUndo,
     canRedo,
+    setAnnotateLayout,
     setTool,
   }
 })

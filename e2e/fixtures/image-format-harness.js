@@ -141,9 +141,9 @@
       const dw = decoded.width
       const dh = decoded.height
 
-      // ICO is square-cropped/resized up to 256; others should keep size.
+      // ICO embeds one or more icon images (default multi-size); browser decode shows one frame.
       if (opt.mime === 'image/x-icon') {
-        if (dw > 0 && dh > 0 && dw === dh) pass(tag)
+        if (dw > 0 && dh > 0 && dw === dh && dw <= 256) pass(tag)
         else fail(tag, `ico dims ${dw}x${dh}`)
       } else if (dw === srcW && dh === srcH) {
         pass(tag)
