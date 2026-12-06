@@ -31,6 +31,9 @@ src/components.d.ts
 *.sln
 *.sw?
 
+# Cursor local rules / agent config (not shared via git)
+.cursor/
+
 # OS / temp
 Thumbs.db
 *.tmp
