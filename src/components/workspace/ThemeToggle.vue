@@ -1,15 +1,27 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { SunnyIcon, MoonIcon } from 'tdesign-icons-vue-next'
+import { computed, h } from 'vue'
+import { SunnyIcon, MoonIcon, DesktopIcon } from 'tdesign-icons-vue-next'
 import { useThemeStore } from '@/stores/theme'
 import type { ThemePreference } from '@/types'
 
 const theme = useThemeStore()
 
-const options: { content: string; value: ThemePreference }[] = [
-  { content: '浅色', value: 'light' },
-  { content: '深色', value: 'dark' },
-  { content: '跟随系统', value: 'system' },
+const options = [
+  {
+    content: '浅色',
+    value: 'light' as ThemePreference,
+    prefixIcon: () => h(SunnyIcon, { size: '16px' }),
+  },
+  {
+    content: '深色',
+    value: 'dark' as ThemePreference,
+    prefixIcon: () => h(MoonIcon, { size: '16px' }),
+  },
+  {
+    content: '跟随系统',
+    value: 'system' as ThemePreference,
+    prefixIcon: () => h(DesktopIcon, { size: '16px' }),
+  },
 ]
 
 const label = computed(() => {

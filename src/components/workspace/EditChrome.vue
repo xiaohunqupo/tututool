@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, h, type Component } from 'vue'
 import {
   ChevronLeftIcon,
   RollbackIcon,
   ForwardIcon,
   DeleteIcon,
   DownloadIcon,
+  FileImageIcon,
+  ImageIcon,
+  Image1Icon,
+  ImageCarouselIcon,
+  AiImageIcon,
+  File1Icon,
+  FileIconIcon,
 } from 'tdesign-icons-vue-next'
 import BrandLockup from '@/components/workspace/BrandLockup.vue'
 import SettingsMenu from '@/components/workspace/SettingsMenu.vue'
@@ -29,13 +36,24 @@ const workspace = useWorkspaceStore()
 const editor = useEditorStore()
 const { t } = useI18n()
 
-const saveOptions = computed(() => {
-  const prefix = t('chrome.saveAsPrefix')
-  return EXPORT_FORMAT_OPTIONS.map((opt) => ({
-    content: `${prefix}${opt.label}`,
+const FORMAT_ICONS: Record<ExportFormat, Component> = {
+  'image/png': FileImageIcon,
+  'image/jpeg': Image1Icon,
+  'image/webp': ImageIcon,
+  'image/avif': AiImageIcon,
+  'image/gif': ImageCarouselIcon,
+  'image/bmp': File1Icon,
+  'image/tiff': FileImageIcon,
+  'image/x-icon': FileIconIcon,
+}
+
+const saveOptions = computed(() =>
+  EXPORT_FORMAT_OPTIONS.map((opt) => ({
+    content: opt.label,
     value: opt.mime,
-  }))
-})
+    prefixIcon: () => h(FORMAT_ICONS[opt.mime], { size: '16px' }),
+  })),
+)
 
 function onSave(item: any) {
   const value = item?.value as string | undefined

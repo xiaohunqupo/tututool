@@ -60,7 +60,9 @@ test.describe('image open / save formats', () => {
 
     await page.getByRole('button', { name: '保存' }).click()
     for (const label of EXPORT_LABELS) {
-      await expect(page.getByText(`保存为 ${label}`).first()).toBeVisible()
+      const item = page.locator('.t-dropdown__item').filter({ hasText: new RegExp(`^${label}$`) })
+      await expect(item).toBeVisible()
+      await expect(item.locator('.t-dropdown__item-icon, .t-icon').first()).toBeVisible()
     }
   })
 
