@@ -5,10 +5,11 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import {
   convertImageBlob,
   downloadBlob,
+  EXPORT_FORMAT_OPTIONS,
   formatBytes,
+  formatSupportsQuality,
   renameWithExt,
 } from '@/composables/useImageIO'
-import type { ExportFormat } from '@/types'
 import { MessagePlugin } from 'tdesign-vue-next'
 
 const convert = useConvertStore()
@@ -18,11 +19,12 @@ const previewSize = ref<number | null>(null)
 
 const title = computed(() => (convert.intent === 'compress' ? '压缩图片' : '格式转换'))
 
-const formatOptions = [
-  { label: 'JPG', value: 'image/jpeg' as ExportFormat },
-  { label: 'PNG', value: 'image/png' as ExportFormat },
-  { label: 'WebP', value: 'image/webp' as ExportFormat },
-]
+const formatOptions = EXPORT_FORMAT_OPTIONS.map((opt) => ({
+  label: opt.label,
+  value: opt.mime,
+}))
+
+const showQuality = computed(() => formatSupportsQuality(convert.format))
 
 watch(
   () => [convert.visible, convert.format, convert.quality, workspace.objectUrl],
@@ -72,12 +74,12 @@ async function confirm() {
     @update:visible="(v: boolean) => (!v ? convert.close() : null)"
   >
     <t-space direction="vertical" style="width: 100%">
-      <t-radio-group v-model="convert.format" variant="default-filled">
+      <t-radio-group class="format-group" v-model="convert.format" variant="default-filled">
         <t-radio-button v-for="opt in formatOptions" :key="opt.value" :value="opt.value">
           {{ opt.label }}
         </t-radio-button>
       </t-radio-group>
-      <div v-if="convert.format !== 'image/png'">
+      <div v-if="showQuality">
         <div class="label">质量 {{ Math.round(convert.quality * 100) }}%</div>
         <t-slider v-model="convert.quality" :min="0.1" :max="1" :step="0.01" />
       </div>
@@ -89,6 +91,11 @@ async function confirm() {
 </template>
 
 <style scoped>
+.format-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .label {
   margin-bottom: 8px;
   font-size: 13px;

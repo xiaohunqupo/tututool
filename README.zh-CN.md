@@ -19,13 +19,13 @@
 
 - **预览** — 打开、打印、转换、压缩、复制、删除、缩放、全屏
 - **编辑** — 调整（裁剪 / 翻转 / 旋转 / 尺寸）、绘制、形状、图标、文字、遮罩、滤镜
-- **历史** — 撤销 / 重做，多格式导出（PNG / JPG / WebP）
+- **历史** — 撤销 / 重做；打开 HEIC / TIFF / AVIF / GIF / BMP / ICO / SVG；导出 PNG / JPG / WebP / AVIF / GIF / BMP / TIFF / ICO
 - **外观** — 浅色 / 深色，中文 / English
 - **嵌入** — Vue 组件或 iframe
 
 ## 技术栈
 
-Vue 3 · Vite · TDesign Vue Next · Fabric.js · Pinia · Vue Router
+Vue 3 · Vite · TDesign Vue Next · Fabric.js · Pinia · Vue Router · heic2any · utif2 · gifenc
 
 ## 快速开始
 
@@ -126,7 +126,9 @@ app.mount('#app')
 | `npm run preview` | 预览 SPA 构建产物 |
 | `npm run lint` | ESLint |
 | `npm run format` | Prettier |
-| `npm run test:e2e` | Playwright 裁剪/旋转矩阵 e2e |
+| `npm run test:e2e` | Playwright e2e（裁剪/旋转矩阵 + 图片格式） |
+
+打开/保存格式手工清单见 [docs/格式测试流程.md](./格式测试流程.md)。
 
 ## 目录结构
 

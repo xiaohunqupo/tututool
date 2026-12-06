@@ -1,8 +1,10 @@
 import { defineConfig, devices } from '@playwright/test'
 
 /**
- * Crop/rotate e2e — starts Vite and runs Chromium against the local app.
- * Fixture image: public/crop-test.png (also used by the in-page harness).
+ * E2e — starts Vite and runs Chromium against the local app.
+ * Fixtures: public/crop-test.png (crop/rotate + image-format harnesses).
+ * Specs: e2e/crop-rotate-matrix.spec.ts, e2e/image-formats.spec.ts
+ * Manual format checklist: docs/格式测试流程.md
  */
 export default defineConfig({
   testDir: './e2e',

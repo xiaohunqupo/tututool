@@ -1,4 +1,15 @@
 import type { ExportFormat } from '@/types'
+import {
+  decodeToDisplayBlob,
+  encodeCanvas,
+  encodeImageSource,
+  loadImageElement,
+} from '@/utils/imageCodecs'
+import { extForMime as extForExportMime, isExportFormat } from '@/utils/imageFormats'
+
+export { loadImageElement }
+export { OPEN_ACCEPT, EXPORT_FORMAT_OPTIONS, formatSupportsQuality, isExportFormat } from '@/utils/imageFormats'
+export { encodeCanvas, encodeImageSource, decodeImageToCanvas, decodeToDisplayBlob } from '@/utils/imageCodecs'
 
 export function formatBytes(size: number) {
   if (size < 1024) return `${size} B`
@@ -7,9 +18,7 @@ export function formatBytes(size: number) {
 }
 
 export function extForMime(mime: ExportFormat) {
-  if (mime === 'image/png') return 'png'
-  if (mime === 'image/webp') return 'webp'
-  return 'jpg'
+  return extForExportMime(mime)
 }
 
 export function renameWithExt(name: string, mime: ExportFormat) {
@@ -17,31 +26,22 @@ export function renameWithExt(name: string, mime: ExportFormat) {
   return `${base}.${extForMime(mime)}`
 }
 
-export async function loadImageElement(src: string | Blob | File): Promise<HTMLImageElement> {
-  const url = typeof src === 'string' ? src : URL.createObjectURL(src)
-  try {
-    const img = new Image()
-    img.decoding = 'async'
-    img.crossOrigin = 'anonymous'
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve()
-      img.onerror = () => reject(new Error('图片加载失败'))
-      img.src = url
-    })
-    return img
-  } finally {
-    if (typeof src !== 'string') URL.revokeObjectURL(url)
-  }
-}
-
 export async function fileToBitmapMeta(file: File) {
-  const url = URL.createObjectURL(file)
-  const img = await loadImageElement(url)
-  return {
-    url,
-    width: img.naturalWidth,
-    height: img.naturalHeight,
-    img,
+  const decoded = await decodeToDisplayBlob(file)
+  const url = URL.createObjectURL(decoded.blob)
+  try {
+    const img = await loadImageElement(url)
+    return {
+      url,
+      width: decoded.width || img.naturalWidth,
+      height: decoded.height || img.naturalHeight,
+      img,
+      mime: decoded.mime,
+      displayBlob: decoded.blob,
+    }
+  } catch (e) {
+    URL.revokeObjectURL(url)
+    throw e
   }
 }
 
@@ -51,16 +51,28 @@ export async function canvasToBlob(
   quality = 0.92,
 ): Promise<Blob> {
   if (source instanceof HTMLCanvasElement) {
-    return new Promise((resolve, reject) => {
-      source.toBlob(
-        (blob) => (blob ? resolve(blob) : reject(new Error('导出失败'))),
-        mime,
-        quality,
-      )
-    })
+    return encodeCanvas(source, mime, quality)
   }
-  const blob = await (source as OffscreenCanvas).convertToBlob({ type: mime, quality })
-  return blob
+  // OffscreenCanvas: prefer convertToBlob for native types, else bridge via 2d canvas.
+  if (
+    mime === 'image/png' ||
+    mime === 'image/jpeg' ||
+    mime === 'image/webp' ||
+    mime === 'image/avif'
+  ) {
+    try {
+      return await (source as OffscreenCanvas).convertToBlob({ type: mime, quality })
+    } catch {
+      // fall through
+    }
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = source.width
+  canvas.height = source.height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas 不可用')
+  ctx.drawImage(source as OffscreenCanvas, 0, 0)
+  return encodeCanvas(canvas, mime, quality)
 }
 
 export async function convertImageBlob(
@@ -68,42 +80,8 @@ export async function convertImageBlob(
   mime: ExportFormat,
   quality = 0.92,
 ): Promise<Blob> {
-  let width: number
-  let height: number
-  const canvas = document.createElement('canvas')
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('Canvas 不可用')
-
-  if (input instanceof HTMLCanvasElement) {
-    width = input.width
-    height = input.height
-    canvas.width = width
-    canvas.height = height
-    ctx.drawImage(input, 0, 0)
-  } else if (input instanceof HTMLImageElement) {
-    width = input.naturalWidth
-    height = input.naturalHeight
-    canvas.width = width
-    canvas.height = height
-    if (mime === 'image/jpeg') {
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, width, height)
-    }
-    ctx.drawImage(input, 0, 0)
-  } else {
-    const img = await loadImageElement(input)
-    width = img.naturalWidth
-    height = img.naturalHeight
-    canvas.width = width
-    canvas.height = height
-    if (mime === 'image/jpeg') {
-      ctx.fillStyle = '#ffffff'
-      ctx.fillRect(0, 0, width, height)
-    }
-    ctx.drawImage(img, 0, 0)
-  }
-
-  return canvasToBlob(canvas, mime, quality)
+  if (!isExportFormat(mime)) throw new Error(`不支持的导出格式：${mime}`)
+  return encodeImageSource(input, mime, quality)
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
@@ -119,5 +97,10 @@ export async function copyImageBlob(blob: Blob) {
   if (!navigator.clipboard || !window.ClipboardItem) {
     throw new Error('当前浏览器不支持复制图片')
   }
-  await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })])
+  // Clipboard often only accepts PNG; re-encode when needed.
+  let payload = blob
+  if (blob.type && blob.type !== 'image/png') {
+    payload = await convertImageBlob(blob, 'image/png', 1)
+  }
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': payload })])
 }

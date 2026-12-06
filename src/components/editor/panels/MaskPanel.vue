@@ -3,6 +3,7 @@ import { inject, ref } from 'vue'
 import { FabricImage } from 'fabric'
 import { fabricApiKey } from '@/composables/canvasContext'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { decodeToDisplayBlob, OPEN_ACCEPT } from '@/composables/useImageIO'
 import { MessagePlugin } from 'tdesign-vue-next'
 import SubmenuButton from '@/components/editor/SubmenuButton.vue'
 
@@ -18,7 +19,8 @@ async function onFile(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0]
   if (!file || !api?.canvas.value) return
   try {
-    const url = URL.createObjectURL(file)
+    const decoded = await decodeToDisplayBlob(file)
+    const url = URL.createObjectURL(decoded.blob)
     const img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
     img.set({
       left: api.canvas.value.getWidth() / 2,
@@ -48,7 +50,7 @@ async function onFile(e: Event) {
     <div class="tt-submenu-row">
       <SubmenuButton icon="mask" label="加载遮罩" @click="pick" />
     </div>
-    <input ref="input" type="file" accept="image/*" hidden @change="onFile" />
+    <input ref="input" type="file" :accept="OPEN_ACCEPT" hidden @change="onFile" />
   </div>
 </template>
 

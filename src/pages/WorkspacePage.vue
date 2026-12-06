@@ -19,8 +19,10 @@ import {
   copyImageBlob,
   downloadBlob,
   fileToBitmapMeta,
+  OPEN_ACCEPT,
   renameWithExt,
 } from '@/composables/useImageIO'
+import { isOpenableImageFile } from '@/utils/imageFormats'
 import type { ExportFormat, ThemePreference } from '@/types'
 
 const props = withDefaults(
@@ -70,9 +72,16 @@ watch(
 
 async function openFile(file: File) {
   try {
-    const { url, width, height } = await fileToBitmapMeta(file)
+    if (!isOpenableImageFile(file)) throw new Error('不支持的图片格式')
+    const { url, width, height, mime, displayBlob } = await fileToBitmapMeta(file)
     workspace.setImage(
-      { name: file.name, width, height, size: file.size, type: file.type || 'image/*' },
+      {
+        name: file.name,
+        width,
+        height,
+        size: displayBlob.size || file.size,
+        type: mime || file.type || 'image/*',
+      },
       url,
     )
     await api.loadFromUrl(url)
@@ -111,7 +120,7 @@ async function onFileChange(e: Event) {
 function onDrop(e: DragEvent) {
   e.preventDefault()
   const file = e.dataTransfer?.files?.[0]
-  if (file && file.type.startsWith('image/')) openFile(file)
+  if (file && isOpenableImageFile(file)) openFile(file)
 }
 
 async function enterEdit() {
@@ -361,7 +370,7 @@ watch(
       </div>
     </t-dialog>
     <ConvertDialog />
-    <input ref="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/*" hidden @change="onFileChange" />
+    <input ref="fileInput" type="file" :accept="OPEN_ACCEPT" hidden @change="onFileChange" />
   </div>
 </template>
 

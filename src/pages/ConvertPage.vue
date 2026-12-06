@@ -2,10 +2,15 @@
 import { computed, ref, watch } from 'vue'
 import {
   convertImageBlob,
+  decodeToDisplayBlob,
   downloadBlob,
+  EXPORT_FORMAT_OPTIONS,
   formatBytes,
+  formatSupportsQuality,
+  OPEN_ACCEPT,
   renameWithExt,
 } from '@/composables/useImageIO'
+import { isOpenableImageFile } from '@/utils/imageFormats'
 import type { ExportFormat, ThemePreference } from '@/types'
 import { useThemeStore } from '@/stores/theme'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -51,9 +56,12 @@ watch(
 const title = computed(() => (props.intent === 'compress' ? '压缩' : '格式转换'))
 
 async function setFile(next: File) {
+  if (!isOpenableImageFile(next)) throw new Error('不支持的图片格式')
   if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
   file.value = next
-  previewUrl.value = URL.createObjectURL(next)
+  // HEIC/TIFF need a decoded preview blob for <img>.
+  const decoded = await decodeToDisplayBlob(next)
+  previewUrl.value = URL.createObjectURL(decoded.blob)
   await refreshEstimate()
 }
 
@@ -74,7 +82,12 @@ watch([format, quality], () => refreshEstimate())
 
 async function onPick(e: Event) {
   const f = (e.target as HTMLInputElement).files?.[0]
-  if (f) await setFile(f)
+  if (!f) return
+  try {
+    await setFile(f)
+  } catch (err) {
+    MessagePlugin.error(err instanceof Error ? err.message : '打开失败')
+  }
 }
 
 async function download() {
@@ -98,7 +111,14 @@ async function download() {
 watch(
   () => props.initialFile,
   async (v) => {
-    if (v instanceof File) await setFile(v)
+    if (!(v instanceof File)) return
+    try {
+      await setFile(v)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '打开失败'
+      MessagePlugin.error(msg)
+      emit('error', msg)
+    }
   },
   { immediate: true },
 )
@@ -113,10 +133,10 @@ emit('ready')
       <t-button v-if="embedded" size="small" variant="text" @click="emit('close')">关闭</t-button>
     </header>
     <div class="content">
-      <t-upload theme="custom" accept="image/*" :auto-upload="false" @change="() => undefined">
+      <t-upload theme="custom" :accept="OPEN_ACCEPT" :auto-upload="false" @change="() => undefined">
         <template #default>
           <label class="upload">
-            <input type="file" accept="image/*" hidden @change="onPick" />
+            <input type="file" :accept="OPEN_ACCEPT" hidden @change="onPick" />
             <div v-if="!previewUrl" class="placeholder">点击选择图片</div>
             <img v-else :src="previewUrl" alt="preview" />
           </label>
@@ -124,12 +144,12 @@ emit('ready')
       </t-upload>
 
       <t-space direction="vertical" style="width: 100%; max-width: 420px">
-        <t-radio-group v-model="format" variant="default-filled">
-          <t-radio-button value="image/jpeg">JPG</t-radio-button>
-          <t-radio-button value="image/png">PNG</t-radio-button>
-          <t-radio-button value="image/webp">WebP</t-radio-button>
+        <t-radio-group class="format-group" v-model="format" variant="default-filled">
+          <t-radio-button v-for="opt in EXPORT_FORMAT_OPTIONS" :key="opt.mime" :value="opt.mime">
+            {{ opt.label }}
+          </t-radio-button>
         </t-radio-group>
-        <div v-if="format !== 'image/png'">
+        <div v-if="formatSupportsQuality(format)">
           <div class="label">质量 {{ Math.round(quality * 100) }}%</div>
           <t-slider v-model="quality" :min="0.1" :max="1" :step="0.01" />
         </div>
@@ -183,6 +203,11 @@ img {
   height: 280px;
   object-fit: contain;
   display: block;
+}
+.format-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 .label {
   margin-bottom: 8px;

@@ -19,13 +19,13 @@
 
 - **Preview** — open, print, convert, compress, copy, delete, zoom, fullscreen
 - **Edit** — adjust (crop / flip / rotate / resize), draw, shapes, icons, text, mask, filters
-- **History** — undo / redo, multi-format export (PNG / JPG / WebP)
+- **History** — undo / redo; open HEIC / TIFF / AVIF / GIF / BMP / ICO / SVG; export PNG / JPG / WebP / AVIF / GIF / BMP / TIFF / ICO
 - **Theming** — light / dark, Chinese / English
 - **Embeddable** — Vue component or iframe
 
 ## Tech Stack
 
-Vue 3 · Vite · TDesign Vue Next · Fabric.js · Pinia · Vue Router
+Vue 3 · Vite · TDesign Vue Next · Fabric.js · Pinia · Vue Router · heic2any · utif2 · gifenc
 
 ## Getting Started
 
@@ -126,7 +126,9 @@ Convert / compress page:
 | `npm run preview` | Preview the SPA build |
 | `npm run lint` | ESLint |
 | `npm run format` | Prettier |
-| `npm run test:e2e` | Playwright crop/rotate matrix e2e |
+| `npm run test:e2e` | Playwright e2e (crop/rotate matrix + image formats) |
+
+Format open/save manual checklist: [docs/格式测试流程.md](./docs/格式测试流程.md).
 
 ## Project Layout
 

@@ -12,7 +12,15 @@ export type EditorTool =
   | 'mask'
   | 'filter'
   | null
-export type ExportFormat = 'image/jpeg' | 'image/png' | 'image/webp'
+export type ExportFormat =
+  | 'image/jpeg'
+  | 'image/png'
+  | 'image/webp'
+  | 'image/avif'
+  | 'image/gif'
+  | 'image/bmp'
+  | 'image/tiff'
+  | 'image/x-icon'
 
 export interface ImageMeta {
   name: string

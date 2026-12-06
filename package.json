@@ -102,5 +102,10 @@
     "vue-eslint-parser": "^10.5.1",
     "vue-router": "^5.6.0",
     "vue-tsc": "^3.3.14"
+  },
+  "dependencies": {
+    "gifenc": "^1.0.3",
+    "heic2any": "^0.0.4",
+    "utif2": "^4.1.0"
   }
 }

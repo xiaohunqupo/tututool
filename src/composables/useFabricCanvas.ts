@@ -17,7 +17,7 @@ import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { createHistory, type HistoryApi } from '@/composables/useHistory'
 import type { ExportFormat } from '@/types'
-import { canvasToBlob } from '@/composables/useImageIO'
+import { convertImageBlob } from '@/composables/useImageIO'
 
 export type CropShape = 'rect' | 'roundRect' | 'ellipse'
 
@@ -3412,26 +3412,47 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   async function exportBlob(mime: ExportFormat, quality = 0.92) {
     const canvas = canvasRef.value
     if (!canvas) throw new Error('画布未就绪')
-    const format = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpeg'
 
     // While cropping the Fabric canvas is a larger pasteboard — export the
     // selection hole (and fixed output size), never the padded pasteboard.
     if (cropSession?.active) {
       const captured = await captureCropSelectionDataUrl()
       if (!captured) throw new Error('裁剪选区无效')
-      let { dataUrl } = captured
-      if (mime !== 'image/png') {
-        dataUrl = await reencodeDataUrl(dataUrl, captured.outW, captured.outH, format, quality)
-      }
-      const res = await fetch(dataUrl)
-      return res.blob()
+      const res = await fetch(captured.dataUrl)
+      const pngBlob = await res.blob()
+      if (mime === 'image/png') return pngBlob
+      return convertImageBlob(pngBlob, mime, quality)
     }
 
     const width = Math.max(1, Math.round(workspace.meta?.width || canvas.getWidth()))
     const height = Math.max(1, Math.round(workspace.meta?.height || canvas.getHeight()))
-    const dataUrl = canvas.toDataURL({
-      format,
-      quality,
+    const nativeFormat =
+      mime === 'image/png'
+        ? 'png'
+        : mime === 'image/webp'
+          ? 'webp'
+          : mime === 'image/jpeg'
+            ? 'jpeg'
+            : null
+
+    if (nativeFormat) {
+      const dataUrl = canvas.toDataURL({
+        format: nativeFormat,
+        quality,
+        multiplier: 1,
+        left: 0,
+        top: 0,
+        width,
+        height,
+        enableRetinaScaling: false,
+      })
+      const res = await fetch(dataUrl)
+      return res.blob()
+    }
+
+    const pngUrl = canvas.toDataURL({
+      format: 'png',
+      quality: 1,
       multiplier: 1,
       left: 0,
       top: 0,
@@ -3439,39 +3460,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       height,
       enableRetinaScaling: false,
     })
-    const res = await fetch(dataUrl)
-    void canvasToBlob
-    return res.blob()
-  }
-
-  function reencodeDataUrl(
-    sourceUrl: string,
-    width: number,
-    height: number,
-    format: string,
-    quality: number,
-  ) {
-    return new Promise<string>((resolve, reject) => {
-      const image = new Image()
-      image.onload = () => {
-        const off = document.createElement('canvas')
-        off.width = width
-        off.height = height
-        const ctx = off.getContext('2d')
-        if (!ctx) {
-          reject(new Error('2d context unavailable'))
-          return
-        }
-        if (format === 'jpeg') {
-          ctx.fillStyle = '#fff'
-          ctx.fillRect(0, 0, width, height)
-        }
-        ctx.drawImage(image, 0, 0, width, height)
-        resolve(off.toDataURL(`image/${format}`, quality))
-      }
-      image.onerror = () => reject(new Error('failed to reencode image'))
-      image.src = sourceUrl
-    })
+    const pngBlob = await (await fetch(pngUrl)).blob()
+    return convertImageBlob(pngBlob, mime, quality)
   }
 
   function dispose() {

@@ -13,6 +13,7 @@ import { useI18n } from '@/composables/useI18n'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useEditorStore } from '@/stores/editor'
 import type { ExportFormat } from '@/types'
+import { EXPORT_FORMAT_OPTIONS, isExportFormat } from '@/composables/useImageIO'
 
 defineProps<{ embedded?: boolean }>()
 
@@ -28,17 +29,17 @@ const workspace = useWorkspaceStore()
 const editor = useEditorStore()
 const { t } = useI18n()
 
-const saveOptions = computed(() => [
-  { content: t('chrome.savePng'), value: 'image/png' as ExportFormat },
-  { content: t('chrome.saveJpg'), value: 'image/jpeg' as ExportFormat },
-  { content: t('chrome.saveWebp'), value: 'image/webp' as ExportFormat },
-])
+const saveOptions = computed(() => {
+  const prefix = t('chrome.saveAsPrefix')
+  return EXPORT_FORMAT_OPTIONS.map((opt) => ({
+    content: `${prefix}${opt.label}`,
+    value: opt.mime,
+  }))
+})
 
 function onSave(item: any) {
-  const value = item?.value as ExportFormat | undefined
-  if (value === 'image/png' || value === 'image/jpeg' || value === 'image/webp') {
-    emit('save', value)
-  }
+  const value = item?.value as string | undefined
+  if (value && isExportFormat(value)) emit('save', value)
 }
 </script>
 

@@ -14,7 +14,15 @@ export type EditorTool =
   | 'filter'
   | null
 
-export type ExportFormat = 'image/jpeg' | 'image/png' | 'image/webp'
+export type ExportFormat =
+  | 'image/jpeg'
+  | 'image/png'
+  | 'image/webp'
+  | 'image/avif'
+  | 'image/gif'
+  | 'image/bmp'
+  | 'image/tiff'
+  | 'image/x-icon'
 
 /** Crop-time rotate behavior (adjust panel). */
 export type CropRotateMode = 'match' | 'free' | 'internal' | 'size'

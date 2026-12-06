@@ -24,6 +24,7 @@ const zh = {
   'chrome.redo': '重做 (Ctrl+Y)',
   'chrome.deleteSelection': '删除选中',
   'chrome.save': '保存',
+  'chrome.saveAsPrefix': '保存为 ',
   'chrome.savePng': '保存为 PNG',
   'chrome.saveJpg': '保存为 JPG',
   'chrome.saveWebp': '保存为 WebP',
@@ -35,7 +36,7 @@ const zh = {
   'zoom.fullscreen': '全屏',
 
   'empty.title': '打开图片开始使用',
-  'empty.desc': '支持 JPG / PNG / WebP，也可拖拽到此处',
+  'empty.desc': '支持 JPG / PNG / WebP / AVIF / GIF / BMP / TIFF / HEIC / ICO / SVG，也可拖拽到此处',
   'empty.pick': '选择图片',
 
   'tool.adjust': '调整',
@@ -151,6 +152,7 @@ const en: Record<MessageKey, string> = {
   'chrome.redo': 'Redo (Ctrl+Y)',
   'chrome.deleteSelection': 'Delete selection',
   'chrome.save': 'Save',
+  'chrome.saveAsPrefix': 'Save as ',
   'chrome.savePng': 'Save as PNG',
   'chrome.saveJpg': 'Save as JPG',
   'chrome.saveWebp': 'Save as WebP',
@@ -162,7 +164,8 @@ const en: Record<MessageKey, string> = {
   'zoom.fullscreen': 'Fullscreen',
 
   'empty.title': 'Open an image to start',
-  'empty.desc': 'Supports JPG / PNG / WebP, or drag and drop here',
+  'empty.desc':
+    'Supports JPG / PNG / WebP / AVIF / GIF / BMP / TIFF / HEIC / ICO / SVG, or drag and drop here',
   'empty.pick': 'Choose image',
 
   'tool.adjust': 'Adjust',
