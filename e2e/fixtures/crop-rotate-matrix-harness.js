@@ -63,13 +63,23 @@
     return !!item;
   }
 
-  function probe(tag) {
+  function readSnapEdges() {
+    const hole = document.querySelector('.crop-hole');
+    if (!hole) return { l: false, r: false, t: false, b: false, count: 0 };
+    const l = hole.classList.contains('snap-l');
+    const r = hole.classList.contains('snap-r');
+    const t = hole.classList.contains('snap-t');
+    const b = hole.classList.contains('snap-b');
+    return { l, r, t, b, count: [l, r, t, b].filter(Boolean).length };
+  }
+
+  function measureLayout() {
     const scaler = document.querySelector('.canvas-scaler');
     const hole = document.querySelector('.crop-hole');
     const vp = document.querySelector('.viewport');
     const canvas = document.querySelector('canvas.lower-canvas');
     if (!scaler || !hole || !vp || !canvas) {
-      return { tag, ok: false, reason: 'missing-dom' };
+      return { ok: false, reason: 'missing-dom' };
     }
     const s = scaler.getBoundingClientRect();
     const h = hole.getBoundingClientRect();
@@ -83,7 +93,6 @@
       s.right >= v.right - 2 &&
       s.top <= v.top + 2 &&
       s.bottom >= v.bottom - 2;
-    // sample a few pixels in hole region of fabric buffer
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     const scaleX = canvas.width / Math.max(1, s.width);
     const scaleY = canvas.height / Math.max(1, s.height);
@@ -92,7 +101,6 @@
     const fw = h.width * scaleX;
     const fh = h.height * scaleY;
     let opaque = 0;
-    // Dense enough to catch internal-mode contain (small image in a large hole).
     for (let u = 0.35; u <= 0.65; u += 0.05) {
       for (let vv = 0.35; vv <= 0.65; vv += 0.05) {
         const x = Math.min(canvas.width - 1, Math.max(0, Math.floor(fx + fw * u)));
@@ -102,10 +110,8 @@
     }
     const centered =
       Math.abs(vpDx) < TOL && Math.abs(vpDy) < TOL && Math.abs(boardOx) < TOL && Math.abs(boardOy) < TOL;
-    const ok = centered && opaque > 0;
-    const result = {
-      tag,
-      ok,
+    return {
+      ok: centered && opaque > 0,
       centered,
       covers,
       opaque,
@@ -115,10 +121,28 @@
       boardOy: +boardOy.toFixed(2),
       dim: document.querySelector('.crop-label')?.textContent || null,
     };
-    if (!ok) failures.push(result);
-    else passes.push(tag);
+  }
+
+  function record(result) {
+    if (!result.ok) failures.push(result);
+    else passes.push(result.tag);
     log.push(result);
     return result;
+  }
+
+  function probe(tag) {
+    return record({ tag, ...measureLayout() });
+  }
+
+  function probeSnap(tag, pred) {
+    const snap = readSnapEdges();
+    const layout = measureLayout();
+    return record({
+      tag,
+      ok: Boolean(layout.ok) && Boolean(pred(snap)),
+      snap,
+      ...layout,
+    });
   }
 
   async function loadAndEnter() {
@@ -462,6 +486,41 @@
   document.querySelector('input[value=rect]')?.closest('label')?.click();
   await sleep(100);
   probe('shape/backRect');
+
+  // F. Flip keeps flush edge-snap highlights (B.3)
+  await resetSession();
+  setRotateMode('match');
+  await sleep(40);
+  await setAngle(0);
+  await sleep(180);
+  probeSnap('flip/match/cover', (s) => s.count >= 2);
+  clickText('左右翻转');
+  await sleep(220);
+  probeSnap('flip/match/flipH', (s) => s.count >= 2);
+  clickText('上下翻转');
+  await sleep(220);
+  probeSnap('flip/match/flipV', (s) => s.count >= 2);
+
+  await resetSession();
+  setRotateMode('free');
+  await sleep(40);
+  await wheelZoom(0, 10);
+  await panHole(160, 0);
+  await sleep(120);
+  {
+    const before = readSnapEdges();
+    if (before.count > 0) {
+      probeSnap('flip/free/before', (s) => s.count > 0);
+      clickText('左右翻转');
+      await sleep(220);
+      probeSnap('flip/free/flipH', (s) => s.count > 0);
+    } else {
+      // Pan missed the snap band — still exercise flip under free without blanking layout.
+      clickText('左右翻转');
+      await sleep(220);
+      probe('flip/free/flipH-layout');
+    }
+  }
 
   return {
     total: log.length,

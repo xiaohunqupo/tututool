@@ -2033,9 +2033,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     syncCropImageZoom()
     syncCropFrameToWorkspace()
-    // Rotation invalidates flush sides; drop pins so wheel won't pivot on stale edges.
-    clearCropEdgeHold()
-    workspace.setCropSnapEdges({})
+    // Drop stale holds, then re-latch from the new pose. Flip keeps AABB flush
+    // sides; match/internal cover re-seats edges — both must keep snap highlights.
+    latchEdgeHoldsFromPose()
+    syncCropSnapEdges()
     canvas?.requestRenderAll()
   }
 
