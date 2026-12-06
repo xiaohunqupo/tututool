@@ -49,9 +49,6 @@ const zh = {
   'tool.rail': '编辑工具',
 
   'adjust.crop': '裁剪',
-  'adjust.apply': '应用',
-  'adjust.resetCrop': '重置选区',
-  'adjust.cancelCrop': '取消选区',
   'adjust.rotate': '旋转',
   'adjust.straighten': '矫正',
   'adjust.freeRotate': '自由',
@@ -179,9 +176,6 @@ const en: Record<MessageKey, string> = {
   'tool.rail': 'Edit tools',
 
   'adjust.crop': 'Crop',
-  'adjust.apply': 'Apply',
-  'adjust.resetCrop': 'Reset selection',
-  'adjust.cancelCrop': 'Cancel selection',
   'adjust.rotate': 'Rotate',
   'adjust.straighten': 'Straighten',
   'adjust.freeRotate': 'Free',

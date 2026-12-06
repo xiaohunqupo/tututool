@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, onMounted, ref, watch } from 'vue'
 import { LinkIcon, LinkUnlinkIcon, StarIcon, StarFilledIcon } from 'tdesign-icons-vue-next'
 import { fabricApiKey } from '@/composables/canvasContext'
 import type { CropShape } from '@/composables/useFabricCanvas'
@@ -284,10 +284,7 @@ onMounted(() => {
   })
 })
 
-onBeforeUnmount(() => {
-  // Commit crop when leaving the tool; undo/redo covers reverts.
-  void api?.applyCrop()
-})
+// Commit on leave is owned by useFabricCanvas.applyToolEffects (§0); no panel Apply button.
 
 function startCropMode(opts: {
   width?: number
@@ -319,11 +316,9 @@ function pickShape(shape: string | number | boolean | CropShape) {
   const next = (typeof shape === 'string' ? shape : cropShape.value) as CropShape
   if (next !== 'rect' && next !== 'roundRect' && next !== 'ellipse') return
   cropShape.value = next
-  startCropMode({
-    width: width.value || undefined,
-    height: height.value || undefined,
-    preserveImage: true,
-  })
+  // Shape-only: do NOT pass width/height/ratio — those defeat preserveImage in
+  // startCrop and would relock the frame as a size preset (A.5).
+  startCropMode({ preserveImage: true })
 }
 
 function onCornerRadius(val: unknown) {
@@ -344,6 +339,7 @@ function pickFree() {
   startCropMode({
     width: sourceSize.value.w || undefined,
     height: sourceSize.value.h || undefined,
+    free: true,
   })
 }
 
@@ -791,6 +787,12 @@ watch(
         <t-button size="small" variant="outline" @click="api?.rotateBy(-90)">
           <template #icon><SvgIcon name="rotateLeft" :size="16" /></template>
           {{ t('adjust.rotateLeft90') }}
+        </t-button>
+        <t-button size="small" variant="outline" @click="api?.rotateBy(-30)">
+          {{ t('adjust.rotateLeft30') }}
+        </t-button>
+        <t-button size="small" variant="outline" @click="api?.rotateBy(30)">
+          {{ t('adjust.rotateRight30') }}
         </t-button>
         <t-button size="small" variant="outline" @click="api?.rotateBy(90)">
           <template #icon><SvgIcon name="rotateRight" :size="16" /></template>

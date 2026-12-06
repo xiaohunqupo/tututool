@@ -63,8 +63,8 @@ const scalerStyle = computed(() => {
   const z = workspace.zoom
   const frame = workspace.cropFrame
   const drag = cropDrag.value
-  // Freeze only after real movement; pointerdown alone must keep centered layout.
-  const freezingPasteboard = Boolean(drag && drag.mode !== 'move' && drag.moved && frame)
+  // Freeze after real movement (handle or pan) so pasteboard grow doesn't shift the hole.
+  const freezingPasteboard = Boolean(drag && drag.moved && frame)
 
   // Crop: scaler === pasteboard (hole is inset). A hole-sized scaler + overflowing
   // frame was clipped because `transform` makes overflow:visible compute like auto.
@@ -417,10 +417,21 @@ function onCropDragMove(e: PointerEvent) {
   const z = Math.max(workspace.zoom, 0.0001)
 
   if (drag.mode === 'move') {
+    // First real move: freeze pasteboard screen origin (same contract as handles).
+    if (!drag.moved) {
+      if (e.clientX === drag.startX && e.clientY === drag.startY) return
+      drag.pasteboardScreen = centeredPasteboardScreen()
+      drag.moved = true
+    }
     // Cursor-anchored total travel → live snap with release hysteresis.
     const dx = (e.clientX - drag.startX) / z
     const dy = (e.clientY - drag.startY) / z
-    api?.panMainImageToOffset(dx, dy)
+    const pan = api?.panMainImageToOffset(dx, dy)
+    const boardShift = pan?.pasteboardShift
+    if (boardShift && (boardShift.dx || boardShift.dy)) {
+      drag.pasteboardScreen.left -= Math.round(boardShift.dx * z)
+      drag.pasteboardScreen.top -= Math.round(boardShift.dy * z)
+    }
     return
   }
 

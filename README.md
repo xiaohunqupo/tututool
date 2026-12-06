@@ -126,6 +126,7 @@ Convert / compress page:
 | `npm run preview` | Preview the SPA build |
 | `npm run lint` | ESLint |
 | `npm run format` | Prettier |
+| `npm run test:e2e` | Playwright crop/rotate matrix e2e |
 
 ## Project Layout
 

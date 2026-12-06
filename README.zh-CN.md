@@ -126,6 +126,7 @@ app.mount('#app')
 | `npm run preview` | 预览 SPA 构建产物 |
 | `npm run lint` | ESLint |
 | `npm run format` | Prettier |
+| `npm run test:e2e` | Playwright 裁剪/旋转矩阵 e2e |
 
 ## 目录结构
 

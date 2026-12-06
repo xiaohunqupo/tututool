@@ -103,7 +103,10 @@ export interface FabricCanvasApi {
   /** Begin a crop image pan (cursor-anchored live snap). */
   beginCropImagePan: () => void
   /** Pan to gesture-start + (dx,dy) doc px with live edge snap + release hysteresis. */
-  panMainImageToOffset: (dx: number, dy: number) => void
+  panMainImageToOffset: (
+    dx: number,
+    dy: number,
+  ) => { pasteboardShift?: { dx: number; dy: number } } | void
   /** End crop image pan and clear snap holds. */
   endCropImagePan: () => void
   /** Begin handle-resize live edge snap holds (`anchor` = handle dir). */
@@ -130,7 +133,10 @@ export interface FabricCanvasApi {
       }
     | void
   commitCropFrameBox: (anchor?: string) => void
-  /** Soft-snap image edges to the selection (call on drag end). */
+  /**
+   * End image pan/zoom gesture: latch flush edges, recenter hole (A.1).
+   * Does not soft-snap geometry (A.6.3).
+   */
   snapCropImageToFrame: () => void
   addText: () => void
   addShape: () => void
@@ -147,6 +153,9 @@ export interface FabricCanvasApi {
 let cropSession: CropSession | null = null
 let cropShape: CropShape = 'rect'
 let cropCornerRadius = 32
+
+/** Fabric bitmap hard cap — larger boards blank in Chromium after setDimensions. */
+const MAX_PASTEBOARD_EDGE = 8192
 
 /** Edge soft-snap hold for one axis (no center — that zone covers all travel near cover). */
 type CropSnapHold = 'start' | 'end'
@@ -209,6 +218,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   let stageResizeObserver: ResizeObserver | null = null
   let stageResizeRaf = 0
   let fitScheduleToken = 0
+  /** Bumped when a new crop session starts so an in-flight apply abandons teardown. */
+  let cropApplyGeneration = 0
+  let applyCropInflight: Promise<void> | null = null
 
   function isCropping() {
     return Boolean(cropSession?.active)
@@ -307,6 +319,67 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
   }
 
+  /** True if a data-URL PNG has any opaque (or nearly opaque) pixel. */
+  function dataUrlHasOpaquePixels(sourceUrl: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const image = new Image()
+      image.onload = () => {
+        const w = Math.max(1, image.naturalWidth || image.width)
+        const h = Math.max(1, image.naturalHeight || image.height)
+        const off = document.createElement('canvas')
+        off.width = w
+        off.height = h
+        const ctx = off.getContext('2d')
+        if (!ctx) {
+          resolve(false)
+          return
+        }
+        ctx.drawImage(image, 0, 0)
+        const step = Math.max(1, Math.floor(Math.min(w, h) / 32))
+        for (let y = 0; y < h; y += step) {
+          for (let x = 0; x < w; x += step) {
+            if (ctx.getImageData(x, y, 1, 1).data[3] > 8) {
+              resolve(true)
+              return
+            }
+          }
+        }
+        resolve(false)
+      }
+      image.onerror = () => resolve(false)
+      image.src = sourceUrl
+    })
+  }
+
+  /**
+   * Rasterize the crop hole from the live pasteboard.
+   * Prefer a full-canvas export + CPU crop over Fabric's clipped toDataURL path,
+   * which can yield an empty bitmap after shape / pasteboard churn.
+   */
+  function exportCropHoleCanvas(
+    canvas: Canvas,
+    left: number,
+    top: number,
+    width: number,
+    height: number,
+  ): HTMLCanvasElement {
+    const full = canvas.toCanvasElement(1)
+    const scaleX = full.width / Math.max(1, canvas.getWidth())
+    const scaleY = full.height / Math.max(1, canvas.getHeight())
+    const sx = left * scaleX
+    const sy = top * scaleY
+    const sw = Math.max(1, width * scaleX)
+    const sh = Math.max(1, height * scaleY)
+    const off = document.createElement('canvas')
+    off.width = Math.max(1, Math.round(width))
+    off.height = Math.max(1, Math.round(height))
+    const ctx = off.getContext('2d')
+    if (ctx) {
+      ctx.drawImage(full, sx, sy, sw, sh, 0, 0, off.width, off.height)
+    }
+    return off
+  }
+
   /** Capture the active crop hole (not the larger pasteboard) as a PNG data URL. */
   async function captureCropSelectionDataUrl() {
     const canvas = canvasRef.value
@@ -321,17 +394,32 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const shape = cropShape
     const radius = Math.min(cropCornerRadius, width / 2, height / 2)
 
-    let dataUrl = canvas.toDataURL({
-      format: 'png',
-      multiplier: 1,
-      left,
-      top,
-      width,
-      height,
-      enableRetinaScaling: false,
-    })
+    // Flush any pending Fabric render before reading pixels.
+    canvas.requestRenderAll()
+
+    let dataUrl = exportCropHoleCanvas(canvas, left, top, width, height).toDataURL(
+      'image/png',
+    )
+    // Fallback: Fabric clipped toDataURL (logical crop box).
+    if (!(await dataUrlHasOpaquePixels(dataUrl))) {
+      dataUrl = canvas.toDataURL({
+        format: 'png',
+        multiplier: 1,
+        left,
+        top,
+        width,
+        height,
+        enableRetinaScaling: false,
+      })
+    }
+    if (!(await dataUrlHasOpaquePixels(dataUrl))) {
+      return null
+    }
     if (shape !== 'rect') {
       dataUrl = await maskDataUrl(dataUrl, width, height, shape, radius)
+      if (!(await dataUrlHasOpaquePixels(dataUrl))) {
+        return null
+      }
     }
     if (outW !== width || outH !== height) {
       dataUrl = await scaleDataUrl(dataUrl, outW, outH)
@@ -420,15 +508,25 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     frameW: number,
     frameH: number,
   ) {
-    const { width: iw, height: ih } = imageSourceSize(img)
-    const scale = Math.max(frameW / iw, frameH / ih)
+    const sx = img.scaleX || 1
+    const sy = img.scaleY || 1
+    const signX = sx < 0 ? -1 : 1
+    const signY = sy < 0 ? -1 : 1
+    const cx = frameLeft + frameW / 2
+    const cy = frameTop + frameH / 2
+    // Keep angle/flip; scale must account for rotation (match/internal cover).
     img.set({
       originX: 'center',
       originY: 'center',
-      left: frameLeft + frameW / 2,
-      top: frameTop + frameH / 2,
-      scaleX: scale,
-      scaleY: scale,
+      left: cx,
+      top: cy,
+    })
+    const scale = minCenteredCoverScale(img, frameW, frameH) * 1.002
+    img.set({
+      scaleX: signX * scale,
+      scaleY: signY * scale,
+      left: cx,
+      top: cy,
     })
   }
 
@@ -711,9 +809,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const distStart = frameStart - start
     const distEnd = start + size - (frameStart + frameSize)
     if (size < frameSize - 0.5) {
-      // Cover floor: keep pin so further zoom-out still anchors this side.
+      // Under-cover: contain inside the hole — do NOT force-center every frame (A.6.1).
       if (!pinHeld) setHold?.(null)
-      return frameStart + frameSize / 2 - (start + size / 2)
+      if (start < frameStart - 0.5) return frameStart - start
+      if (start + size > frameStart + frameSize + 0.5) {
+        return frameStart + frameSize - (start + size)
+      }
+      return 0
     }
     if (distStart < 0) {
       if (!pinHeld) setHold?.(null)
@@ -755,10 +857,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   /**
-   * Soft-snap uniform scale to exact cover while zooming OUT (or crossing).
-   * Zooming IN always clears the cover hold. Floor uses the same pivot as
-   * applyCropImageScaleAbs (selection center / held edge) — center-based
-   * minCoverScale is too high after a pan and freezes zoom-out early.
+   * Soft-snap uniform scale to exact cover when near / crossing that scale.
+   * Cover is a magnet, NOT a hard floor — zoom may continue below cover
+   * into under-cover (A.6.2). Pivot matches applyCropImageScaleAbs.
    */
   function softSnapCoverScale(
     img: FabricImage,
@@ -777,34 +878,29 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       session.frameH,
     )
 
-    const zoomingIn = nextAbs > prevAbs + 1e-9
-    if (zoomingIn) {
-      cropCoverHold = false
-      return Math.max(minScale, nextAbs)
-    }
-
     const acquire = cropSnapAcquire()
     const release = cropSnapRelease()
     const span = Math.min(session.frameW, session.frameH)
-    const excessDoc = (s: number) =>
-      span * Math.max(0, s / Math.max(minScale, 1e-6) - 1)
+    // Signed: >0 over-cover, <0 under-cover, 0 = exact cover.
+    const excessDoc = (s: number) => span * (s / Math.max(minScale, 1e-6) - 1)
+    const prevEx = excessDoc(prevAbs)
+    const nextEx = excessDoc(nextAbs)
     const acquireExcess = acquire * 2
     const releaseExcess = release * 2
 
-    if (nextAbs <= minScale || (prevAbs - minScale) * (nextAbs - minScale) < 0) {
-      cropCoverHold = true
-      return minScale
+    if (cropCoverHold) {
+      if (Math.abs(nextEx) <= releaseExcess) return minScale
+      cropCoverHold = false
+      return nextAbs
     }
 
-    const clamped = Math.max(minScale, nextAbs)
-    const excess = excessDoc(clamped)
-    const limit = cropCoverHold ? releaseExcess : acquireExcess
-    if (excess <= limit) {
+    const crossed =
+      (prevEx > 0 && nextEx <= 0) || (prevEx < 0 && nextEx >= 0)
+    if (crossed || Math.abs(nextEx) <= acquireExcess) {
       cropCoverHold = true
       return minScale
     }
-    cropCoverHold = false
-    return clamped
+    return nextAbs
   }
 
   function constrainCropImage(img: FabricImage, opts?: CropConstrainOpts) {
@@ -986,10 +1082,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     pinHeld?: boolean
     /** Free-rotate: never snap / clamp / re-cover — keep selection-center pivot. */
     lockPivot?: boolean
-  }) {
+  }): { pasteboardShift?: { dx: number; dy: number } } {
     const canvas = canvasRef.value
     const img = getMainImage()
-    if (!canvas || !img || !isCropping()) return
+    if (!canvas || !img || !isCropping()) return {}
     const scale = opts?.scale === true
     const snap = opts?.snap === true
     const live = opts?.live === true
@@ -998,29 +1094,49 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       constrainCropImage(img, { scale, snap, live, pinHeld })
     }
     // Expanding pasteboard must not soft-snap or force cover-scale mid-pan.
-    expandPasteboardIfNeeded()
+    const fit = expandPasteboardIfNeeded()
     syncCropImageZoom()
     if (opts?.lockPivot) workspace.setCropSnapEdges({})
     else syncCropSnapEdges()
     canvas.requestRenderAll()
+    if (fit.grown && (fit.dx || fit.dy)) {
+      return { pasteboardShift: { dx: fit.dx, dy: fit.dy } }
+    }
+    return {}
   }
 
-  /** End-of-gesture edge soft-snap; latch holds so wheel can pin those sides. */
+  /**
+   * End image pan gesture: no post-release soft-snap (A.6.3).
+   * Rebuild pasteboard around the hole and fitView so the selection recenters (A.1).
+   * Latch flush edges for the next wheel pivot only.
+   */
   function snapCropImageToFrame() {
     endCropImagePan()
-    afterCropImageTransform({ scale: false, snap: true, live: true })
+    const session = cropSession
+    const img = getMainImage()
+    if (!isCropping() || !session || !img) return
     latchEdgeHoldsFromPose()
+    layoutCropStage({
+      preserveImage: true,
+      lockPivot: true,
+      constrain: { scale: false, snap: false },
+    })
+    fitViewToStage()
     syncCropSnapEdges()
+    workspace.markDirty()
   }
 
   /**
    * Grow the pasteboard when the image would otherwise clip outside it.
    * Lightweight edge-grow only — avoid full layoutCropStage mid-pan/zoom.
    */
-  function expandPasteboardIfNeeded() {
-    if (!getMainImage() || !cropSession?.active) return
+  function expandPasteboardIfNeeded(): { dx: number; dy: number; grown: boolean } {
+    if (!getMainImage() || !cropSession?.active) {
+      return { dx: 0, dy: 0, grown: false }
+    }
     const fit = growPasteboardToImage()
     if (fit.grown) syncCropFrameToWorkspace()
+    return fit
   }
 
   /**
@@ -1134,8 +1250,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const unionT = Math.min(0, bound.top)
     const unionR = Math.max(frameW, bound.right)
     const unionB = Math.max(frameH, bound.bottom)
-    const displayW = Math.max(frameW, Math.ceil(unionR - unionL + pad * 2))
-    const displayH = Math.max(frameH, Math.ceil(unionB - unionT + pad * 2))
+    const displayW = Math.min(
+      MAX_PASTEBOARD_EDGE,
+      Math.max(frameW, Math.ceil(unionR - unionL + pad * 2)),
+    )
+    const displayH = Math.min(
+      MAX_PASTEBOARD_EDGE,
+      Math.max(frameH, Math.ceil(unionB - unionT + pad * 2)),
+    )
     const frameLeft = Math.round((displayW - frameW) / 2)
     const frameTop = Math.round((displayH - frameH) / 2)
 
@@ -1330,8 +1452,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const top = box.top + dy
     const needW = Math.ceil(left + box.width + margin)
     const needH = Math.ceil(top + box.height + margin)
-    const newW = Math.max(curW + dx, needW)
-    const newH = Math.max(curH + dy, needH)
+    const newW = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curW + dx, needW))
+    const newH = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curH + dy, needH))
     if (dx === 0 && dy === 0 && newW === curW && newH === curH) {
       return { dx: 0, dy: 0, grown: false }
     }
@@ -1350,17 +1472,133 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return { dx, dy, grown: true }
   }
 
-  /** Keep Fabric canvas ⊇ image AABB so overflow isn't clipped mid-crop. */
+  /**
+   * Mid pan/handle (pasteboard screen frozen): edge-grow only — CanvasStage
+   * compensates prepend so the hole stays put on screen.
+   * Otherwise: symmetric cover around the hole (A.1 + A.2).
+   */
   function growPasteboardToImage(): { dx: number; dy: number; grown: boolean } {
+    if (cropImagePan || cropHandleSnap) {
+      const img = getMainImage()
+      const session = cropSession
+      if (!img || !session?.active) return { dx: 0, dy: 0, grown: false }
+      const b = imageSceneBounds(img)
+      let left = b.left
+      let top = b.top
+      let right = b.right
+      let bottom = b.bottom
+      const view = viewportDocRectAroundHole(session)
+      if (view) {
+        left = Math.min(left, view.left)
+        top = Math.min(top, view.top)
+        right = Math.max(right, view.left + view.width)
+        bottom = Math.max(bottom, view.top + view.height)
+      }
+      return growPasteboardToFit({
+        left,
+        top,
+        width: Math.max(1, right - left),
+        height: Math.max(1, bottom - top),
+      })
+    }
+    return ensureCropPasteboardCoverage()
+  }
+
+  /**
+   * Viewport rectangle in pasteboard/doc px, centered on the crop hole.
+   * Used so rotated overflow stays drawable anywhere inside `.viewport.cropping`.
+   */
+  function viewportDocRectAroundHole(session: NonNullable<typeof cropSession>) {
+    const box = containerRef.value
+    const z = Math.max(workspace.zoom, 0.05)
+    if (!box) return null
+    const w = Math.max(1, box.clientWidth / z)
+    const h = Math.max(1, box.clientHeight / z)
+    const cx = session.frameLeft + session.frameW / 2
+    const cy = session.frameTop + session.frameH / 2
+    return {
+      left: cx - w / 2,
+      top: cy - h / 2,
+      width: w,
+      height: h,
+    }
+  }
+
+  /**
+   * Pasteboard must cover image AABB ∪ stage viewport (A.2), and the crop hole
+   * must stay at the pasteboard center so CSS stage-centering keeps A.1.
+   *
+   * Asymmetric edge-grow (growPasteboardToFit) shifts the board center away from
+   * the hole → free-rotate / zoom / match look like the crop frame "moved".
+   * Grow symmetrically around the hole instead (never shrink).
+   */
+  function ensureCropPasteboardCoverage(): { dx: number; dy: number; grown: boolean } {
+    const canvas = canvasRef.value
     const img = getMainImage()
-    if (!img || !cropSession?.active) return { dx: 0, dy: 0, grown: false }
-    const b = imageSceneBounds(img)
-    return growPasteboardToFit({
-      left: b.left,
-      top: b.top,
-      width: b.width,
-      height: b.height,
-    })
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return { dx: 0, dy: 0, grown: false }
+
+    const margin = 40
+    let totalDx = 0
+    let totalDy = 0
+    let grown = false
+
+    // Second pass covers overflow exposed by the centering shift.
+    for (let pass = 0; pass < 2; pass++) {
+      const b = imageSceneBounds(img)
+      const view = viewportDocRectAroundHole(session)
+      let left = b.left
+      let top = b.top
+      let right = b.right
+      let bottom = b.bottom
+      if (view) {
+        left = Math.min(left, view.left)
+        top = Math.min(top, view.top)
+        right = Math.max(right, view.left + view.width)
+        bottom = Math.max(bottom, view.top + view.height)
+      }
+
+      const cx = session.frameLeft + session.frameW / 2
+      const cy = session.frameTop + session.frameH / 2
+      const curW = canvas.getWidth()
+      const curH = canvas.getHeight()
+
+      // Half-extent from hole: union coverage + keep existing board (no shrink).
+      const halfW = Math.max(margin, cx - left, right - cx, cx, curW - cx)
+      const halfH = Math.max(margin, cy - top, bottom - cy, cy, curH - cy)
+      const newW = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curW, Math.ceil(halfW * 2)))
+      const newH = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curH, Math.ceil(halfH * 2)))
+      const dx = newW / 2 - cx
+      const dy = newH / 2 - cy
+
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && newW === curW && newH === curH) {
+        break
+      }
+
+      if (dx || dy) {
+        img.set({
+          left: (img.left || 0) + dx,
+          top: (img.top || 0) + dy,
+        })
+        session.frameLeft += dx
+        session.frameTop += dy
+        totalDx += dx
+        totalDy += dy
+      }
+      if (newW !== curW || newH !== curH) {
+        syncDocumentSize(newW, newH)
+        grown = true
+      } else if (dx || dy) {
+        grown = true
+      }
+    }
+
+    if (grown || totalDx || totalDy) syncCropFrameToWorkspace()
+    return {
+      dx: totalDx,
+      dy: totalDy,
+      grown: grown || Math.abs(totalDx) > 0 || Math.abs(totalDy) > 0,
+    }
   }
 
   function setInteractive(enabled: boolean) {
@@ -1440,10 +1678,21 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const availH = Math.max(120, box.clientHeight - pad)
     // Crop selection stays visually centered and ~75% of the viewport.
     const fill = cropping ? 0.75 : 1
-    const scale = Math.min((availW * fill) / width, (availH * fill) / height, cropping ? 8 : 1)
+    let scale = Math.min((availW * fill) / width, (availH * fill) / height, cropping ? 8 : 1)
+    // Keep viewport-in-doc within pasteboard cap so ensureCropPasteboardCoverage
+    // cannot allocate a blanking-sized canvas after a large handle resize.
+    if (cropping) {
+      const minZ = Math.max(box.clientWidth, box.clientHeight) / MAX_PASTEBOARD_EDGE
+      scale = Math.max(scale, minZ)
+    }
     workspace.setZoom(Math.min(8, Math.max(0.05, scale)), 'fit')
     // Always bump so CanvasStage recenters even when zoom value is unchanged.
     workspace.bumpFitLayout()
+    // Zoom change grows the viewport in doc space — re-cover + keep hole centered.
+    if (cropping) {
+      ensureCropPasteboardCoverage()
+      syncCropFrameToWorkspace()
+    }
     canvasRef.value?.requestRenderAll()
   }
 
@@ -1482,23 +1731,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
     const edged =
       zoomingOut && (cropEdgeHold.x != null || cropEdgeHold.y != null)
-    let target: number
-    if (edged) {
-      const pivot = cropZoomPivot(session)
-      const minScale = minCoverScaleAboutPivot(
-        img,
-        pivot.x,
-        pivot.y,
-        session.frameLeft,
-        session.frameTop,
-        session.frameW,
-        session.frameH,
-      )
-      target = Math.max(minScale, proposed)
-      cropCoverHold = false
-    } else {
-      target = softSnapCoverScale(img, session, prevAbs, proposed)
-    }
+    // Edge-pinned zoom-out keeps the pivot side; do not floor at cover (A.6.2).
+    const target = edged
+      ? proposed
+      : softSnapCoverScale(img, session, prevAbs, proposed)
+    if (edged) cropCoverHold = false
     return { target, edged, zoomingOut }
   }
 
@@ -1509,17 +1746,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas || !img || !session?.active) return
     const cur = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
     const proposed = Math.min(8, Math.max(0.05, ratio))
-    const { target, edged, zoomingOut } = resolveCropZoomTarget(
+    const { target, edged } = resolveCropZoomTarget(
       img,
       session,
       cur,
       proposed,
     )
     applyCropImageScaleAbs(img, session, target)
+    // scale:false — cover floor would undo under-cover zoom (A.6.2).
     afterCropImageTransform({
-      scale: true,
-      snap: zoomingOut,
-      live: zoomingOut && !edged,
+      scale: false,
+      snap: true,
+      live: true,
       pinHeld: edged,
     })
   }
@@ -1664,14 +1902,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function endCropStraighten(opts?: { history?: boolean }) {
-    const mode = workspace.cropRotateMode
     straightenSession = null
     // Last live frame already applied the committed angle/scale.
     syncCropImageZoom()
     syncCropFrameToWorkspace()
-    // Allow pasteboard to catch up now that the gesture is done.
-    expandPasteboardIfNeeded()
-    if (mode === 'size') fitViewToStage()
+    ensureCropPasteboardCoverage()
+    // Pasteboard may have grown with angle; recenter so the hole stays stage-centered (A.1).
+    fitViewToStage()
     workspace.markDirty()
     if (opts?.history !== false) history.push()
   }
@@ -1784,9 +2021,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
 
     workspace.setCropAngle(nextAngle)
-    // Skip pasteboard expand while gesturing — relayout mid-drag desyncs bases.
+    // Grow pasteboard symmetrically around the hole (A.1 + A.2) every live frame
+    // so free-rotate / match preview never leaves the crop frame off-center.
+    const fit = ensureCropPasteboardCoverage()
+    if (straightenSession && (fit.dx || fit.dy)) {
+      straightenSession.baseLeft += fit.dx
+      straightenSession.baseTop += fit.dy
+      straightenSession.pivotX += fit.dx
+      straightenSession.pivotY += fit.dy
+    }
     const canvas = canvasRef.value
     syncCropImageZoom()
+    syncCropFrameToWorkspace()
     // Rotation invalidates flush sides; drop pins so wheel won't pivot on stale edges.
     clearCropEdgeHold()
     workspace.setCropSnapEdges({})
@@ -1906,6 +2152,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const img = getMainImage()
     if (!canvas || !img) return
 
+    // Invalidate any leave-tool apply still awaiting capture/load.
+    cropApplyGeneration += 1
+
     cropShape = opts?.shape ?? (isCropping() ? cropShape : 'rect')
     if (typeof opts?.cornerRadius === 'number' && Number.isFinite(opts.cornerRadius)) {
       cropCornerRadius = Math.max(0, opts.cornerRadius)
@@ -1972,43 +2221,60 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   async function applyCrop() {
+    if (applyCropInflight) return applyCropInflight
+
     const canvas = canvasRef.value
     const img = getMainImage()
-    if (!canvas || !img || !cropSession?.active) return
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return
 
-    canvas.clipPath = undefined
-    canvas.discardActiveObject()
-    canvas.requestRenderAll()
+    const generation = cropApplyGeneration
+    applyCropInflight = (async () => {
+      canvas.clipPath = undefined
+      canvas.discardActiveObject()
+      canvas.requestRenderAll()
 
-    const captured = await captureCropSelectionDataUrl()
-    if (!captured) return
-    const { dataUrl, outW, outH } = captured
+      const captured = await captureCropSelectionDataUrl()
+      // Re-entered crop while capturing — leave the new session alone.
+      if (generation !== cropApplyGeneration || cropSession !== session) return
+      if (!captured) {
+        // §0 leave must still exit crop UI; keep entry pose rather than hang mid-session.
+        cancelCrop()
+        return
+      }
+      const { dataUrl, outW, outH } = captured
 
-    const next = await FabricImage.fromURL(dataUrl)
-    ;(next as FabricObject & { ttMain?: boolean }).ttMain = true
-    lockMainImage(next)
-    next.set({
-      originX: 'left',
-      originY: 'top',
-      left: 0,
-      top: 0,
-      scaleX: 1,
-      scaleY: 1,
+      const next = await FabricImage.fromURL(dataUrl)
+      if (generation !== cropApplyGeneration || cropSession !== session) return
+      ;(next as FabricObject & { ttMain?: boolean }).ttMain = true
+      lockMainImage(next)
+      next.set({
+        originX: 'left',
+        originY: 'top',
+        left: 0,
+        top: 0,
+        scaleX: 1,
+        scaleY: 1,
+      })
+
+      canvas.getObjects().slice().forEach((obj) => canvas.remove(obj))
+      clearAllCropSnapState()
+      cropSession = null
+      straightenSession = null
+      workspace.setCropping(false)
+      canvas.clipPath = undefined
+      syncDocumentSize(outW, outH)
+      canvas.add(next)
+      canvas.sendObjectToBack(next)
+      workspace.updateMeta({ width: outW, height: outH })
+      fitToView()
+      history.push()
+      workspace.markDirty()
+    })().finally(() => {
+      applyCropInflight = null
     })
 
-    canvas.getObjects().slice().forEach((obj) => canvas.remove(obj))
-    clearAllCropSnapState()
-    cropSession = null
-    straightenSession = null
-    workspace.setCropping(false)
-    canvas.clipPath = undefined
-    syncDocumentSize(outW, outH)
-    canvas.add(next)
-    canvas.sendObjectToBack(next)
-    workspace.updateMeta({ width: outW, height: outH })
-    fitToView()
-    history.push()
-    workspace.markDirty()
+    return applyCropInflight
   }
 
   function cancelCrop() {
@@ -2084,7 +2350,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       left: cx + cropImagePan.relLeft + dx,
       top: cy + cropImagePan.relTop + dy,
     })
-    afterCropImageTransform({ scale: false, snap: true, live: true })
+    return afterCropImageTransform({ scale: false, snap: true, live: true })
   }
 
   function endCropImagePan() {
@@ -2233,17 +2499,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (Math.abs(safe - 1) < 1e-6) return
     const prevAbs = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
     const proposed = Math.min(8, Math.max(0.05, prevAbs * safe))
-    const { target, edged, zoomingOut } = resolveCropZoomTarget(
+    const { target, edged } = resolveCropZoomTarget(
       img,
       session,
       prevAbs,
       proposed,
     )
     applyCropImageScaleAbs(img, session, target)
+    // scale:false — cover floor would undo under-cover zoom (A.6.2).
     afterCropImageTransform({
-      scale: true,
-      snap: zoomingOut,
-      live: zoomingOut && !edged,
+      scale: false,
+      snap: true,
+      live: true,
       pinHeld: edged,
     })
   }
@@ -2640,28 +2907,19 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   /**
-   * After handle drag ends:
-   * - One-shot soft-snap of the dragged edge to the image (screen-pixel band).
+   * After handle drag ends (A.4.6 / A.6.3):
+   * - No post-release soft-snap — live snap already ran mid-drag.
    * - Selection larger than the image → scale image UP to cover.
    * - Selection smaller than the image → keep image scale/pan (only refit the
-   *   pasteboard). Never snap-zoom the bitmap down to the hole — that made
-   *   free-crop resize impossible to fine-tune.
+   *   pasteboard). Never snap-zoom the bitmap down to the hole.
+   * - Rebuild pasteboard + fitView so the hole recenters (A.1).
    */
-  function commitCropFrameBox(anchor?: string) {
+  function commitCropFrameBox(_anchor?: string) {
     // Always clear handle-snap chrome, even if the image/session is already gone.
     endCropHandleSnap()
     const session = cropSession
     const img = getMainImage()
     if (!isCropping() || !session || !img) return
-    if (anchor) {
-      // Final one-shot with acquire band (holds already cleared).
-      snapFrameEdgesToImage(anchor, {
-        left: session.frameLeft,
-        top: session.frameTop,
-        width: session.frameW,
-        height: session.frameH,
-      }, session.aspect, false)
-    }
     const bound = imageSceneBounds(img)
     const underCover =
       bound.width < session.frameW - 0.5 || bound.height < session.frameH - 0.5

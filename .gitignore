@@ -38,3 +38,9 @@ src/components.d.ts
 Thumbs.db
 *.tmp
 *.bak
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/

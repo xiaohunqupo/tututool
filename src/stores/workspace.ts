@@ -53,10 +53,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function setCropping(next: boolean) {
+    const entering = next && !cropping.value
     cropping.value = next
-    if (next) {
+    if (entering) {
+      // Only reset rotate mode on false→true; preset changes while cropping keep it.
       cropRotateMode.value = 'match'
-    } else {
+    } else if (!next) {
       cropShape.value = 'rect'
       cropCornerRadius.value = 32
       cropFrame.value = null
