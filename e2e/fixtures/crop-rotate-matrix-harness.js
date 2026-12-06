@@ -72,6 +72,91 @@
     return { l, r, t, b, count: [l, r, t, b].filter(Boolean).length };
   }
 
+  /** Doc-px crop frame from hole CSS (must stay integer for CSS scale lock). */
+  function readHoleFrame() {
+    const hole = document.querySelector('.crop-hole');
+    if (!hole) return null;
+    const m = /left:\s*([\d.]+)px;\s*top:\s*([\d.]+)px;\s*width:\s*([\d.]+)px;\s*height:\s*([\d.]+)/.exec(
+      hole.getAttribute('style') || '',
+    );
+    if (!m) return null;
+    return { left: +m[1], top: +m[2], width: +m[3], height: +m[4] };
+  }
+
+  function isIntegerFrame(frame) {
+    if (!frame) return false;
+    return [frame.left, frame.top, frame.width, frame.height].every(
+      (n) => Number.isFinite(n) && Math.abs(n - Math.round(n)) < 1e-9,
+    );
+  }
+
+  function holeWithinViewport(tol = 4) {
+    const hole = document.querySelector('.crop-hole');
+    const vp = document.querySelector('.viewport');
+    if (!hole || !vp) return { ok: false, reason: 'missing-dom' };
+    const h = hole.getBoundingClientRect();
+    const v = vp.getBoundingClientRect();
+    return {
+      ok:
+        h.left >= v.left - tol &&
+        h.right <= v.right + tol &&
+        h.top >= v.top - tol &&
+        h.bottom <= v.bottom + tol,
+      spill: {
+        left: +(v.left - h.left).toFixed(2),
+        right: +(h.right - v.right).toFixed(2),
+        top: +(v.top - h.top).toFixed(2),
+        bottom: +(h.bottom - v.bottom).toFixed(2),
+      },
+      hole: { w: +h.width.toFixed(1), h: +h.height.toFixed(1) },
+    };
+  }
+
+  async function pointerOnHole(moves) {
+    const hole = document.querySelector('.crop-hole');
+    if (!hole) return null;
+    const hr = hole.getBoundingClientRect();
+    const x0 = hr.left + hr.width / 2;
+    const y0 = hr.top + hr.height / 2;
+    const id = 21;
+    hole.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        clientX: x0,
+        clientY: y0,
+        pointerId: id,
+        pointerType: 'mouse',
+        buttons: 1,
+      }),
+    );
+    for (const [dx, dy] of moves) {
+      window.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          clientX: x0 + dx,
+          clientY: y0 + dy,
+          pointerId: id,
+          pointerType: 'mouse',
+          buttons: 1,
+        }),
+      );
+      await sleep(16);
+    }
+    const last = moves[moves.length - 1] || [0, 0];
+    window.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        clientX: x0 + last[0],
+        clientY: y0 + last[1],
+        pointerId: id,
+        pointerType: 'mouse',
+        buttons: 0,
+      }),
+    );
+    await sleep(120);
+    return { x0, y0, before: hr };
+  }
+
   function measureLayout() {
     const scaler = document.querySelector('.canvas-scaler');
     const hole = document.querySelector('.crop-hole');
@@ -346,6 +431,15 @@
   // ——— setup ———
   await loadAndEnter();
   probe('enter');
+  {
+    const frame = readHoleFrame();
+    record({
+      tag: 'enter/integer-frame',
+      ok: isIntegerFrame(frame),
+      frame,
+      reason: isIntegerFrame(frame) ? undefined : 'frame-not-integer',
+    });
+  }
 
   const modes = ['match', 'free', 'internal', 'size'];
   const sizeCases = [
@@ -519,6 +613,150 @@
       await sleep(220);
       probe('flip/free/flipH-layout');
     }
+  }
+
+  // G. Regression: integer frame, click/micro-pan inert, size-mode stage clamp
+  await resetSession();
+  {
+    const frame = readHoleFrame();
+    record({
+      tag: 'regress/integer-frame',
+      ok: isIntegerFrame(frame),
+      frame,
+      reason: isIntegerFrame(frame) ? undefined : 'frame-not-integer',
+    });
+  }
+
+  // Click + sub-threshold jitter must not nudge hole (A.6.3).
+  {
+    const hole = document.querySelector('.crop-hole');
+    const before = hole.getBoundingClientRect();
+    const frameBefore = readHoleFrame();
+    await pointerOnHole([
+      [2, 1],
+      [4, 2],
+    ]);
+    const after = hole.getBoundingClientRect();
+    const frameAfter = readHoleFrame();
+    const dl = Math.abs(after.left - before.left);
+    const dt = Math.abs(after.top - before.top);
+    const frameSame =
+      frameBefore &&
+      frameAfter &&
+      frameBefore.left === frameAfter.left &&
+      frameBefore.top === frameAfter.top &&
+      frameBefore.width === frameAfter.width &&
+      frameBefore.height === frameAfter.height;
+    record({
+      tag: 'regress/click-no-nudge',
+      ok: dl < 1 && dt < 1 && Boolean(frameSame),
+      dl: +dl.toFixed(3),
+      dt: +dt.toFixed(3),
+      frameSame,
+      reason: dl >= 1 || dt >= 1 ? 'hole-jumped' : frameSame ? undefined : 'frame-changed',
+    });
+  }
+
+  // Cross threshold but almost no travel after rebase — still no stage rebuild nudge.
+  {
+    const hole = document.querySelector('.crop-hole');
+    const before = hole.getBoundingClientRect();
+    await pointerOnHole([[9, 0]]);
+    const after = hole.getBoundingClientRect();
+    const dl = Math.abs(after.left - before.left);
+    const dt = Math.abs(after.top - before.top);
+    record({
+      tag: 'regress/thresh-only-no-nudge',
+      ok: dl < 1.5 && dt < 1.5,
+      dl: +dl.toFixed(3),
+      dt: +dt.toFixed(3),
+      reason: dl >= 1.5 || dt >= 1.5 ? 'hole-jumped' : undefined,
+    });
+  }
+
+  // Size mode after heavy zoom-in: hole must stay on-stage while rotating (B.1 + A.1).
+  await resetSession();
+  setRotateMode('match');
+  await sleep(40);
+  await wheelZoom(0, 18);
+  await sleep(80);
+  setRotateMode('size');
+  await sleep(60);
+  {
+    const atBegin = holeWithinViewport();
+    record({
+      tag: 'regress/size-clamp/after-zoom',
+      ok: Boolean(atBegin.ok),
+      ...atBegin,
+      reason: atBegin.ok ? undefined : 'hole-offstage-after-zoom',
+    });
+  }
+  await setAngle(45, { liveSteps: 6 });
+  {
+    const at45 = holeWithinViewport();
+    const frame = readHoleFrame();
+    record({
+      tag: 'regress/size-clamp/rot45',
+      ok: Boolean(at45.ok) && isIntegerFrame(frame),
+      ...at45,
+      frame,
+      reason: !at45.ok
+        ? 'hole-offstage-at-45'
+        : isIntegerFrame(frame)
+          ? undefined
+          : 'frame-not-integer',
+    });
+  }
+  await setAngle(0, { liveSteps: 4 });
+  {
+    const at0 = holeWithinViewport();
+    probe('regress/size-clamp/back0');
+    record({
+      tag: 'regress/size-clamp/back0-onstage',
+      ok: Boolean(at0.ok),
+      ...at0,
+      reason: at0.ok ? undefined : 'hole-offstage-back0',
+    });
+  }
+
+  // Odd-height size preset must still land on integer frame top (no *.5).
+  await resetSession();
+  pickSizeTab();
+  await sleep(40);
+  pickListItem((t) => t.includes('公众号首图'));
+  await sleep(200);
+  {
+    const frame = readHoleFrame();
+    record({
+      tag: 'regress/odd-height-integer',
+      ok: isIntegerFrame(frame) && Boolean(frame && frame.height % 2 === 1),
+      frame,
+      reason: !frame
+        ? 'no-frame'
+        : !isIntegerFrame(frame)
+          ? 'frame-not-integer'
+          : frame.height % 2 !== 1
+            ? 'expected-odd-height-preset'
+            : undefined,
+    });
+  }
+  setRotateMode('size');
+  await sleep(40);
+  await setAngle(30, { liveSteps: 4 });
+  {
+    const frame = readHoleFrame();
+    const onstage = holeWithinViewport();
+    record({
+      tag: 'regress/odd-height-size-rot',
+      ok: isIntegerFrame(frame) && Boolean(onstage.ok),
+      frame,
+      ...onstage,
+      reason: !isIntegerFrame(frame)
+        ? 'frame-not-integer'
+        : onstage.ok
+          ? undefined
+          : 'hole-offstage',
+    });
   }
 
   return {

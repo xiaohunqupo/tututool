@@ -33,7 +33,9 @@ test.describe('crop / rotate matrix (A.1 + A.2)', () => {
 
     const result = (await page.evaluate(HARNESS)) as MatrixResult
 
-    expect(result.total, 'matrix should run probes').toBeGreaterThan(40)
+    // Includes solo/size/drag/chain/shape/flip + regression (integer frame, click
+    // nudge, size-mode stage clamp, odd-height frame).
+    expect(result.total, 'matrix should run probes').toBeGreaterThan(50)
     expect(
       result.failCount,
       result.failures.length

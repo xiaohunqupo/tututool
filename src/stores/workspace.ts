@@ -72,7 +72,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function setCropAngle(next: number) {
     const n = Number(next)
-    cropAngle.value = Number.isFinite(n) ? Math.min(180, Math.max(-180, n)) : 0
+    const v = Number.isFinite(n) ? Math.min(180, Math.max(-180, n)) : 0
+    if (cropAngle.value === v) return
+    cropAngle.value = v
   }
 
   function setCropRotateMode(next: CropRotateMode) {
@@ -85,19 +87,30 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     top?: boolean
     bottom?: boolean
   }) {
-    cropSnapEdges.value = {
-      left: Boolean(next.left),
-      right: Boolean(next.right),
-      top: Boolean(next.top),
-      bottom: Boolean(next.bottom),
+    const left = Boolean(next.left)
+    const right = Boolean(next.right)
+    const top = Boolean(next.top)
+    const bottom = Boolean(next.bottom)
+    const cur = cropSnapEdges.value
+    if (
+      cur.left === left &&
+      cur.right === right &&
+      cur.top === top &&
+      cur.bottom === bottom
+    ) {
+      return
     }
+    cropSnapEdges.value = { left, right, top, bottom }
   }
 
   function setCropImageZoom(next: number) {
-    cropImageZoom.value = Math.min(8, Math.max(0.05, next))
+    const v = Math.min(8, Math.max(0.05, next))
+    if (cropImageZoom.value === v) return
+    cropImageZoom.value = v
   }
 
   function setCropIsFree(next: boolean) {
+    if (cropIsFree.value === next) return
     cropIsFree.value = next
   }
 
@@ -109,6 +122,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function setCropFrame(frame: { left: number; top: number; width: number; height: number } | null) {
+    const cur = cropFrame.value
+    if (
+      cur === frame ||
+      (cur &&
+        frame &&
+        cur.left === frame.left &&
+        cur.top === frame.top &&
+        cur.width === frame.width &&
+        cur.height === frame.height)
+    ) {
+      return
+    }
     cropFrame.value = frame
   }
 
@@ -122,8 +147,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   function setCanvasSize(width: number, height: number) {
-    canvasWidth.value = Math.max(0, Math.round(width))
-    canvasHeight.value = Math.max(0, Math.round(height))
+    const w = Math.max(0, Math.round(width))
+    const h = Math.max(0, Math.round(height))
+    if (canvasWidth.value === w && canvasHeight.value === h) return
+    canvasWidth.value = w
+    canvasHeight.value = h
   }
 
   function setImage(info: ImageMeta, url: string | null) {
@@ -163,7 +191,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function updateMeta(partial: Partial<ImageMeta>) {
     if (!meta.value) return
-    meta.value = { ...meta.value, ...partial }
+    const cur = meta.value
+    let changed = false
+    for (const key of Object.keys(partial) as (keyof ImageMeta)[]) {
+      if (partial[key] !== undefined && cur[key] !== partial[key]) {
+        changed = true
+        break
+      }
+    }
+    if (!changed) return
+    meta.value = { ...cur, ...partial }
     // During crop, canvas size is owned by layoutCropStage (pasteboard ≥ selection).
     if (!cropping.value && (partial.width != null || partial.height != null)) {
       setCanvasSize(meta.value.width, meta.value.height)

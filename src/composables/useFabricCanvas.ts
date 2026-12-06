@@ -191,6 +191,18 @@ let cropHandleSnap: {
    * used to make the pinned side flicker to “unsnapped”).
    */
   pinSnap: { left: boolean; right: boolean; top: boolean; bottom: boolean }
+  /**
+   * Cached image AABB while the bitmap is frozen mid-handle-drag.
+   * Invalidated when cover-scale or pasteboard prepend moves the image.
+   */
+  imageBounds: {
+    left: number
+    top: number
+    width: number
+    height: number
+    right: number
+    bottom: number
+  } | null
 } | null = null
 
 /** Cover soft-snap latch while zooming out (cleared when zooming in). */
@@ -206,6 +218,11 @@ type StraightenSession = {
   baseScaleY: number
   pivotX: number
   pivotY: number
+  /**
+   * Pasteboard was pre-sized for the worst-case rotated AABB at gesture start.
+   * Live frames skip ensureCropPasteboardCoverage to avoid setDimensions flicker.
+   */
+  boardReserved: boolean
 }
 let straightenSession: StraightenSession | null = null
 
@@ -426,15 +443,29 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return { dataUrl, outW, outH }
   }
 
-  function syncCropFrameToWorkspace() {
+  /** Keep hole on integer doc px so CSS scale(zoom) stays locked to the Fabric bitmap. */
+  function quantizeSessionFrame() {
     const session = cropSession
     if (!session?.active) return
+    session.frameLeft = Math.round(session.frameLeft)
+    session.frameTop = Math.round(session.frameTop)
+    session.frameW = Math.max(1, Math.round(session.frameW))
+    session.frameH = Math.max(1, Math.round(session.frameH))
+  }
+
+  function syncCropFrameToWorkspace(opts?: { meta?: boolean }) {
+    const session = cropSession
+    if (!session?.active) return
+    quantizeSessionFrame()
     workspace.setCropFrame({
       left: session.frameLeft,
       top: session.frameTop,
       width: session.frameW,
       height: session.frameH,
     })
+    // Live handle/angle frames skip meta — AdjustPanel width/height inputs
+    // re-rendering every pointermove was a major hitch source.
+    if (opts?.meta === false) return
     workspace.updateMeta({ width: session.outputW, height: session.outputH })
     workspace.setCropIsFree(!session.sizeLocked)
   }
@@ -521,7 +552,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       left: cx,
       top: cy,
     })
-    const scale = minCenteredCoverScale(img, frameW, frameH) * 1.002
+    // Exact cover — a 1.002 pad fought soft-snap and left half-pixel seams under CSS scale.
+    const scale = minCenteredCoverScale(img, frameW, frameH)
     img.set({
       scaleX: signX * scale,
       scaleY: signY * scale,
@@ -637,6 +669,87 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       height = Math.min(height, MAX_PASTEBOARD_EDGE)
     }
     return { width, height }
+  }
+
+  /**
+   * Max crop-frame size in doc px so the hole stays on-stage at the current view
+   * zoom. Size-mode grows the frame with the image; without this cap a pre-zoomed
+   * bitmap makes the hole spill the viewport mid-gesture (zoom is frozen live).
+   */
+  function maxSizeModeFrameOnStage() {
+    const box = containerRef.value
+    const z = Math.max(workspace.zoom, 0.05)
+    if (!box) {
+      return { width: MAX_PASTEBOARD_EDGE, height: MAX_PASTEBOARD_EDGE }
+    }
+    const pad = 72
+    // Slightly looser than idle fit (0.75) so mid-drag doesn't over-shrink.
+    const fill = 0.9
+    const availW = Math.max(120, box.clientWidth - pad)
+    const availH = Math.max(120, box.clientHeight - pad)
+    return {
+      width: Math.max(8, Math.floor((availW * fill) / z)),
+      height: Math.max(8, Math.floor((availH * fill) / z)),
+    }
+  }
+
+  /**
+   * Size-mode: if the containing frame would exceed the stage, shrink the image
+   * uniformly and rewrite the frame about its center. Returns the scale factor
+   * applied to the current abs scale (1 = unchanged).
+   */
+  function fitSizeModeScaleToStage(
+    img: FabricImage,
+    session: NonNullable<typeof cropSession>,
+    absScaleX: number,
+    absScaleY: number,
+    angle: number,
+  ) {
+    const signX = absScaleX < 0 ? -1 : 1
+    const signY = absScaleY < 0 ? -1 : 1
+    let ax = Math.abs(absScaleX)
+    let ay = Math.abs(absScaleY)
+    const cx = session.frameLeft + session.frameW / 2
+    const cy = session.frameTop + session.frameH / 2
+    const aspect = session.sizeLocked ? session.aspect : null
+
+    img.set({
+      originX: 'center',
+      originY: 'center',
+      left: cx,
+      top: cy,
+      angle,
+      scaleX: signX * ax,
+      scaleY: signY * ay,
+    })
+    let sized = frameSizeContainingImage(img, aspect)
+    const maxF = maxSizeModeFrameOnStage()
+    const fit = Math.min(
+      1,
+      maxF.width / Math.max(1, sized.width),
+      maxF.height / Math.max(1, sized.height),
+    )
+    if (fit < 1 - 1e-9) {
+      ax *= fit
+      ay *= fit
+      img.set({
+        scaleX: signX * ax,
+        scaleY: signY * ay,
+        left: cx,
+        top: cy,
+        angle,
+      })
+      sized = frameSizeContainingImage(img, aspect)
+    }
+
+    session.frameW = sized.width
+    session.frameH = sized.height
+    session.frameLeft = Math.round(cx - sized.width / 2)
+    session.frameTop = Math.round(cy - sized.height / 2)
+    session.outputW = sized.width
+    session.outputH = sized.height
+    session.fixedOutput = false
+    return { scaleX: signX * ax, scaleY: signY * ay, fit }
   }
 
   /**
@@ -803,7 +916,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   /**
    * Hard cover clamp + edge soft-snap.
    * `start` must be the raw (unsnapped) bbox edge from the pointer pose.
+   *
+   * Subpixel AABB noise from Fabric getBoundingRect must not yank on the first
+   * pan frame after a flush cover seat (A.6.3 — no click-to-nudge).
    */
+  const COVER_FLUSH_EPS = 1.25
+
   function alignCropAxis(
     start: number,
     size: number,
@@ -839,27 +957,30 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     const acquire = cropSnapAcquire()
     const release = setHold ? cropSnapRelease() : acquire
+    // Correction toward flush — ignore cover-pad / subpixel noise.
+    const pullStart = distStart <= COVER_FLUSH_EPS ? 0 : distStart
+    const pullEnd = distEnd <= COVER_FLUSH_EPS ? 0 : -distEnd
 
     // Zoom-out with a pinned side: always keep that edge flush.
-    if (pinHeld && hold === 'start') return distStart
-    if (pinHeld && hold === 'end') return -distEnd
+    if (pinHeld && hold === 'start') return pullStart
+    if (pinHeld && hold === 'end') return pullEnd
 
     // Pan hysteresis: stay until raw gap exceeds release band.
     if (setHold && hold === 'start') {
-      if (distStart <= release) return distStart
+      if (distStart <= release) return pullStart
       setHold(null)
     } else if (setHold && hold === 'end') {
-      if (distEnd <= release) return -distEnd
+      if (distEnd <= release) return pullEnd
       setHold(null)
     }
 
     if (distStart <= acquire) {
       setHold?.('start')
-      return distStart
+      return pullStart
     }
     if (distEnd <= acquire) {
       setHold?.('end')
-      return -distEnd
+      return pullEnd
     }
     return 0
   }
@@ -1014,7 +1135,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       workspace.setCropSnapEdges({})
       return
     }
-    const b = imageSceneBounds(img)
+    const b = cropHandleSnap ? handleImageBounds(img) : imageSceneBounds(img)
     const tol = cropSnapAcquire()
     const handle = cropHandleSnap
     const pin = handle?.pinSnap
@@ -1090,6 +1211,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     pinHeld?: boolean
     /** Free-rotate: never snap / clamp / re-cover — keep selection-center pivot. */
     lockPivot?: boolean
+    /** Caller already reserved board (e.g. wheel zoom) — skip expand this frame. */
+    skipExpand?: boolean
   }): { pasteboardShift?: { dx: number; dy: number } } {
     const canvas = canvasRef.value
     const img = getMainImage()
@@ -1102,7 +1225,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       constrainCropImage(img, { scale, snap, live, pinHeld })
     }
     // Expanding pasteboard must not soft-snap or force cover-scale mid-pan.
-    const fit = expandPasteboardIfNeeded()
+    // Handle/pan: syncDocumentSize is hard-blocked; skip the bounds work too.
+    const fit =
+      opts?.skipExpand || cropHandleSnap || cropImagePan
+        ? { dx: 0, dy: 0, grown: false }
+        : expandPasteboardIfNeeded()
     syncCropImageZoom()
     if (opts?.lockPivot) workspace.setCropSnapEdges({})
     else syncCropSnapEdges()
@@ -1363,6 +1490,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       preserveObjectStacking: true,
       selection: false,
       backgroundColor: 'transparent',
+      // Keep CSS px == document px so crop chrome (scaled with the frame) aligns.
+      enableRetinaScaling: false,
       // Document canvas starts tiny; loadFromUrl sets real image size.
       width: 1,
       height: 1,
@@ -1436,8 +1565,135 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   function syncDocumentSize(width: number, height: number) {
     const canvas = canvasRef.value
     if (!canvas) return
-    canvas.setDimensions({ width, height })
-    workspace.setCanvasSize(width, height)
+    // Handle/pan freeze the on-screen pasteboard; resizing the Fabric buffer
+    // mid-gesture clears the bitmap and flashes even if we repaint immediately.
+    if (cropHandleSnap || cropImagePan) return
+    const w = Math.max(0, Math.round(width))
+    const h = Math.max(0, Math.round(height))
+    // Fabric setDimensions is expensive — skip when the board already matches.
+    if (canvas.getWidth() === w && canvas.getHeight() === h) {
+      workspace.setCanvasSize(w, h)
+      return
+    }
+    // setDimensions clears the bitmap; paint immediately so Vue's scaler resize
+    // never shows a blank frame (the main source of drag/rotate flicker).
+    canvas.setDimensions({ width: w, height: h })
+    canvas.requestRenderAll()
+    workspace.setCanvasSize(w, h)
+  }
+
+  /**
+   * Grow the pasteboard symmetrically around the crop hole to at least
+   * `halfW`×`halfH` from the hole center (also covering the stage viewport).
+   * Used to pre-size before live gestures so mid-drag never hits setDimensions.
+   */
+  function reservePasteboardHalfExtents(halfW: number, halfH: number): {
+    dx: number
+    dy: number
+    grown: boolean
+  } {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return { dx: 0, dy: 0, grown: false }
+
+    const view = viewportDocRectAroundHole(session)
+    const cx = session.frameLeft + session.frameW / 2
+    const cy = session.frameTop + session.frameH / 2
+    let needHalfW = Math.max(40, halfW)
+    let needHalfH = Math.max(40, halfH)
+    if (view) {
+      needHalfW = Math.max(needHalfW, cx - view.left, view.left + view.width - cx)
+      needHalfH = Math.max(needHalfH, cy - view.top, view.top + view.height - cy)
+    }
+    // Keep existing board (never shrink) and room already past the hole.
+    const curW = canvas.getWidth()
+    const curH = canvas.getHeight()
+    needHalfW = Math.max(needHalfW, cx, curW - cx)
+    needHalfH = Math.max(needHalfH, cy, curH - cy)
+
+    const newW = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curW, Math.ceil(needHalfW * 2)))
+    const newH = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curH, Math.ceil(needHalfH * 2)))
+    // Integer hole origin — `newW/2 - cx` with odd frameH yields *.5 and breaks CSS lock.
+    const nextLeft = Math.round((newW - session.frameW) / 2)
+    const nextTop = Math.round((newH - session.frameH) / 2)
+    const dx = nextLeft - session.frameLeft
+    const dy = nextTop - session.frameTop
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && newW === curW && newH === curH) {
+      return { dx: 0, dy: 0, grown: false }
+    }
+    if (dx || dy) {
+      img.set({
+        left: (img.left || 0) + dx,
+        top: (img.top || 0) + dy,
+      })
+      session.frameLeft = nextLeft
+      session.frameTop = nextTop
+    }
+    if (newW !== curW || newH !== curH) syncDocumentSize(newW, newH)
+    syncCropFrameToWorkspace()
+    return {
+      dx,
+      dy,
+      grown: true,
+    }
+  }
+
+  /**
+   * Worst-case half-extent of a scaled image AABB over all angles (circumcircle).
+   * Match mode may grow scale with angle — pass an elevated `absScale`.
+   */
+  function rotatedImageHalfExtent(img: FabricImage, absScale: number) {
+    const { width: iw, height: ih } = imageSourceSize(img)
+    const s = Math.max(absScale, 1e-6)
+    return 0.5 * Math.hypot(iw * s, ih * s)
+  }
+
+  /** Pre-size pasteboard for a straighten gesture so live frames avoid resize. */
+  function preallocateStraightenPasteboard(mode: StraightenSession['mode']) {
+    const img = getMainImage()
+    const session = cropSession
+    if (!img || !session?.active) return { dx: 0, dy: 0, grown: false }
+
+    const baseS = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
+    const { width: iw, height: ih } = imageSourceSize(img)
+    let absScale = baseS
+    if (mode === 'match') {
+      // Cover grows with angle; bound by frame diagonal / shortest source side.
+      const frameDiag = Math.hypot(session.frameW, session.frameH)
+      const minSide = Math.min(iw, ih)
+      absScale = Math.max(baseS, (frameDiag / Math.max(minSide, 1e-6)) * 1.08)
+    }
+    // free / internal / size: scale fixed or shrinks; circumcircle of baseS is enough.
+    const imgHalf = rotatedImageHalfExtent(img, absScale)
+    const frameHalf =
+      mode === 'size'
+        ? imgHalf + 8
+        : 0.5 * Math.max(session.frameW, session.frameH)
+    // Tight pad — oversized boards make every requestRenderAll hitch.
+    const half = Math.max(imgHalf, frameHalf) + 24
+    return reservePasteboardHalfExtents(half, half)
+  }
+
+  /**
+   * Pre-size pasteboard before handle drag: image ∪ viewport plus room to
+   * expand the hole. Mid-drag NEVER resizes the canvas (flicker), so the pad
+   * must absorb typical outward drags until commit.
+   */
+  function preallocateHandlePasteboard() {
+    const img = getMainImage()
+    const session = cropSession
+    if (!img || !session?.active) return { dx: 0, dy: 0, grown: false }
+    const b = imageSceneBounds(img)
+    const cx = session.frameLeft + session.frameW / 2
+    const cy = session.frameTop + session.frameH / 2
+    const pad = Math.min(
+      720,
+      Math.max(280, Math.max(session.frameW, session.frameH) * 0.55),
+    )
+    const halfW = Math.max(cx - b.left, b.right - cx, session.frameW / 2) + pad
+    const halfH = Math.max(cy - b.top, b.bottom - cy, session.frameH / 2) + pad
+    return reservePasteboardHalfExtents(halfW, halfH)
   }
 
   /**
@@ -1465,8 +1721,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const top = box.top + dy
     const needW = Math.ceil(left + box.width + margin)
     const needH = Math.ceil(top + box.height + margin)
-    const newW = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curW + dx, needW))
-    const newH = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curH + dy, needH))
+    // Chunk growth so rare mid-gesture resizes don't thrash every few pixels.
+    const chunk = 256
+    let newW = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curW + dx, needW))
+    let newH = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curH + dy, needH))
+    if (newW > curW) newW = Math.min(MAX_PASTEBOARD_EDGE, Math.ceil(newW / chunk) * chunk)
+    if (newH > curH) newH = Math.min(MAX_PASTEBOARD_EDGE, Math.ceil(newH / chunk) * chunk)
     if (dx === 0 && dy === 0 && newW === curW && newH === curH) {
       return { dx: 0, dy: 0, grown: false }
     }
@@ -1495,7 +1755,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       const img = getMainImage()
       const session = cropSession
       if (!img || !session?.active) return { dx: 0, dy: 0, grown: false }
-      const b = imageSceneBounds(img)
+      const b = cropHandleSnap ? handleImageBounds(img) : imageSceneBounds(img)
       let left = b.left
       let top = b.top
       let right = b.right
@@ -1581,8 +1841,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       const halfH = Math.max(margin, cy - top, bottom - cy, cy, curH - cy)
       const newW = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curW, Math.ceil(halfW * 2)))
       const newH = Math.min(MAX_PASTEBOARD_EDGE, Math.max(curH, Math.ceil(halfH * 2)))
-      const dx = newW / 2 - cx
-      const dy = newH / 2 - cy
+      // Keep hole on integer doc px (odd frameH + even board must not land on *.5).
+      const nextLeft = Math.round((newW - session.frameW) / 2)
+      const nextTop = Math.round((newH - session.frameH) / 2)
+      const dx = nextLeft - session.frameLeft
+      const dy = nextTop - session.frameTop
 
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && newW === curW && newH === curH) {
         break
@@ -1593,8 +1856,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           left: (img.left || 0) + dx,
           top: (img.top || 0) + dy,
         })
-        session.frameLeft += dx
-        session.frameTop += dy
+        session.frameLeft = nextLeft
+        session.frameTop = nextTop
         totalDx += dx
         totalDy += dy
       }
@@ -1895,13 +2158,32 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       const c = img.getCenterPoint()
       img.set({ originX: 'center', originY: 'center', left: c.x, top: c.y })
     }
-    // Live selection center — pasteboard may recenter during the gesture.
+    // Size mode: if the image was zoomed in, shrink it first so the containing
+    // frame (and later rotated growth) can stay on-stage at the frozen view zoom.
+    if (mode === 'size') {
+      fitSizeModeScaleToStage(
+        img,
+        session,
+        img.scaleX || 1,
+        img.scaleY || 1,
+        img.angle || 0,
+      )
+      syncCropFrameToWorkspace({ meta: false })
+    }
+    // Reserve worst-case board BEFORE capturing base pose so live frames never
+    // setDimensions (that clear+resize is what made the stage flicker).
+    const reserved = preallocateStraightenPasteboard(mode)
+    // Live selection center — pasteboard may have recentered during reserve.
     const pivotX = session.frameLeft + session.frameW / 2
     const pivotY = session.frameTop + session.frameH / 2
-    if (mode === 'match' || mode === 'internal') {
-      // Match/internal require image center == crop center for stable scale math.
+    if (mode === 'match' || mode === 'internal' || mode === 'size') {
+      // Match/internal/size keep image center on the crop center for stable math.
       img.set({ left: pivotX, top: pivotY })
     }
+    // objectCaching only helps when the bitmap transform is stable. Match/internal
+    // (and size) change angle±scale every slider tick — rebuilding the cache each
+    // frame is slower than drawing the image directly onto the pasteboard.
+    img.set({ objectCaching: mode === 'free' })
     straightenSession = {
       mode,
       baseAngle: img.angle || 0,
@@ -1911,15 +2193,23 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       baseScaleY: img.scaleY || 1,
       pivotX,
       pivotY,
+      boardReserved: true,
     }
+    if (reserved.grown) canvasRef.value?.requestRenderAll()
   }
 
   function endCropStraighten(opts?: { history?: boolean }) {
     straightenSession = null
+    const img = getMainImage()
+    // Restore crop default (enableCropImage uses objectCaching:false for crisp idle).
+    if (img) img.set({ objectCaching: false })
     // Last live frame already applied the committed angle/scale.
     syncCropImageZoom()
     syncCropFrameToWorkspace()
     ensureCropPasteboardCoverage()
+    // B.2: re-latch snap pins from the final pose (skipped mid-drag for perf).
+    latchEdgeHoldsFromPose()
+    syncCropSnapEdges()
     // Pasteboard may have grown with angle; recenter so the hole stays stage-centered (A.1).
     fitViewToStage()
     workspace.markDirty()
@@ -1950,7 +2240,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         top: pivotY,
         angle: nextAngle,
       })
-      const target = minCenteredCoverScale(img, session.frameW, session.frameH) * 1.002
+      const target = minCenteredCoverScale(img, session.frameW, session.frameH)
       img.set({
         scaleX: signX * target,
         scaleY: signY * target,
@@ -1978,44 +2268,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         top: pivotY,
       })
     } else if (mode === 'size') {
-      // Image scale fixed; expand crop so the rotated image stays fully inside.
+      // Expand crop to contain the rotated image. Base scale is the gesture-start
+      // scale (B.1); if the hole would spill the stage at the frozen view zoom,
+      // shrink the image for this angle only (base is restored when it fits again).
       const baseSx = gesture?.baseScaleX ?? img.scaleX ?? 1
       const baseSy = gesture?.baseScaleY ?? img.scaleY ?? 1
-      if (img.originX !== 'center' || img.originY !== 'center') {
-        const c = img.getCenterPoint()
-        img.set({ originX: 'center', originY: 'center', left: c.x, top: c.y })
-      }
-      const cx = img.left || pivotX
-      const cy = img.top || pivotY
-      img.set({
-        angle: nextAngle,
-        scaleX: baseSx,
-        scaleY: baseSy,
-        left: cx,
-        top: cy,
-      })
-      const sized = frameSizeContainingImage(
-        img,
-        session.sizeLocked ? session.aspect : null,
-      )
-      session.frameW = sized.width
-      session.frameH = sized.height
-      session.outputW = sized.width
-      session.outputH = sized.height
-      session.fixedOutput = false
-      layoutCropStage({
-        preserveImage: true,
-        lockPivot: true,
-        constrain: { scale: false, snap: false },
-      })
-      img.set({
-        left: session.frameLeft + session.frameW / 2,
-        top: session.frameTop + session.frameH / 2,
-        scaleX: baseSx,
-        scaleY: baseSy,
-        angle: nextAngle,
-      })
-      syncCropFrameToWorkspace()
+      fitSizeModeScaleToStage(img, session, baseSx, baseSy, nextAngle)
+      syncCropFrameToWorkspace(gesture ? { meta: false } : undefined)
     } else {
       // Free: rotate about the crop center only — no cover/contain auto-scale
       // (match / internal / size own those behaviors).
@@ -2034,22 +2293,31 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
 
     workspace.setCropAngle(nextAngle)
-    // Grow pasteboard symmetrically around the hole (A.1 + A.2) every live frame
-    // so free-rotate / match preview never leaves the crop frame off-center.
-    const fit = ensureCropPasteboardCoverage()
-    if (straightenSession && (fit.dx || fit.dy)) {
-      straightenSession.baseLeft += fit.dx
-      straightenSession.baseTop += fit.dy
-      straightenSession.pivotX += fit.dx
-      straightenSession.pivotY += fit.dy
+    // Live gesture with pre-reserved board: skip ensure (avoids setDimensions
+    // flicker). One-shot / fallback still covers A.2.2.
+    let fit = { dx: 0, dy: 0, grown: false }
+    if (!straightenSession?.boardReserved) {
+      fit = ensureCropPasteboardCoverage()
+      if (straightenSession && (fit.dx || fit.dy)) {
+        straightenSession.baseLeft += fit.dx
+        straightenSession.baseTop += fit.dy
+        straightenSession.pivotX += fit.dx
+        straightenSession.pivotY += fit.dy
+      }
     }
     const canvas = canvasRef.value
-    syncCropImageZoom()
-    syncCropFrameToWorkspace()
-    // Drop stale holds, then re-latch from the new pose. Flip keeps AABB flush
-    // sides; match/internal cover re-seats edges — both must keep snap highlights.
-    latchEdgeHoldsFromPose()
-    syncCropSnapEdges()
+    // Match mode scale changes every degree — defer zoom readout to gesture end.
+    if (!straightenSession) syncCropImageZoom()
+    // Size mode already synced above; other modes only when board moved.
+    // Live gestures skip panel meta (endCropStraighten writes it once).
+    if (mode !== 'size' && (fit.dx || fit.dy)) {
+      syncCropFrameToWorkspace(straightenSession ? { meta: false } : undefined)
+    }
+    // Mid-gesture: skip latch/snap chrome — endCropStraighten does B.2 once.
+    if (!straightenSession) {
+      latchEdgeHoldsFromPose()
+      syncCropSnapEdges()
+    }
     canvas?.requestRenderAll()
   }
 
@@ -2106,10 +2374,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       if (owned) {
         endCropStraighten({ history: opts?.history !== false })
       } else if (opts?.history !== false) {
+        // Caller asked to commit while a gesture is open (unusual) — close it.
         endCropStraighten({ history: true })
-      } else {
-        workspace.markDirty()
       }
+      // Live slider frames (history:false + open gesture): no markDirty / no
+      // endCropStraighten — those were waking nav toDataURL + history thrash.
       return
     }
 
@@ -2343,6 +2612,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const img = getMainImage()
     const session = cropSession
     if (!img || !session?.active) return
+    // Do NOT preallocate here — hole pointerdown fires on every click and a
+    // reserve would shift the pasteboard before the user actually pans.
+    if (img) img.set({ objectCaching: true })
     // Keep cropEdgeHold so a flush side from a prior snap still pins on wheel.
     const cx = session.frameLeft + session.frameW / 2
     const cy = session.frameTop + session.frameH / 2
@@ -2369,6 +2641,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   function endCropImagePan() {
     cropImagePan = null
+    const img = getMainImage()
+    if (img) img.set({ objectCaching: false })
   }
 
   function clearCropEdgeHold() {
@@ -2383,9 +2657,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function beginCropHandleSnap(anchor: string): { dx: number; dy: number } {
-    // Unclip the full bitmap before the gesture; otherwise the right/bottom
-    // (etc.) only "appears" as the handle grows the Fabric canvas.
-    const fit = growPasteboardToImage()
+    // Pre-size generously so mid-drag hole growth rarely hits setDimensions
+    // (resize-clear flicker). Still covers image ∪ viewport (A.2.2).
+    const fit = preallocateHandlePasteboard()
     if (fit.grown) {
       syncCropFrameToWorkspace()
       canvasRef.value?.requestRenderAll()
@@ -2443,6 +2717,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       }
     }
     clearCropEdgeHold()
+    if (img) img.set({ objectCaching: true })
     cropHandleSnap = {
       edgeX,
       edgeY,
@@ -2450,13 +2725,29 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       prevY,
       anchor,
       pinSnap,
+      imageBounds: null,
     }
     syncCropSnapEdges()
     return { dx: fit.dx, dy: fit.dy }
   }
 
+  /** Image AABB during handle drag — reuse while the bitmap pose is frozen. */
+  function handleImageBounds(img: FabricImage) {
+    const snap = cropHandleSnap
+    if (snap?.imageBounds) return snap.imageBounds
+    const b = imageSceneBounds(img)
+    if (snap) snap.imageBounds = b
+    return b
+  }
+
+  function invalidateHandleImageBounds() {
+    if (cropHandleSnap) cropHandleSnap.imageBounds = null
+  }
+
   function endCropHandleSnap() {
     cropHandleSnap = null
+    const img = getMainImage()
+    if (img) img.set({ objectCaching: false })
     syncCropSnapEdges()
   }
 
@@ -2519,6 +2810,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       prevAbs,
       proposed,
     )
+    // Reserve board for this zoom (plus headroom for a few more wheel ticks)
+    // BEFORE scaling, then skip expand in afterCrop — one resize beats N flashes.
+    if (target > prevAbs + 1e-6) {
+      const reserveScale = Math.min(8, target * 1.4)
+      const half = rotatedImageHalfExtent(img, reserveScale) + 32
+      reservePasteboardHalfExtents(half, half)
+    }
+    img.set({ objectCaching: true })
     applyCropImageScaleAbs(img, session, target)
     // scale:false — cover floor would undo under-cover zoom (A.6.2).
     afterCropImageTransform({
@@ -2526,6 +2825,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       snap: true,
       live: true,
       pinHeld: edged,
+      skipExpand: true,
     })
   }
 
@@ -2574,28 +2874,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     let left = pinned.left
     let top = pinned.top
 
-    // Grow pasteboard when the hole would hit the frozen board edge (not aspect).
-    // Extending past the image is intentional (commit cover-scales up).
-    const shift = growPasteboardToFit({ left, top, width: w, height: h })
-    if (shift.dx || shift.dy) {
-      left += shift.dx
-      top += shift.dy
-      pinRight += shift.dx
-      pinBottom += shift.dy
-      pinOrigin = {
-        left: pinOrigin.left + shift.dx,
-        top: pinOrigin.top + shift.dy,
-        width: pinOrigin.width,
-        height: pinOrigin.height,
-      }
-    }
+    // Mid-handle: never grow the Fabric canvas (setDimensions flashes). Board
+    // was preallocated in beginCropHandleSnap; clamp to current edges instead.
 
     // Snap against the *raw* pointer box first (pin edge unchanged).
+    // sync:false — one workspace write after clamp/cover below.
     session.frameLeft = left
     session.frameTop = top
     session.frameW = w
     session.frameH = h
-    snapFrameEdgesToImage(anchor, pinOrigin, aspect, true)
+    snapFrameEdgesToImage(anchor, pinOrigin, aspect, true, false)
 
     left = session.frameLeft
     top = session.frameTop
@@ -2656,16 +2944,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       session.fixedOutput = false
     }
 
-    syncCropFrameToWorkspace()
-    syncCropSnapEdges()
     // When the hole outgrows the bitmap, scale the image UP about the pinned
     // edge so the selection doesn't go blank mid-drag. Never scale down here —
     // shrinking below the image must keep the frozen pose (fine-tune).
     const img = getMainImage()
     let didScale = false
-    let boardDx = shift.dx
-    let boardDy = shift.dy
-    let boardGrown = shift.grown
     if (img) {
       const pivotX = anchor.includes('e')
         ? session.frameLeft
@@ -2678,15 +2961,29 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           ? session.frameTop + session.frameH
           : session.frameTop + session.frameH / 2
       const cur = Math.max(Math.abs(img.scaleX || 1), Math.abs(img.scaleY || 1))
-      const needed = minCoverScaleAboutPivot(
-        img,
-        pivotX,
-        pivotY,
-        session.frameLeft,
-        session.frameTop,
-        session.frameW,
-        session.frameH,
-      )
+      // Cheap reject: hole still inside cached AABB ⇒ cover floor cannot rise
+      // for axis-aligned / 90° poses; for other angles still run OBB only when
+      // the hole sticks out of or reaches the AABB (necessary for under-cover).
+      const b = handleImageBounds(img)
+      const holeInsideAabb =
+        session.frameLeft >= b.left - 0.5 &&
+        session.frameTop >= b.top - 0.5 &&
+        session.frameLeft + session.frameW <= b.right + 0.5 &&
+        session.frameTop + session.frameH <= b.bottom + 0.5
+      const ang = Math.abs(img.angle || 0) % 90
+      const nearOrtho = ang < 0.5 || ang > 89.5
+      let needed = cur
+      if (!holeInsideAabb || !nearOrtho) {
+        needed = minCoverScaleAboutPivot(
+          img,
+          pivotX,
+          pivotY,
+          session.frameLeft,
+          session.frameTop,
+          session.frameW,
+          session.frameH,
+        )
+      }
       if (needed > cur + 1e-6) {
         const sx = img.scaleX || 1
         const sy = img.scaleY || 1
@@ -2703,48 +3000,41 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         })
         img.setCoords()
         didScale = true
+        invalidateHandleImageBounds()
+        syncCropImageZoom()
       }
-      // Always keep pasteboard ⊇ image (not only after cover-scale). Otherwise a
-      // larger-than-board bitmap stays Fabric-clipped and "grows into view" as
-      // the user drags a handle — the image must stay complete in the dimmed area.
-      const imgShift = growPasteboardToImage()
-      boardDx += imgShift.dx
-      boardDy += imgShift.dy
-      boardGrown = boardGrown || imgShift.grown
-      if (imgShift.dx || imgShift.dy) syncCropFrameToWorkspace()
-      syncCropImageZoom()
     }
-    // Skip redraw while the image is frozen; only paint when scale/board changed.
-    if (didScale || boardGrown) canvas.requestRenderAll()
+    // Hole overlay only — panel meta commits on pointer-up.
+    syncCropFrameToWorkspace({ meta: false })
+    syncCropSnapEdges()
+    // Image pose frozen unless cover-scaled; CSS hole does not need Fabric paint.
+    if (didScale) canvas.requestRenderAll()
     const holdX = cropHandleSnap?.edgeX ?? null
     const holdY = cropHandleSnap?.edgeY ?? null
     const held = holdX != null || holdY != null
     const acquired =
       (holdX != null && prevHoldX == null) || (holdY != null && prevHoldY == null)
-    return {
-      held,
-      acquired,
-      pasteboardShift:
-        boardDx || boardDy ? { dx: boardDx, dy: boardDy } : undefined,
-    }
+    return { held, acquired }
   }
 
   /**
    * Pull dragged frame edges onto nearby image edges.
    * `live`: acquire/release hysteresis vs raw pointer frame (avnac-style).
+   * `sync`: write session → workspace (false while caller batches one sync).
    */
   function snapFrameEdgesToImage(
     anchor: string,
     origin: { left: number; top: number; width: number; height: number },
     aspect: number | null = null,
     live = false,
+    sync = true,
   ) {
     const img = getMainImage()
     const session = cropSession
     if (!img || !session?.active) return
     const acquire = cropSnapAcquire()
     const release = live ? cropSnapRelease() : acquire
-    const b = imageSceneBounds(img)
+    const b = live ? handleImageBounds(img) : imageSceneBounds(img)
     let { frameLeft: left, frameTop: top, frameW: w, frameH: h } = session
     const pinRight = origin.left + origin.width
     const pinBottom = origin.top + origin.height
@@ -2862,7 +3152,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       session.outputW = w
       session.outputH = h
     }
-    syncCropFrameToWorkspace()
+    if (sync) syncCropFrameToWorkspace()
   }
 
   function setCropFrameBox(

@@ -479,6 +479,8 @@ let angleSliding = false
 function applyLiveAngle(raw: number) {
   const snapped = snapAngleToMarks(raw)
   const next = Math.max(-180, Math.min(180, Math.round(snapped)))
+  // Skip duplicate degrees while sliding — each setAngle forces a Fabric paint.
+  if (angleSliding && angle.value === next) return
   angle.value = next
   if (!api?.isCropping()) return
   if (!angleSliding) {
@@ -515,10 +517,31 @@ function onAngleRailPointerDown(e: PointerEvent) {
   el.setPointerCapture(e.pointerId)
   applyLiveAngle(angleFromClientX(e.clientX))
 
+  let moveRaf = 0
+  let pendingX: number | null = null
+
+  const flushMove = () => {
+    moveRaf = 0
+    if (pendingX == null) return
+    const x = pendingX
+    pendingX = null
+    applyLiveAngle(angleFromClientX(x))
+  }
+
   const onMove = (ev: PointerEvent) => {
-    applyLiveAngle(angleFromClientX(ev.clientX))
+    pendingX = ev.clientX
+    if (moveRaf) return
+    moveRaf = requestAnimationFrame(flushMove)
   }
   const onUp = () => {
+    if (moveRaf) {
+      cancelAnimationFrame(moveRaf)
+      moveRaf = 0
+    }
+    if (pendingX != null) {
+      applyLiveAngle(angleFromClientX(pendingX))
+      pendingX = null
+    }
     el.releasePointerCapture(e.pointerId)
     el.removeEventListener('pointermove', onMove)
     el.removeEventListener('pointerup', onUp)

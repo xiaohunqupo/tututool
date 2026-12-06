@@ -17,6 +17,8 @@ const panLast = ref({ x: 0, y: 0 })
 const showNavigator = ref(false)
 const navThumb = ref('')
 const navView = ref({ x: 0, y: 0, w: 1, h: 1 })
+/** Reactive viewport client box so crop scaler absolute-center tracks resize. */
+const viewportClient = ref({ width: 0, height: 0 })
 
 const cropDrag = ref<{
   mode: 'move' | HandleDir
@@ -25,10 +27,14 @@ const cropDrag = ref<{
   origin: { left: number; top: number; width: number; height: number }
   /** Pasteboard origin in viewport px; scaler screen pos = this + frameEdges. */
   pasteboardScreen: { left: number; top: number }
+  /** Frozen scaler CSS size (px) so mid-drag board sync cannot resize the layer. */
+  pasteboardScreenSize: { width: number; height: number }
   /** False until the pointer actually moves — click must not freeze/commit. */
   moved: boolean
   /** True after a handle-edge snap acquire; cleared when that snap releases. */
   snapLatched: boolean
+  /** Max screen-px travel after pan threshold (rebased); skip stage rebuild if tiny. */
+  travelSq: number
 } | null>(null)
 
 const hasDocument = computed(() => workspace.canvasWidth > 0 && workspace.canvasHeight > 0)
@@ -70,7 +76,10 @@ const scalerStyle = computed(() => {
   // frame was clipped because `transform` makes overflow:visible compute like auto.
   let w: number
   let h: number
-  if (workspace.cropping) {
+  if (freezingPasteboard && drag) {
+    w = drag.pasteboardScreenSize.width
+    h = drag.pasteboardScreenSize.height
+  } else if (workspace.cropping) {
     const board = screenEdges(0, 0, workspace.canvasWidth, workspace.canvasHeight, z)
     w = Math.max(1, board.width)
     h = Math.max(1, board.height)
@@ -93,10 +102,12 @@ const scalerStyle = computed(() => {
     return style
   }
 
-  // Center without transform — transform on the scaler clips pasteboard overflow.
+  // Same absolute center math as handle freeze (viewportClient keeps it live).
+  void viewportClient.value
+  const center = centeredPasteboardScreen()
   style.position = 'absolute'
-  style.left = `calc(50% - ${w / 2}px)`
-  style.top = `calc(50% - ${h / 2}px)`
+  style.left = `${center.left}px`
+  style.top = `${center.top}px`
   style.transform = 'none'
   return style
 })
@@ -127,25 +138,65 @@ const checkerStyle = computed(() => {
   }
 })
 
+/**
+ * Crop chrome lives in a layer that uses the SAME doc-px box + scale(zoom) as
+ * `.canvas-frame`. Hole/dim use raw pasteboard coordinates (not pre-rounded
+ * screen edges) so they stay pixel-locked to the Fabric image.
+ */
+const cropChromeStyle = computed(() => {
+  if (!workspace.cropping || !hasDocument.value) return null
+  return frameStyle.value
+})
+
 const cropHoleStyle = computed(() => {
   const frame = workspace.cropFrame
   if (!workspace.cropping || !frame) return null
-  const z = workspace.zoom
-  const edges = screenEdges(frame.left, frame.top, frame.width, frame.height, z)
   const style: Record<string, string> = {
-    left: `${edges.left}px`,
-    top: `${edges.top}px`,
-    width: `${Math.max(1, edges.width)}px`,
-    height: `${Math.max(1, edges.height)}px`,
+    left: `${frame.left}px`,
+    top: `${frame.top}px`,
+    width: `${Math.max(1, frame.width)}px`,
+    height: `${Math.max(1, frame.height)}px`,
   }
   if (workspace.cropShape === 'ellipse') {
     style.borderRadius = '50%'
   } else if (workspace.cropShape === 'roundRect') {
-    const r =
-      Math.min(workspace.cropCornerRadius, frame.width / 2, frame.height / 2) * z
+    const r = Math.min(workspace.cropCornerRadius, frame.width / 2, frame.height / 2)
     style.borderRadius = `${Math.max(0, r)}px`
   }
   return style
+})
+
+/** Solid 4-bar dim in document px (no 9999px shadow). */
+const cropDimBars = computed(() => {
+  const frame = workspace.cropFrame
+  if (!workspace.cropping || !frame) return null
+  const bw = Math.max(1, workspace.canvasWidth)
+  const bh = Math.max(1, workspace.canvasHeight)
+  const l = frame.left
+  const t = frame.top
+  const r = frame.left + frame.width
+  const b = frame.top + frame.height
+  return {
+    top: { left: '0px', top: '0px', width: `${bw}px`, height: `${Math.max(0, t)}px` },
+    bottom: {
+      left: '0px',
+      top: `${Math.min(bh, Math.max(0, b))}px`,
+      width: `${bw}px`,
+      height: `${Math.max(0, bh - b)}px`,
+    },
+    left: {
+      left: '0px',
+      top: `${Math.max(0, t)}px`,
+      width: `${Math.max(0, l)}px`,
+      height: `${Math.max(0, b - t)}px`,
+    },
+    right: {
+      left: `${Math.min(bw, Math.max(0, r))}px`,
+      top: `${Math.max(0, t)}px`,
+      width: `${Math.max(0, bw - r)}px`,
+      height: `${Math.max(0, b - t)}px`,
+    },
+  }
 })
 
 const cropSizeLabel = computed(() => {
@@ -233,6 +284,9 @@ function refreshNavThumb() {
     navThumb.value = ''
     return
   }
+  // Crop pasteboard is often multi‑megapixel (straighten prealloc). Snapshotting it
+  // on every canvasWidth change is a main-thread freeze — navigator is hidden anyway.
+  if (workspace.cropping) return
   try {
     const canvas = api?.canvas.value
     if (canvas) {
@@ -287,6 +341,7 @@ watch(
 watch(
   () => [workspace.objectUrl, workspace.canvasWidth, workspace.canvasHeight, workspace.dirty],
   () => {
+    if (workspace.cropping) return
     nextTick(() => {
       refreshNavThumb()
       syncNavigator()
@@ -379,22 +434,55 @@ function onViewportScroll() {
   syncNavigator()
 }
 
-/** Match idle scalerStyle (`calc(50% - w/2)`) using post-grow canvas size. */
-function centeredPasteboardScreen(): { left: number; top: number } {
+function syncViewportClient() {
   const vp = viewportRef.value
-  if (!vp) return { left: 0, top: 0 }
+  if (!vp) return
+  const w = vp.clientWidth
+  const h = vp.clientHeight
+  if (viewportClient.value.width === w && viewportClient.value.height === h) return
+  viewportClient.value = { width: w, height: h }
+}
+
+/** Match idle/freeze scaler origin from the same rounded center (no calc drift). */
+function centeredPasteboardScreen(): { left: number; top: number } {
   const board = screenEdges(0, 0, workspace.canvasWidth, workspace.canvasHeight, workspace.zoom)
+  const vw = viewportClient.value.width || viewportRef.value?.clientWidth || 0
+  const vh = viewportClient.value.height || viewportRef.value?.clientHeight || 0
   return {
-    left: Math.round((vp.clientWidth - board.width) / 2),
-    top: Math.round((vp.clientHeight - board.height) / 2),
+    left: Math.round((vw - board.width) / 2),
+    top: Math.round((vh - board.height) / 2),
   }
 }
+
+/**
+ * Freeze at the scaler's live screen box so a same-turn board grow / stale
+ * absolute center cannot jump the hole on first pointer move.
+ */
+function capturePasteboardScreen(): { left: number; top: number } {
+  syncViewportClient()
+  const scaler = scalerRef.value
+  const vp = viewportRef.value
+  if (!scaler || !vp) return centeredPasteboardScreen()
+  const sr = scaler.getBoundingClientRect()
+  const vr = vp.getBoundingClientRect()
+  return {
+    left: sr.left - vr.left - vp.clientLeft,
+    top: sr.top - vr.top - vp.clientTop,
+  }
+}
+
+/** Ignore click jitter / accidental moves (were soft-snapping the image). */
+const CROP_DRAG_THRESHOLD_PX = 8
+/** After threshold, require real travel before pasteboard rebuild + fitView (A.6.3). */
+const CROP_PAN_COMMIT_PX = 3
 
 function stopCropDrag() {
   const drag = cropDrag.value
   const wasHandle = Boolean(drag && drag.mode !== 'move')
   const wasMove = drag?.mode === 'move'
   const handleMoved = Boolean(wasHandle && drag?.moved)
+  const panMoved = Boolean(wasMove && drag?.moved)
+  const panTravelSq = wasMove && drag ? drag.travelSq : 0
   const anchor = wasHandle && drag ? drag.mode : undefined
   cropDrag.value = null
   window.removeEventListener('pointermove', onCropDragMove)
@@ -404,28 +492,61 @@ function stopCropDrag() {
     // Click with no drag: nothing to tear down (snap begins on first move only).
     if (handleMoved) api?.commitCropFrameBox(anchor)
   } else if (wasMove) {
-    api?.endCropImagePan()
-    api?.snapCropImageToFrame()
+    // Pan session only starts after threshold; end only if it began.
+    if (panMoved) {
+      api?.endCropImagePan()
+      // Threshold-only "pans" must not fitView/relayout — that nudges hole+image.
+      if (panTravelSq >= CROP_PAN_COMMIT_PX * CROP_PAN_COMMIT_PX) {
+        api?.snapCropImageToFrame()
+      }
+    }
   }
 }
 
 function onCropDragMove(e: PointerEvent) {
+  applyCropDragMove(e)
+}
+
+function applyCropDragMove(e: PointerEvent) {
   const drag = cropDrag.value
   const origin = drag?.origin
   if (!drag || !origin) return
 
   const z = Math.max(workspace.zoom, 0.0001)
+  const slopX = e.clientX - drag.startX
+  const slopY = e.clientY - drag.startY
 
   if (drag.mode === 'move') {
-    // First real move: freeze pasteboard screen origin (same contract as handles).
+    // First real move past threshold: begin pan + freeze pasteboard.
     if (!drag.moved) {
-      if (e.clientX === drag.startX && e.clientY === drag.startY) return
-      drag.pasteboardScreen = centeredPasteboardScreen()
+      if (slopX * slopX + slopY * slopY < CROP_DRAG_THRESHOLD_PX * CROP_DRAG_THRESHOLD_PX) {
+        return
+      }
+      api?.beginCropImagePan()
+      drag.pasteboardScreen = capturePasteboardScreen()
+      const board = screenEdges(
+        0,
+        0,
+        workspace.canvasWidth,
+        workspace.canvasHeight,
+        workspace.zoom,
+      )
+      drag.pasteboardScreenSize = {
+        width: Math.max(1, board.width),
+        height: Math.max(1, board.height),
+      }
+      // Rebaseline so the threshold travel does not jump the image.
+      drag.startX = e.clientX
+      drag.startY = e.clientY
       drag.moved = true
+      drag.travelSq = 0
     }
     // Cursor-anchored total travel → live snap with release hysteresis.
-    const dx = (e.clientX - drag.startX) / z
-    const dy = (e.clientY - drag.startY) / z
+    const tdx = e.clientX - drag.startX
+    const tdy = e.clientY - drag.startY
+    drag.travelSq = Math.max(drag.travelSq, tdx * tdx + tdy * tdy)
+    const dx = tdx / z
+    const dy = tdy / z
     const pan = api?.panMainImageToOffset(dx, dy)
     const boardShift = pan?.pasteboardShift
     if (boardShift && (boardShift.dx || boardShift.dy)) {
@@ -435,8 +556,12 @@ function onCropDragMove(e: PointerEvent) {
     return
   }
 
-  // Ignore zero-delta moves (click often synthesizes a pointermove at rest).
-  if (e.clientX === drag.startX && e.clientY === drag.startY) return
+  // Ignore click jitter before committing to a handle resize.
+  if (!drag.moved) {
+    if (slopX * slopX + slopY * slopY < CROP_DRAG_THRESHOLD_PX * CROP_DRAG_THRESHOLD_PX) {
+      return
+    }
+  }
 
   const dir = drag.mode
 
@@ -449,7 +574,23 @@ function onCropDragMove(e: PointerEvent) {
       drag.origin.left += fit.dx
       drag.origin.top += fit.dy
     }
+    // Prealloc may grow the board before Vue paints — derive center from new size
+    // (live getBoundingClientRect would still reflect the pre-grow scaler).
     drag.pasteboardScreen = centeredPasteboardScreen()
+    // Capture size AFTER prealloc so freeze matches the reserved board.
+    const board = screenEdges(
+      0,
+      0,
+      workspace.canvasWidth,
+      workspace.canvasHeight,
+      workspace.zoom,
+    )
+    drag.pasteboardScreenSize = {
+      width: Math.max(1, board.width),
+      height: Math.max(1, board.height),
+    }
+    drag.startX = e.clientX
+    drag.startY = e.clientY
     drag.moved = true
   }
 
@@ -520,21 +661,25 @@ function onCropPointerDown(e: PointerEvent, mode: 'move' | HandleDir) {
   e.preventDefault()
   e.stopPropagation()
   const frame = workspace.cropFrame
+  const board = screenEdges(0, 0, workspace.canvasWidth, workspace.canvasHeight, workspace.zoom)
   cropDrag.value = {
     mode,
     startX: e.clientX,
     startY: e.clientY,
     origin: { ...frame },
     pasteboardScreen: { left: 0, top: 0 },
+    pasteboardScreenSize: { width: Math.max(1, board.width), height: Math.max(1, board.height) },
     moved: false,
     snapLatched: false,
+    travelSq: 0,
   }
-  // Handle snap + pasteboard freeze start on first real move (click stays inert).
-  if (mode === 'move') api?.beginCropImagePan()
+  // Pan/handle sessions start only after movement threshold (click stays inert).
   window.addEventListener('pointermove', onCropDragMove)
   window.addEventListener('pointerup', stopCropDrag)
   window.addEventListener('pointercancel', stopCropDrag)
 }
+
+let viewportResizeObserver: ResizeObserver | null = null
 
 onMounted(() => {
   if (canvasEl.value && api) {
@@ -544,7 +689,13 @@ onMounted(() => {
   viewportRef.value?.addEventListener('scroll', onViewportScroll, { passive: true })
   viewportRef.value?.addEventListener('wheel', onViewportWheel, { passive: false })
   window.addEventListener('resize', syncNavigator)
+  syncViewportClient()
+  if (viewportRef.value && typeof ResizeObserver !== 'undefined') {
+    viewportResizeObserver = new ResizeObserver(() => syncViewportClient())
+    viewportResizeObserver.observe(viewportRef.value)
+  }
   nextTick(() => {
+    syncViewportClient()
     refreshNavThumb()
     syncNavigator()
   })
@@ -553,6 +704,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopPan()
   stopCropDrag()
+  viewportResizeObserver?.disconnect()
+  viewportResizeObserver = null
   viewportRef.value?.removeEventListener('scroll', onViewportScroll)
   viewportRef.value?.removeEventListener('wheel', onViewportWheel)
   window.removeEventListener('resize', syncNavigator)
@@ -565,6 +718,17 @@ watch(
     nextTick(() => {
       refreshNavThumb()
       syncNavigator()
+    })
+  },
+)
+
+watch(
+  () => workspace.cropping,
+  (cropping, wasCropping) => {
+    nextTick(() => {
+      syncViewportClient()
+      // Rebuild nav thumb once after leaving crop (skipped mid-crop for perf).
+      if (wasCropping && !cropping) refreshNavThumb()
     })
   },
 )
@@ -598,52 +762,64 @@ watch(
           <canvas ref="canvasEl" />
         </div>
 
-        <div
-          v-if="cropHoleStyle"
-          class="crop-hole"
-          :class="{
-            dragging: Boolean(
-              cropDrag && (cropDrag.mode === 'move' || cropDrag.moved),
-            ),
-            'snap-l': workspace.cropSnapEdges.left,
-            'snap-r': workspace.cropSnapEdges.right,
-            'snap-t': workspace.cropSnapEdges.top,
-            'snap-b': workspace.cropSnapEdges.bottom,
-          }"
-          :style="cropHoleStyle"
-          @pointerdown="onCropPointerDown($event, 'move')"
-        >
-          <span
-            v-if="workspace.cropSnapEdges.left"
-            class="crop-snap-edge is-l"
-            aria-hidden="true"
-          />
-          <span
-            v-if="workspace.cropSnapEdges.right"
-            class="crop-snap-edge is-r"
-            aria-hidden="true"
-          />
-          <span
-            v-if="workspace.cropSnapEdges.top"
-            class="crop-snap-edge is-t"
-            aria-hidden="true"
-          />
-          <span
-            v-if="workspace.cropSnapEdges.bottom"
-            class="crop-snap-edge is-b"
-            aria-hidden="true"
-          />
-          <div class="crop-label">{{ cropSizeLabel }}</div>
-          <button
-            v-for="dir in handles"
-            :key="dir"
-            type="button"
-            class="crop-handle"
-            :class="`is-${dir}`"
-            tabindex="-1"
-            aria-hidden="true"
-            @pointerdown.stop="onCropPointerDown($event, dir)"
-          />
+        <!--
+          Same doc-px box + scale(zoom) as .canvas-frame so hole locks to the bitmap.
+          (Screen-rounded hole coords vs CSS-transformed canvas was the misalignment.)
+        -->
+        <div v-if="cropChromeStyle" class="crop-chrome" :style="cropChromeStyle">
+          <div v-if="cropDimBars" class="crop-dim" aria-hidden="true">
+            <div class="crop-dim-bar" :style="cropDimBars.top" />
+            <div class="crop-dim-bar" :style="cropDimBars.bottom" />
+            <div class="crop-dim-bar" :style="cropDimBars.left" />
+            <div class="crop-dim-bar" :style="cropDimBars.right" />
+          </div>
+          <div
+            v-if="cropHoleStyle"
+            class="crop-hole"
+            :class="{
+              dragging: Boolean(
+                cropDrag && (cropDrag.mode === 'move' || cropDrag.moved),
+              ),
+              'snap-l': workspace.cropSnapEdges.left,
+              'snap-r': workspace.cropSnapEdges.right,
+              'snap-t': workspace.cropSnapEdges.top,
+              'snap-b': workspace.cropSnapEdges.bottom,
+            }"
+            :style="cropHoleStyle"
+            @pointerdown="onCropPointerDown($event, 'move')"
+          >
+            <span
+              v-if="workspace.cropSnapEdges.left"
+              class="crop-snap-edge is-l"
+              aria-hidden="true"
+            />
+            <span
+              v-if="workspace.cropSnapEdges.right"
+              class="crop-snap-edge is-r"
+              aria-hidden="true"
+            />
+            <span
+              v-if="workspace.cropSnapEdges.top"
+              class="crop-snap-edge is-t"
+              aria-hidden="true"
+            />
+            <span
+              v-if="workspace.cropSnapEdges.bottom"
+              class="crop-snap-edge is-b"
+              aria-hidden="true"
+            />
+            <div class="crop-label">{{ cropSizeLabel }}</div>
+            <button
+              v-for="dir in handles"
+              :key="dir"
+              type="button"
+              class="crop-handle"
+              :class="`is-${dir}`"
+              tabindex="-1"
+              aria-hidden="true"
+              @pointerdown.stop="onCropPointerDown($event, dir)"
+            />
+          </div>
         </div>
       </div>
     </div>
@@ -800,21 +976,40 @@ watch(
   height: 100% !important;
 }
 
+.crop-chrome {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+  z-index: 2;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.crop-dim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.crop-dim-bar {
+  position: absolute;
+  background: rgba(18, 18, 18, 0.55);
+}
+
 .crop-hole {
   position: absolute;
-  z-index: 2;
+  z-index: 3;
   box-sizing: border-box;
   overflow: visible;
   cursor: grab;
   border: 0;
-  /*
-   * Frame rings via box-shadow sit OUTSIDE the hole box, so they never cover
-   * 1–2px of the crop pixels (unlike border with border-box).
-   */
+  pointer-events: auto;
+  /* Rings only — dimming is `.crop-dim` bars (no 9999px shadow). */
   box-shadow:
     0 0 0 1.5px rgba(255, 255, 255, 0.95),
-    0 0 0 2.5px rgba(0, 0, 0, 0.35),
-    0 0 0 9999px rgba(18, 18, 18, 0.55);
+    0 0 0 2.5px rgba(0, 0, 0, 0.35);
   touch-action: none;
 }
 
