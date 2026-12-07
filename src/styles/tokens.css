@@ -1,4 +1,11 @@
-:root {
+/*
+ * Product + soft TDesign tokens. Scoped to the embed island (.tt-page) so
+ * library CSS does not overwrite the host document (§D.1 / §D.4).
+ * Host theme.td.css may still set --td-* on :root; island vars inherit unless
+ * overridden here.
+ */
+
+.tt-page {
   --tt-workspace-bg: var(--td-bg-color-page);
   --tt-chrome-bg: var(--td-bg-color-container);
   --tt-panel-bg: var(--td-bg-color-container);
@@ -18,14 +25,12 @@
   --td-radius-medium: 8px;
   --td-radius-large: 12px;
   --td-radius-extraLarge: 16px;
-}
 
-html,
-body,
-#app {
-  margin: 0;
   height: 100%;
   width: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--tt-workspace-bg);
   color: var(--tt-text);
   font-family:
@@ -36,16 +41,7 @@ body,
     sans-serif;
 }
 
-* {
+.tt-page,
+.tt-page * {
   box-sizing: border-box;
-}
-
-.tt-page {
-  height: 100%;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--tt-workspace-bg);
-  color: var(--tt-text);
 }

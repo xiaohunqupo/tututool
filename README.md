@@ -73,8 +73,9 @@ Peer dependencies: `vue`, `pinia`, `tdesign-vue-next`, `fabric`.
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { WorkspacePage } from 'tututool'
-import 'tututool/style.css'
+// Host owns a single TDesign stylesheet; tututool/style.css does not ship a second copy (§D)
 import 'tdesign-vue-next/es/style/index.css'
+import 'tututool/style.css'
 
 const app = createApp(WorkspacePage, {
   embedded: true,
@@ -84,13 +85,20 @@ app.use(createPinia())
 app.mount('#app')
 ```
 
+Embed theme rules (see [docs/需求规定.md](./docs/需求规定.md) §D):
+
+- Theme via `--td-*` / `--tt-*` only — do not restyle `.t-*` classes or change the `.t-` prefix
+- Share one `tdesign-vue-next`; do not bundle a second TDesign CSS
+- Host shell CSS must use business classes, not naked tag selectors into `.tt-page`
+- With `embedded: true`, `theme-mode` is applied on the island root only (not host `<html>`)
+
 #### Props
 
 | Prop | Type | Description |
 |------|------|-------------|
 | `theme` | `'light' \| 'dark' \| 'system'` | Color scheme |
 | `initialFile` | `File \| string \| null` | Local file or image URL |
-| `embedded` | `boolean` | Hide standalone brand chrome when embedded |
+| `embedded` | `boolean` | Hide brand chrome; scope theme to `.tt-page` |
 
 #### Events
 

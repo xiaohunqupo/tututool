@@ -1,41 +1,43 @@
-/* Shared editor panel chrome — prefer TDesign size props + design tokens. */
+/* Shared editor panel chrome — prefer TDesign size props + design tokens.
+ * Selectors stay under .tt-page so library CSS does not leak to the host (§D.4).
+ */
 
-.tt-submenu {
+.tt-page .tt-submenu {
   display: flex;
   flex-direction: column;
   gap: var(--td-comp-margin-l);
 }
 
-.tt-submenu-section {
+.tt-page .tt-submenu-section {
   display: flex;
   flex-direction: column;
   gap: var(--td-comp-margin-m);
 }
 
-.tt-submenu-label {
+.tt-page .tt-submenu-label {
   font: var(--td-font-body-medium);
   color: var(--td-text-color-secondary);
 }
 
-.tt-submenu-row {
+.tt-page .tt-submenu-row {
   display: flex;
   flex-wrap: wrap;
   gap: var(--td-comp-margin-s);
 }
 
-.tt-submenu-grid {
+.tt-page .tt-submenu-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--td-comp-margin-s);
 }
 
-.tt-range-block {
+.tt-page .tt-range-block {
   display: flex;
   flex-direction: column;
   gap: var(--td-comp-margin-s);
 }
 
-.tt-range-head {
+.tt-page .tt-range-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -43,19 +45,20 @@
   color: var(--td-text-color-secondary);
 }
 
-.tt-chrome-btn {
+.tt-page .tt-chrome-btn {
   display: inline-flex !important;
   align-items: center;
   gap: var(--td-comp-margin-xxs);
 }
 
 /* SvgIcon wraps svg in a span; restore TDesign's icon→text spacing
-   (.t-button svg + .t-button__text { margin-left: 8px }). */
-.t-button .svg-icon + .t-button__text:not(:empty) {
+ * (.t-button svg + .t-button__text { margin-left: 8px }). Layout bridge only —
+ * not a theme override of .t-button colors/padding (§D.1). */
+.tt-page .t-button .svg-icon + .t-button__text:not(:empty) {
   margin-left: 8px;
 }
 
-.tt-divider {
+.tt-page .tt-divider {
   width: 1px;
   height: var(--td-comp-size-xs);
   background: var(--td-component-border);

@@ -73,8 +73,9 @@ Peer 依赖：`vue`、`pinia`、`tdesign-vue-next`、`fabric`。
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import { WorkspacePage } from 'tututool'
-import 'tututool/style.css'
+// 宿主只挂一份 TDesign 样式；tututool/style.css 不含第二份（§D）
 import 'tdesign-vue-next/es/style/index.css'
+import 'tututool/style.css'
 
 const app = createApp(WorkspacePage, {
   embedded: true,
@@ -84,13 +85,20 @@ app.use(createPinia())
 app.mount('#app')
 ```
 
+嵌入主题约束（详见 [docs/需求规定.md](./docs/需求规定.md) §D）：
+
+- 换肤只改 `--td-*` / `--tt-*`，不要改 `.t-*` 组件类或 `.t-` 前缀
+- 宿主与本库共用单份 `tdesign-vue-next`；不要再打进第二份 TDesign CSS
+- 宿主业务样式只挂壳 class，禁止裸标签选择器渗入 `.tt-page`
+- `embedded: true` 时 `theme-mode` 只打在岛根，不改宿主 `<html>`
+
 #### Props
 
 | Prop | 类型 | 说明 |
 |------|------|------|
 | `theme` | `'light' \| 'dark' \| 'system'` | 配色 |
 | `initialFile` | `File \| string \| null` | 本地文件或图片 URL |
-| `embedded` | `boolean` | 嵌入模式（精简独立站品牌区） |
+| `embedded` | `boolean` | 嵌入模式（精简品牌区；主题隔离到 `.tt-page`） |
 
 #### 事件
 

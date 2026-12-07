@@ -1,0 +1,9 @@
+/* SPA document shell only — never ship in the embeddable library CSS (§D). */
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  width: 100%;
+}

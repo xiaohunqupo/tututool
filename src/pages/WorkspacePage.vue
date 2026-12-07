@@ -70,6 +70,18 @@ watch(
   { immediate: true },
 )
 
+function syncThemeScope() {
+  // Embedded: theme-mode on island only — do not mutate host <html> (§D.4).
+  themeStore.setDomScope(props.embedded ? rootRef.value : null)
+}
+
+watch(
+  () => props.embedded,
+  () => {
+    syncThemeScope()
+  },
+)
+
 async function openFile(file: File) {
   try {
     if (!isOpenableImageFile(file)) throw new Error('不支持的图片格式')
@@ -279,6 +291,7 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 onMounted(async () => {
+  syncThemeScope()
   window.addEventListener('keydown', onKeydown)
   if (props.initialFile instanceof File) await openFile(props.initialFile)
   else if (typeof props.initialFile === 'string' && props.initialFile) await openFromSrc(props.initialFile)
@@ -287,6 +300,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  if (props.embedded) themeStore.setDomScope(null)
 })
 
 watch(

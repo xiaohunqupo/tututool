@@ -1,4 +1,4 @@
-import 'tdesign-vue-next/es/style/index.css'
+/* Host must import tdesign-vue-next CSS once (§D.2). Do not re-bundle it here. */
 import '@/styles/tokens.css'
 import '@/styles/theme.css'
 import '@/styles/editor-ui.css'

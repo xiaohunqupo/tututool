@@ -1,8 +1,11 @@
-/* Optional brand tweaks — keep light; rely on TDesign dual palettes */
-:root {
+/* Brand token tweaks — variables only, scoped to the island (§D.1). */
+
+.tt-page {
   --td-brand-color: #0052d9;
 }
 
-[theme-mode='dark'] {
+/* SPA: theme-mode on <html>; embed: theme-mode on .tt-page itself. */
+.tt-page[theme-mode='dark'],
+:root[theme-mode='dark'] .tt-page {
   --td-brand-color: #4787f0;
 }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CompressMethodPanel from '@/components/convert/CompressMethodPanel.vue'
 import IcoOptionsPanel from '@/components/convert/IcoOptionsPanel.vue'
 import { useI18n } from '@/composables/useI18n'
@@ -50,6 +50,7 @@ const emit = defineEmits<{
 
 const themeStore = useThemeStore()
 const { t } = useI18n()
+const rootRef = ref<HTMLElement | null>(null)
 const file = ref<File | null>(null)
 const previewUrl = ref<string | null>(null)
 const sourceWidth = ref(0)
@@ -74,6 +75,25 @@ watch(
   },
   { immediate: true },
 )
+
+function syncThemeScope() {
+  themeStore.setDomScope(props.embedded ? rootRef.value : null)
+}
+
+watch(
+  () => props.embedded,
+  () => {
+    syncThemeScope()
+  },
+)
+
+onMounted(() => {
+  syncThemeScope()
+})
+
+onBeforeUnmount(() => {
+  if (props.embedded) themeStore.setDomScope(null)
+})
 
 const title = computed(() => (props.intent === 'compress' ? '压缩' : '格式转换'))
 const showIcoOptions = computed(() => format.value === 'image/x-icon')
@@ -219,7 +239,7 @@ emit('ready')
 </script>
 
 <template>
-  <div class="tt-page convert-page">
+  <div ref="rootRef" class="tt-page convert-page">
     <header class="head">
       <strong>{{ title }}</strong>
       <t-button v-if="embedded" size="small" variant="text" @click="emit('close')">关闭</t-button>

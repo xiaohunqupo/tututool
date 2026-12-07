@@ -67,8 +67,11 @@ export const ConvertPage: DefineComponent<ConvertPageProps>
 export declare function useThemeStore(): {
   preference: ThemePreference
   isDark: boolean
+  domScope: Element | null
   setPreference: (next: ThemePreference) => void
   toggleLightDark: () => void
+  setDomScope: (el: Element | null) => void
+  refreshDom: () => void
 }
 
 export declare function useLocaleStore(): {
