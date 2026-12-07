@@ -4,6 +4,7 @@ import { useEditorStore } from '@/stores/editor'
 import { useI18n } from '@/composables/useI18n'
 import { fabricApiKey } from '@/composables/canvasContext'
 import type { MessageKey } from '@/i18n/messages'
+import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 
 const editor = useEditorStore()
@@ -23,79 +24,146 @@ type ToneKey =
 
 type ToneSliderDef = {
   key: ToneKey
+  icon: ToolSvgName
   labelKey: MessageKey
   min: number
   max: number
   bipolar: boolean
   track?: 'hue' | 'temp' | 'default'
+  /** Tick positions every 10 for marks + soft snap. */
+  marks: number[]
 }
 
-const toneGroups: { labelKey: MessageKey; sliders: ToneSliderDef[] }[] = [
+/** Mark interval for tone sliders. */
+const TONE_MARK_STEP = 10
+/** Soft-snap when within this many units of a mark (drag only). */
+const TONE_SNAP = 2
+
+/** Build slider marks at a fixed interval (inclusive of min/max). */
+function buildToneMarks(min: number, max: number, step = TONE_MARK_STEP): number[] {
+  const marks: number[] = []
+  for (let v = min; v <= max; v += step) marks.push(v)
+  return marks
+}
+
+/** Soft-snap to a nearby mark; otherwise keep the fine value. */
+function snapToneToMarks(ui: number, marks: number[]): number {
+  const n = Math.round(ui)
+  let nearest = marks[0]
+  let best = Number.POSITIVE_INFINITY
+  for (const mark of marks) {
+    const d = Math.abs(n - mark)
+    if (d < best) {
+      best = d
+      nearest = mark
+    }
+  }
+  return best <= TONE_SNAP ? nearest : n
+}
+
+const toneGroups: {
+  icon: ToolSvgName
+  labelKey: MessageKey
+  sliders: ToneSliderDef[]
+}[] = [
   {
+    icon: 'toneLight',
     labelKey: 'filter.group.light',
     sliders: [
       {
         key: 'brightness',
+        icon: 'brightness',
         labelKey: 'filter.brightness',
         min: -100,
         max: 100,
         bipolar: true,
+        marks: buildToneMarks(-100, 100),
       },
       {
         key: 'contrast',
+        icon: 'contrast',
         labelKey: 'filter.contrast',
         min: -100,
         max: 100,
         bipolar: true,
+        marks: buildToneMarks(-100, 100),
       },
     ],
   },
   {
+    icon: 'toneColor',
     labelKey: 'filter.group.color',
     sliders: [
       {
         key: 'saturation',
+        icon: 'saturation',
         labelKey: 'filter.saturation',
         min: -100,
         max: 100,
         bipolar: true,
+        marks: buildToneMarks(-100, 100),
       },
       {
         key: 'vibrance',
+        icon: 'vibrance',
         labelKey: 'filter.vibrance',
         min: -100,
         max: 100,
         bipolar: true,
+        marks: buildToneMarks(-100, 100),
       },
       {
         key: 'hue',
+        icon: 'hue',
         labelKey: 'filter.hue',
         min: -100,
         max: 100,
         bipolar: true,
         track: 'hue',
+        marks: buildToneMarks(-100, 100),
       },
       {
         key: 'temperature',
+        icon: 'temperature',
         labelKey: 'filter.temperature',
         min: -100,
         max: 100,
         bipolar: true,
         track: 'temp',
+        marks: buildToneMarks(-100, 100),
       },
     ],
   },
   {
+    icon: 'toneDetail',
     labelKey: 'filter.group.detail',
     sliders: [
-      { key: 'blur', labelKey: 'filter.blur', min: 0, max: 100, bipolar: false },
-      { key: 'noise', labelKey: 'filter.noise', min: 0, max: 100, bipolar: false },
+      {
+        key: 'blur',
+        icon: 'blur',
+        labelKey: 'filter.blur',
+        min: 0,
+        max: 100,
+        bipolar: false,
+        marks: buildToneMarks(0, 100),
+      },
+      {
+        key: 'noise',
+        icon: 'noise',
+        labelKey: 'filter.noise',
+        min: 0,
+        max: 100,
+        bipolar: false,
+        marks: buildToneMarks(0, 100),
+      },
       {
         key: 'pixelate',
+        icon: 'pixelate',
         labelKey: 'filter.pixelate',
         min: 0,
         max: 100,
         bipolar: false,
+        marks: buildToneMarks(0, 100),
       },
     ],
   },
@@ -113,6 +181,7 @@ const tone = reactive<Record<ToneKey, number>>({
   pixelate: 0,
 })
 
+/** Active rail drag — raw value always comes from pointer X (angle-rail pattern). */
 const sliding = ref(false)
 
 function uiToFabric(key: ToneKey, ui: number): number | number[] {
@@ -134,40 +203,114 @@ function fabricName(key: ToneKey): string {
   return key[0].toUpperCase() + key.slice(1)
 }
 
-function applyTone(key: ToneKey, ui: number, history: boolean) {
+function toneToPercent(def: ToneSliderDef, ui: number) {
+  const span = def.max - def.min
+  if (span <= 0) return 0
+  const clamped = Math.min(def.max, Math.max(def.min, ui))
+  return ((clamped - def.min) / span) * 100
+}
+
+function toneFromClientX(el: HTMLElement, def: ToneSliderDef, clientX: number) {
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0) return tone[def.key]
+  const pct = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+  return def.min + pct * (def.max - def.min)
+}
+
+function applyLiveTone(def: ToneSliderDef, raw: number) {
+  const snapped = snapToneToMarks(raw, def.marks)
+  const next = Math.max(def.min, Math.min(def.max, Math.round(snapped)))
+  // Skip duplicate while sliding — avoid filter thrash / thumb fight.
+  if (sliding.value && tone[def.key] === next) return
+  sliding.value = true
   editor.activeFilterPreset = ''
   editor.activeOptimizePreset = ''
-  tone[key] = Math.round(ui)
-  api?.applyFilter(fabricName(key), uiToFabric(key, ui), { history })
+  tone[def.key] = next
+  api?.applyFilter(fabricName(def.key), uiToFabric(def.key, next), { history: false })
 }
 
-function onToneInput(key: ToneKey, value: unknown) {
-  const n = typeof value === 'number' ? value : Number(value)
-  if (!Number.isFinite(n)) return
-  sliding.value = true
-  applyTone(key, n, false)
-}
-
-function onToneCommit() {
+function commitToneGesture() {
   if (!sliding.value) return
   sliding.value = false
   api?.commitFilters()
 }
 
+function onToneRailPointerDown(e: PointerEvent, def: ToneSliderDef) {
+  if (e.button !== 0) return
+  const el = e.currentTarget as HTMLElement
+  e.preventDefault()
+  el.setPointerCapture(e.pointerId)
+  applyLiveTone(def, toneFromClientX(el, def, e.clientX))
+
+  let moveRaf = 0
+  let pendingX: number | null = null
+
+  const flushMove = () => {
+    moveRaf = 0
+    if (pendingX == null) return
+    const x = pendingX
+    pendingX = null
+    applyLiveTone(def, toneFromClientX(el, def, x))
+  }
+
+  const onMove = (ev: PointerEvent) => {
+    pendingX = ev.clientX
+    if (moveRaf) return
+    moveRaf = requestAnimationFrame(flushMove)
+  }
+  const onUp = () => {
+    if (moveRaf) {
+      cancelAnimationFrame(moveRaf)
+      moveRaf = 0
+    }
+    if (pendingX != null) {
+      applyLiveTone(def, toneFromClientX(el, def, pendingX))
+      pendingX = null
+    }
+    el.releasePointerCapture(e.pointerId)
+    el.removeEventListener('pointermove', onMove)
+    el.removeEventListener('pointerup', onUp)
+    el.removeEventListener('pointercancel', onUp)
+    commitToneGesture()
+  }
+  el.addEventListener('pointermove', onMove)
+  el.addEventListener('pointerup', onUp)
+  el.addEventListener('pointercancel', onUp)
+}
+
+function toneDef(key: ToneKey): ToneSliderDef | undefined {
+  for (const group of toneGroups) {
+    const found = group.sliders.find((s) => s.key === key)
+    if (found) return found
+  }
+  return undefined
+}
+
+function applyToneExact(key: ToneKey, ui: number, history: boolean) {
+  const def = toneDef(key)
+  const min = def?.min ?? -100
+  const max = def?.max ?? 100
+  const next = Math.max(min, Math.min(max, Math.round(ui)))
+  editor.activeFilterPreset = ''
+  editor.activeOptimizePreset = ''
+  tone[key] = next
+  api?.applyFilter(fabricName(key), uiToFabric(key, next), { history })
+}
+
 function onToneNumber(key: ToneKey, value: unknown) {
   if (value === null || value === undefined || value === '') {
-    applyTone(key, 0, true)
+    applyToneExact(key, 0, true)
     sliding.value = false
     return
   }
   const n = typeof value === 'number' ? value : Number(value)
   if (!Number.isFinite(n)) return
-  applyTone(key, n, true)
+  applyToneExact(key, n, true)
   sliding.value = false
 }
 
 function resetTone(key: ToneKey) {
-  applyTone(key, 0, true)
+  applyToneExact(key, 0, true)
   sliding.value = false
 }
 
@@ -202,10 +345,16 @@ function clearAll() {
       </div>
 
       <div v-for="group in toneGroups" :key="group.labelKey" class="tone-group">
-        <div class="tone-group-label">{{ t(group.labelKey) }}</div>
+        <div class="tone-group-label">
+          <SvgIcon :name="group.icon" :size="16" />
+          {{ t(group.labelKey) }}
+        </div>
         <div v-for="def in group.sliders" :key="def.key" class="tone-row">
           <div class="tone-head">
-            <span>{{ t(def.labelKey) }}</span>
+            <span class="tone-label">
+              <SvgIcon :name="def.icon" :size="15" />
+              {{ t(def.labelKey) }}
+            </span>
             <t-input-number
               class="tone-input"
               size="small"
@@ -225,18 +374,28 @@ function clearAll() {
           <div
             class="tone-rail"
             :class="[def.track, { bipolar: def.bipolar }]"
-            @pointerup="onToneCommit"
-            @pointercancel="onToneCommit"
-            @lostpointercapture="onToneCommit"
+            role="slider"
+            tabindex="0"
+            :aria-valuemin="def.min"
+            :aria-valuemax="def.max"
+            :aria-valuenow="tone[def.key]"
+            :aria-label="t(def.labelKey)"
+            @pointerdown="(e) => onToneRailPointerDown(e, def)"
           >
-            <t-slider
-              :model-value="tone[def.key]"
-              :min="def.min"
-              :max="def.max"
-              :step="1"
-              @change="(v) => onToneInput(def.key, v)"
-              @mouseup="onToneCommit"
-              @touchend="onToneCommit"
+            <div class="tone-rail-track" />
+            <div
+              class="tone-rail-fill"
+              :style="{ width: `${toneToPercent(def, tone[def.key])}%` }"
+            />
+            <span
+              v-for="mark in def.marks"
+              :key="mark"
+              class="tone-rail-mark"
+              :style="{ left: `${toneToPercent(def, mark)}%` }"
+            />
+            <span
+              class="tone-rail-thumb"
+              :style="{ left: `${toneToPercent(def, tone[def.key])}%` }"
             />
             <span v-if="def.bipolar" class="tone-center" aria-hidden="true" />
           </div>
@@ -276,6 +435,9 @@ function clearAll() {
   background: var(--td-bg-color-secondarycontainer);
 }
 .tone-group-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font: var(--td-font-body-medium);
   color: var(--td-text-color-secondary);
 }
@@ -292,17 +454,63 @@ function clearAll() {
   font: var(--td-font-body-small);
   color: var(--td-text-color-secondary);
 }
+.tone-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
 .tone-input {
   width: 88px;
 }
+/* Pointer-driven rail (same pattern as AdjustPanel angle-rail). */
 .tone-rail {
   position: relative;
+  height: calc(var(--td-comp-paddingTB-xs) * 2 + var(--td-size-2));
+  touch-action: none;
+  cursor: pointer;
+  user-select: none;
 }
-.tone-rail :deep(.t-slider) {
-  margin: 0;
-  padding: 8px 0;
+.tone-rail-track,
+.tone-rail-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--td-size-2);
+  border-radius: var(--td-radius-round);
+  transform: translateY(-50%);
+  background: var(--td-bg-color-component);
 }
-.tone-rail.hue :deep(.t-slider__rail) {
+.tone-rail-fill {
+  right: auto;
+  background: var(--td-brand-color);
+  pointer-events: none;
+}
+.tone-rail-mark {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: var(--td-size-3);
+  background: color-mix(in srgb, var(--td-text-color-secondary) 45%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.tone-rail-thumb {
+  position: absolute;
+  top: 50%;
+  width: var(--td-comp-size-xxs);
+  height: var(--td-comp-size-xxs);
+  border-radius: var(--td-radius-circle);
+  border: 2px solid var(--td-brand-color);
+  background: var(--td-bg-color-container);
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  box-shadow: var(--td-shadow-1);
+  z-index: 2;
+}
+.tone-rail.hue .tone-rail-track {
   background: linear-gradient(
     90deg,
     #e34d59,
@@ -313,13 +521,13 @@ function clearAll() {
     #e34d59
   );
 }
-.tone-rail.hue :deep(.t-slider__track) {
+.tone-rail.hue .tone-rail-fill {
   background: transparent;
 }
-.tone-rail.temp :deep(.t-slider__rail) {
+.tone-rail.temp .tone-rail-track {
   background: linear-gradient(90deg, #4b8bff, #d0d5dd, #f5a623);
 }
-.tone-rail.temp :deep(.t-slider__track) {
+.tone-rail.temp .tone-rail-fill {
   background: transparent;
 }
 .tone-center {
