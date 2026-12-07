@@ -35,7 +35,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   const cropIsFree = ref(true)
   /** Absolute image scale while cropping (1 = 100% natural pixels). */
   const cropImageZoom = ref(1)
-  /** Which selection edges are currently snapped to the image. */
+  /** Which selection edges are flush-aligned with the image (yellow chrome — not “snapping”). */
   const cropSnapEdges = ref({ left: false, right: false, top: false, bottom: false })
   /** Straighten angle (degrees) while cropping — shared by dial + adjust panel. */
   const cropAngle = ref(0)

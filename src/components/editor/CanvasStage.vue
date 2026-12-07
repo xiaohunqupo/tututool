@@ -3,6 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { fabricApiKey } from '@/composables/canvasContext'
 import { useWorkspaceStore } from '@/stores/workspace'
 import NavigatorMinimap from '@/components/editor/NavigatorMinimap.vue'
+import { snapEnabled, watchSnapModifier } from '@/utils/snapModifier'
 
 type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 
@@ -351,6 +352,9 @@ watch(
 
 /** Middle-button crop pan start in screen px (cursor-anchored offset). */
 const imagePanStart = ref<{ x: number; y: number } | null>(null)
+/** Last pointer sample during middle-button image pan (for Ctrl/Cmd toggle). */
+let imagePanPointer = { x: 0, y: 0 }
+let stopImagePanSnapWatch: (() => void) | null = null
 
 function stopPan() {
   const wasImageDrag = imageDragging.value
@@ -358,6 +362,8 @@ function stopPan() {
   panning.value = false
   imageDragging.value = false
   imagePanStart.value = null
+  stopImagePanSnapWatch?.()
+  stopImagePanSnapWatch = null
   window.removeEventListener('pointermove', onPanMove)
   window.removeEventListener('pointerup', stopPan)
   window.removeEventListener('pointercancel', stopPan)
@@ -368,6 +374,15 @@ function stopPan() {
   syncNavigator()
 }
 
+function panImageAt(clientX: number, clientY: number, enableSnap: boolean) {
+  const zoom = Math.max(workspace.zoom, 0.0001)
+  const start = imagePanStart.value
+  if (!start) return
+  api?.panMainImageToOffset((clientX - start.x) / zoom, (clientY - start.y) / zoom, {
+    snap: enableSnap,
+  })
+}
+
 function onPanMove(e: PointerEvent) {
   if (!panning.value && !imageDragging.value) return
   const dx = e.clientX - panLast.value.x
@@ -375,11 +390,8 @@ function onPanMove(e: PointerEvent) {
   panLast.value = { x: e.clientX, y: e.clientY }
 
   if (imageDragging.value) {
-    const zoom = Math.max(workspace.zoom, 0.0001)
-    const start = imagePanStart.value
-    if (start) {
-      api?.panMainImageToOffset((e.clientX - start.x) / zoom, (e.clientY - start.y) / zoom)
-    }
+    imagePanPointer = { x: e.clientX, y: e.clientY }
+    panImageAt(e.clientX, e.clientY, snapEnabled(e))
     return
   }
 
@@ -399,7 +411,14 @@ function onViewportPointerDown(e: PointerEvent) {
   if (api?.isCropping()) {
     imageDragging.value = true
     imagePanStart.value = { x: e.clientX, y: e.clientY }
+    imagePanPointer = { x: e.clientX, y: e.clientY }
     api.beginCropImagePan()
+    stopImagePanSnapWatch?.()
+    // Ctrl/Cmd down: release magnet now. Up: only re-arm snap (no yank).
+    stopImagePanSnapWatch = watchSnapModifier((enabled) => {
+      if (!imageDragging.value || enabled) return
+      panImageAt(imagePanPointer.x, imagePanPointer.y, false)
+    }, snapEnabled(e))
   } else panning.value = true
   window.addEventListener('pointermove', onPanMove)
   window.addEventListener('pointerup', stopPan)
@@ -420,7 +439,7 @@ function onViewportWheel(e: WheelEvent) {
     e.preventDefault()
     e.stopPropagation()
     const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08
-    api.scaleMainImageBy(factor)
+    api.scaleMainImageBy(factor, { snap: snapEnabled(e) })
     return
   }
   if (!(e.ctrlKey || e.metaKey)) return
@@ -476,6 +495,10 @@ const CROP_DRAG_THRESHOLD_PX = 8
 /** After threshold, require real travel before pasteboard rebuild + fitView (A.6.3). */
 const CROP_PAN_COMMIT_PX = 3
 
+/** Last pointer sample during crop hole/handle drag (for Ctrl/Cmd toggle). */
+let cropDragPointer = { x: 0, y: 0 }
+let stopCropSnapWatch: (() => void) | null = null
+
 function stopCropDrag() {
   const drag = cropDrag.value
   const wasHandle = Boolean(drag && drag.mode !== 'move')
@@ -485,6 +508,8 @@ function stopCropDrag() {
   const panTravelSq = wasMove && drag ? drag.travelSq : 0
   const anchor = wasHandle && drag ? drag.mode : undefined
   cropDrag.value = null
+  stopCropSnapWatch?.()
+  stopCropSnapWatch = null
   window.removeEventListener('pointermove', onCropDragMove)
   window.removeEventListener('pointerup', stopCropDrag)
   window.removeEventListener('pointercancel', stopCropDrag)
@@ -504,22 +529,33 @@ function stopCropDrag() {
 }
 
 function onCropDragMove(e: PointerEvent) {
-  applyCropDragMove(e)
+  cropDragPointer = { x: e.clientX, y: e.clientY }
+  applyCropDragMoveAt(e.clientX, e.clientY, snapEnabled(e), false)
 }
 
-function applyCropDragMove(e: PointerEvent) {
+function applyCropDragMoveAt(
+  clientX: number,
+  clientY: number,
+  enableSnap: boolean,
+  snapReacquire: boolean,
+) {
   const drag = cropDrag.value
   const origin = drag?.origin
   if (!drag || !origin) return
 
   const z = Math.max(workspace.zoom, 0.0001)
-  const slopX = e.clientX - drag.startX
-  const slopY = e.clientY - drag.startY
+  const slopX = clientX - drag.startX
+  const slopY = clientY - drag.startY
+
+  // Ctrl/Cmd free-drag: no click-slop dead zone — edge must track the pointer now.
+  // With snap on, keep a small threshold so a bare click does not soft-snap-yank.
+  const engagePx = enableSnap ? CROP_DRAG_THRESHOLD_PX : 0
+  const engageSq = engagePx * engagePx
 
   if (drag.mode === 'move') {
     // First real move past threshold: begin pan + freeze pasteboard.
     if (!drag.moved) {
-      if (slopX * slopX + slopY * slopY < CROP_DRAG_THRESHOLD_PX * CROP_DRAG_THRESHOLD_PX) {
+      if (slopX * slopX + slopY * slopY < engageSq) {
         return
       }
       api?.beginCropImagePan()
@@ -535,19 +571,22 @@ function applyCropDragMove(e: PointerEvent) {
         width: Math.max(1, board.width),
         height: Math.max(1, board.height),
       }
-      // Rebaseline so the threshold travel does not jump the image.
-      drag.startX = e.clientX
-      drag.startY = e.clientY
+      // Snap path: rebaseline so threshold travel does not jump.
+      // Ctrl path: keep pointerdown as start so the first pixels are not eaten.
+      if (enableSnap) {
+        drag.startX = clientX
+        drag.startY = clientY
+      }
       drag.moved = true
       drag.travelSq = 0
     }
     // Cursor-anchored total travel → live snap with release hysteresis.
-    const tdx = e.clientX - drag.startX
-    const tdy = e.clientY - drag.startY
+    const tdx = clientX - drag.startX
+    const tdy = clientY - drag.startY
     drag.travelSq = Math.max(drag.travelSq, tdx * tdx + tdy * tdy)
     const dx = tdx / z
     const dy = tdy / z
-    const pan = api?.panMainImageToOffset(dx, dy)
+    const pan = api?.panMainImageToOffset(dx, dy, { snap: enableSnap })
     const boardShift = pan?.pasteboardShift
     if (boardShift && (boardShift.dx || boardShift.dy)) {
       drag.pasteboardScreen.left -= Math.round(boardShift.dx * z)
@@ -556,9 +595,9 @@ function applyCropDragMove(e: PointerEvent) {
     return
   }
 
-  // Ignore click jitter before committing to a handle resize.
+  // Ignore click jitter before committing to a handle resize (snap path only).
   if (!drag.moved) {
-    if (slopX * slopX + slopY * slopY < CROP_DRAG_THRESHOLD_PX * CROP_DRAG_THRESHOLD_PX) {
+    if (slopX * slopX + slopY * slopY < engageSq) {
       return
     }
   }
@@ -589,13 +628,16 @@ function applyCropDragMove(e: PointerEvent) {
       width: Math.max(1, board.width),
       height: Math.max(1, board.height),
     }
-    drag.startX = e.clientX
-    drag.startY = e.clientY
+    // Snap path: eat click-slop. Ctrl path: keep pointerdown start for instant follow.
+    if (enableSnap) {
+      drag.startX = clientX
+      drag.startY = clientY
+    }
     drag.moved = true
   }
 
-  const dx = (e.clientX - drag.startX) / z
-  const dy = (e.clientY - drag.startY) / z
+  const dx = (clientX - drag.startX) / z
+  const dy = (clientY - drag.startY) / z
   let width = origin.width
   let height = origin.height
 
@@ -608,7 +650,14 @@ function applyCropDragMove(e: PointerEvent) {
 
   const snap = api?.setCropFrameBox(
     { left: 0, top: 0, width, height },
-    { fromHandle: true, relayout: false, anchor: dir, origin },
+    {
+      fromHandle: true,
+      relayout: false,
+      anchor: dir,
+      origin,
+      snap: enableSnap,
+      snapReacquire,
+    },
   )
 
   const boardShift = snap?.pasteboardShift
@@ -647,8 +696,8 @@ function applyCropDragMove(e: PointerEvent) {
         next.left = frame.left
       }
       drag.origin = next
-      drag.startX = e.clientX
-      drag.startY = e.clientY
+      drag.startX = clientX
+      drag.startY = clientY
       drag.snapLatched = true
     }
   } else {
@@ -673,6 +722,17 @@ function onCropPointerDown(e: PointerEvent, mode: 'move' | HandleDir) {
     snapLatched: false,
     travelSq: 0,
   }
+  cropDragPointer = { x: e.clientX, y: e.clientY }
+  stopCropSnapWatch?.()
+  // Like tone sliders: Ctrl/Cmd down reapplies the raw pointer pose (edge jumps
+  // to the hand). Do NOT absorb/rebaseline — that zeroed the suppressed delta
+  // and made the handle feel stuck. Ctrl/Cmd up only re-arms snap (no yank).
+  stopCropSnapWatch = watchSnapModifier((enabled) => {
+    const drag = cropDrag.value
+    if (!drag?.moved || enabled) return
+    drag.snapLatched = false
+    applyCropDragMoveAt(cropDragPointer.x, cropDragPointer.y, false, false)
+  }, snapEnabled(e))
   // Pan/handle sessions start only after movement threshold (click stays inert).
   window.addEventListener('pointermove', onCropDragMove)
   window.addEventListener('pointerup', stopCropDrag)
@@ -780,6 +840,7 @@ watch(
               dragging: Boolean(
                 cropDrag && (cropDrag.mode === 'move' || cropDrag.moved),
               ),
+              // Class names kept as snap-* for e2e; semantics = edge **alignment**.
               'snap-l': workspace.cropSnapEdges.left,
               'snap-r': workspace.cropSnapEdges.right,
               'snap-t': workspace.cropSnapEdges.top,
@@ -1017,6 +1078,7 @@ watch(
   cursor: grabbing;
 }
 
+/* Yellow edge = flush alignment with the image (A.6.3), not “magnet active”. */
 .crop-snap-edge {
   position: absolute;
   pointer-events: none;

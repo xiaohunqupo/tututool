@@ -6,6 +6,7 @@ import { fabricApiKey } from '@/composables/canvasContext'
 import type { MessageKey } from '@/i18n/messages'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import { buildMarks, snapEnabled, snapToMarks, watchSnapModifier } from '@/utils/snapModifier'
 
 const editor = useEditorStore()
 const api = inject(fabricApiKey)
@@ -39,26 +40,8 @@ const TONE_MARK_STEP = 10
 /** Soft-snap when within this many units of a mark (drag only). */
 const TONE_SNAP = 2
 
-/** Build slider marks at a fixed interval (inclusive of min/max). */
-function buildToneMarks(min: number, max: number, step = TONE_MARK_STEP): number[] {
-  const marks: number[] = []
-  for (let v = min; v <= max; v += step) marks.push(v)
-  return marks
-}
-
-/** Soft-snap to a nearby mark; otherwise keep the fine value. */
-function snapToneToMarks(ui: number, marks: number[]): number {
-  const n = Math.round(ui)
-  let nearest = marks[0]
-  let best = Number.POSITIVE_INFINITY
-  for (const mark of marks) {
-    const d = Math.abs(n - mark)
-    if (d < best) {
-      best = d
-      nearest = mark
-    }
-  }
-  return best <= TONE_SNAP ? nearest : n
+function buildToneMarks(min: number, max: number): number[] {
+  return buildMarks(min, max, TONE_MARK_STEP)
 }
 
 const toneGroups: {
@@ -217,8 +200,8 @@ function toneFromClientX(el: HTMLElement, def: ToneSliderDef, clientX: number) {
   return def.min + pct * (def.max - def.min)
 }
 
-function applyLiveTone(def: ToneSliderDef, raw: number) {
-  const snapped = snapToneToMarks(raw, def.marks)
+function applyLiveTone(def: ToneSliderDef, raw: number, enableSnap: boolean) {
+  const snapped = enableSnap ? snapToMarks(raw, def.marks, TONE_SNAP) : Math.round(raw)
   const next = Math.max(def.min, Math.min(def.max, Math.round(snapped)))
   // Skip duplicate while sliding — avoid filter thrash / thumb fight.
   if (sliding.value && tone[def.key] === next) return
@@ -240,31 +223,51 @@ function onToneRailPointerDown(e: PointerEvent, def: ToneSliderDef) {
   const el = e.currentTarget as HTMLElement
   e.preventDefault()
   el.setPointerCapture(e.pointerId)
-  applyLiveTone(def, toneFromClientX(el, def, e.clientX))
+
+  let lastX = e.clientX
+  let pendingSnap = snapEnabled(e)
+  applyLiveTone(def, toneFromClientX(el, def, lastX), pendingSnap)
 
   let moveRaf = 0
   let pendingX: number | null = null
 
+  const applyAt = (x: number, enableSnap: boolean) => {
+    applyLiveTone(def, toneFromClientX(el, def, x), enableSnap)
+  }
+
   const flushMove = () => {
     moveRaf = 0
     if (pendingX == null) return
-    const x = pendingX
+    lastX = pendingX
     pendingX = null
-    applyLiveTone(def, toneFromClientX(el, def, x))
+    applyAt(lastX, pendingSnap)
   }
+
+  const stopWatch = watchSnapModifier((enableSnap) => {
+    pendingSnap = enableSnap
+    if (moveRaf) {
+      cancelAnimationFrame(moveRaf)
+      moveRaf = 0
+    }
+    pendingX = null
+    applyAt(lastX, enableSnap)
+  }, pendingSnap)
 
   const onMove = (ev: PointerEvent) => {
     pendingX = ev.clientX
+    lastX = ev.clientX
+    pendingSnap = snapEnabled(ev)
     if (moveRaf) return
     moveRaf = requestAnimationFrame(flushMove)
   }
-  const onUp = () => {
+  const onUp = (ev: PointerEvent) => {
+    stopWatch()
     if (moveRaf) {
       cancelAnimationFrame(moveRaf)
       moveRaf = 0
     }
     if (pendingX != null) {
-      applyLiveTone(def, toneFromClientX(el, def, pendingX))
+      applyAt(pendingX, snapEnabled(ev))
       pendingX = null
     }
     el.releasePointerCapture(e.pointerId)

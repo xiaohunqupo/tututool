@@ -8,6 +8,7 @@ import { useI18n } from '@/composables/useI18n'
 import type { MessageKey } from '@/i18n/messages'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import { buildMarks, snapEnabled, snapToMarks, watchSnapModifier } from '@/utils/snapModifier'
 
 type CropTab = 'size' | 'ratio'
 type SizeUnit = 'px' | 'cm' | 'in'
@@ -151,23 +152,10 @@ const unitOptions = computed(() => [
 ])
 
 /** Static angle ticks for marks + magnetic snap. */
-const angleSliderMarks = [-180, -135, -90, -45, 0, 45, 90, 135, 180]
+const angleSliderMarks = buildMarks(-180, 180, 45)
 /** Snap when within this many degrees of a tick. */
 const ANGLE_SNAP_DEG = 4
 const angleRailRef = ref<HTMLElement | null>(null)
-
-function snapAngleToMarks(deg: number) {
-  let nearest = angleSliderMarks[0]
-  let best = Number.POSITIVE_INFINITY
-  for (const mark of angleSliderMarks) {
-    const d = Math.abs(deg - mark)
-    if (d < best) {
-      best = d
-      nearest = mark
-    }
-  }
-  return best <= ANGLE_SNAP_DEG ? nearest : deg
-}
 
 function angleToPercent(deg: number) {
   return ((Math.min(180, Math.max(-180, deg)) + 180) / 360) * 100
@@ -476,8 +464,8 @@ function setCropRotateMode(mode: string | number | boolean) {
 /** Angle slider gesture — match/free straighten; never used by crop pan/handles. */
 let angleSliding = false
 
-function applyLiveAngle(raw: number) {
-  const snapped = snapAngleToMarks(raw)
+function applyLiveAngle(raw: number, enableSnap = true) {
+  const snapped = enableSnap ? snapToMarks(raw, angleSliderMarks, ANGLE_SNAP_DEG) : raw
   const next = Math.max(-180, Math.min(180, Math.round(snapped)))
   // Skip duplicate degrees while sliding — each setAngle forces a Fabric paint.
   if (angleSliding && angle.value === next) return
@@ -515,31 +503,51 @@ function onAngleRailPointerDown(e: PointerEvent) {
   if (!el) return
   e.preventDefault()
   el.setPointerCapture(e.pointerId)
-  applyLiveAngle(angleFromClientX(e.clientX))
+
+  let lastX = e.clientX
+  let pendingSnap = snapEnabled(e)
+  applyLiveAngle(angleFromClientX(lastX), pendingSnap)
 
   let moveRaf = 0
   let pendingX: number | null = null
 
+  const applyAt = (x: number, enableSnap: boolean) => {
+    applyLiveAngle(angleFromClientX(x), enableSnap)
+  }
+
   const flushMove = () => {
     moveRaf = 0
     if (pendingX == null) return
-    const x = pendingX
+    lastX = pendingX
     pendingX = null
-    applyLiveAngle(angleFromClientX(x))
+    applyAt(lastX, pendingSnap)
   }
+
+  const stopWatch = watchSnapModifier((enableSnap) => {
+    pendingSnap = enableSnap
+    if (moveRaf) {
+      cancelAnimationFrame(moveRaf)
+      moveRaf = 0
+    }
+    pendingX = null
+    applyAt(lastX, enableSnap)
+  }, pendingSnap)
 
   const onMove = (ev: PointerEvent) => {
     pendingX = ev.clientX
+    lastX = ev.clientX
+    pendingSnap = snapEnabled(ev)
     if (moveRaf) return
     moveRaf = requestAnimationFrame(flushMove)
   }
-  const onUp = () => {
+  const onUp = (ev: PointerEvent) => {
+    stopWatch()
     if (moveRaf) {
       cancelAnimationFrame(moveRaf)
       moveRaf = 0
     }
     if (pendingX != null) {
-      applyLiveAngle(angleFromClientX(pendingX))
+      applyAt(pendingX, snapEnabled(ev))
       pendingX = null
     }
     el.releasePointerCapture(e.pointerId)

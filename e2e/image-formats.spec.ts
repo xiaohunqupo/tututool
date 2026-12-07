@@ -85,13 +85,14 @@ test.describe('image open / save formats', () => {
     }
 
     await dialog.getByText('JPG', { exact: true }).click()
-    await expect(dialog.getByText(/质量/)).toBeVisible()
+    await expect(dialog.locator('.quality-label')).toContainText(/质量/)
     await expect(dialog.getByText(/预估体积/)).toContainText(/[KM]|B|计算/, { timeout: 15_000 })
 
     await dialog.getByText('ICO', { exact: true }).click()
     await expect(dialog.getByText('输出颜色')).toBeVisible()
     await expect(dialog.getByText('输出尺寸')).toBeVisible()
-    await expect(dialog.getByText(/24位真色彩\+Alpha通道/)).toBeVisible()
+    // Color depth lives in the closed t-select input value, not as text nodes.
+    await expect(dialog.getByRole('textbox', { name: '输出颜色' })).toHaveValue(/真色彩/)
     await expect(dialog.getByText(/预估体积/)).toContainText(/[KM]|B|计算/, { timeout: 15_000 })
 
     await dialog.getByText('JPG', { exact: true }).click()

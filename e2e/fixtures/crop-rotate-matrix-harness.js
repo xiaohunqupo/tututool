@@ -408,10 +408,13 @@
     await sleep(450);
 
     if (document.querySelector('.tt-submenu.adjust') || document.querySelector('.crop-hole')) {
-      if (!clickRail('文字')) throw new Error('rail: 文字 not found');
+      // tool.annotate was renamed 文字 → 添加; leave adjust via §0 tool switch.
+      if (!clickRail('添加')) throw new Error('rail: 添加 not found');
       if (
         !(await waitFor(
-          () => document.querySelector('.panel-title')?.textContent?.trim() === '文字',
+          () =>
+            !!document.querySelector('.tt-submenu.annotate') &&
+            !document.querySelector('.crop-hole'),
         ))
       ) {
         throw new Error('did not leave adjust');

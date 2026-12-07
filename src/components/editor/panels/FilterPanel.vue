@@ -15,11 +15,18 @@ import {
   scaleFilterOps,
   type FilterPreset,
 } from '@/utils/filterPresets'
+import { buildMarks, snapEnabled, snapToMarks, watchSnapModifier } from '@/utils/snapModifier'
 
 const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
+
+const INTENSITY_MIN = 0
+const INTENSITY_MAX = 100
+const INTENSITY_MARK_STEP = 10
+const INTENSITY_SNAP = 2
+const intensityMarks = buildMarks(INTENSITY_MIN, INTENSITY_MAX, INTENSITY_MARK_STEP)
 
 const thumbUrl = ref('')
 const intensity = ref(100)
@@ -75,18 +82,94 @@ function pickPreset(preset: FilterPreset) {
   void ensureActivePresetVisible()
 }
 
-function onIntensityInput(value: unknown) {
-  const n = typeof value === 'number' ? value : Number(value)
-  if (!Number.isFinite(n)) return
+function intensityToPercent(ui: number) {
+  const clamped = Math.min(INTENSITY_MAX, Math.max(INTENSITY_MIN, ui))
+  return ((clamped - INTENSITY_MIN) / (INTENSITY_MAX - INTENSITY_MIN)) * 100
+}
+
+function intensityFromClientX(el: HTMLElement, clientX: number) {
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0) return intensity.value
+  const pct = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+  return INTENSITY_MIN + pct * (INTENSITY_MAX - INTENSITY_MIN)
+}
+
+function applyLiveIntensity(raw: number, enableSnap: boolean) {
+  const snapped = enableSnap ? snapToMarks(raw, intensityMarks, INTENSITY_SNAP) : Math.round(raw)
+  const next = Math.max(INTENSITY_MIN, Math.min(INTENSITY_MAX, Math.round(snapped)))
+  if (sliding.value && intensity.value === next) return
   sliding.value = true
-  intensity.value = Math.round(n)
+  intensity.value = next
   applyActive(false)
 }
 
-function onIntensityCommit() {
+function commitIntensityGesture() {
   if (!sliding.value) return
   sliding.value = false
   api?.commitFilters()
+}
+
+function onIntensityRailPointerDown(e: PointerEvent) {
+  if (e.button !== 0) return
+  const el = e.currentTarget as HTMLElement
+  e.preventDefault()
+  el.setPointerCapture(e.pointerId)
+
+  let lastX = e.clientX
+  let pendingSnap = snapEnabled(e)
+  applyLiveIntensity(intensityFromClientX(el, lastX), pendingSnap)
+
+  let moveRaf = 0
+  let pendingX: number | null = null
+
+  const applyAt = (x: number, enableSnap: boolean) => {
+    applyLiveIntensity(intensityFromClientX(el, x), enableSnap)
+  }
+
+  const flushMove = () => {
+    moveRaf = 0
+    if (pendingX == null) return
+    lastX = pendingX
+    pendingX = null
+    applyAt(lastX, pendingSnap)
+  }
+
+  const stopWatch = watchSnapModifier((enableSnap) => {
+    pendingSnap = enableSnap
+    if (moveRaf) {
+      cancelAnimationFrame(moveRaf)
+      moveRaf = 0
+    }
+    pendingX = null
+    applyAt(lastX, enableSnap)
+  }, pendingSnap)
+
+  const onMove = (ev: PointerEvent) => {
+    pendingX = ev.clientX
+    lastX = ev.clientX
+    pendingSnap = snapEnabled(ev)
+    if (moveRaf) return
+    moveRaf = requestAnimationFrame(flushMove)
+  }
+  const onUp = (ev: PointerEvent) => {
+    stopWatch()
+    if (moveRaf) {
+      cancelAnimationFrame(moveRaf)
+      moveRaf = 0
+    }
+    if (pendingX != null) {
+      applyAt(pendingX, snapEnabled(ev))
+      pendingX = null
+    }
+    el.releasePointerCapture(e.pointerId)
+    el.removeEventListener('pointermove', onMove)
+    el.removeEventListener('pointerup', onUp)
+    el.removeEventListener('pointercancel', onUp)
+    commitIntensityGesture()
+  }
+  el.addEventListener('pointermove', onMove)
+  el.addEventListener('pointerup', onUp)
+  el.addEventListener('pointercancel', onUp)
 }
 
 function onIntensityNumber(value: unknown) {
@@ -98,7 +181,7 @@ function onIntensityNumber(value: unknown) {
   }
   const n = typeof value === 'number' ? value : Number(value)
   if (!Number.isFinite(n)) return
-  intensity.value = Math.round(n)
+  intensity.value = Math.max(INTENSITY_MIN, Math.min(INTENSITY_MAX, Math.round(n)))
   applyActive(true)
   sliding.value = false
 }
@@ -198,8 +281,8 @@ watch(showDetails, (visible, wasVisible) => {
               theme="normal"
               align="center"
               :model-value="intensity"
-              :min="0"
-              :max="100"
+              :min="INTENSITY_MIN"
+              :max="INTENSITY_MAX"
               :step="1"
               :decimal-places="0"
               :input-props="{ clearable: true }"
@@ -210,19 +293,23 @@ watch(showDetails, (visible, wasVisible) => {
           </div>
           <div
             class="detail-rail"
-            @pointerup="onIntensityCommit"
-            @pointercancel="onIntensityCommit"
-            @lostpointercapture="onIntensityCommit"
+            role="slider"
+            tabindex="0"
+            :aria-valuemin="INTENSITY_MIN"
+            :aria-valuemax="INTENSITY_MAX"
+            :aria-valuenow="intensity"
+            :aria-label="t('filter.intensity')"
+            @pointerdown="onIntensityRailPointerDown"
           >
-            <t-slider
-              :model-value="intensity"
-              :min="0"
-              :max="100"
-              :step="1"
-              @change="onIntensityInput"
-              @mouseup="onIntensityCommit"
-              @touchend="onIntensityCommit"
+            <div class="detail-rail-track" />
+            <div class="detail-rail-fill" :style="{ width: `${intensityToPercent(intensity)}%` }" />
+            <span
+              v-for="mark in intensityMarks"
+              :key="mark"
+              class="detail-rail-mark"
+              :style="{ left: `${intensityToPercent(mark)}%` }"
             />
+            <span class="detail-rail-thumb" :style="{ left: `${intensityToPercent(intensity)}%` }" />
           </div>
         </div>
       </div>
@@ -357,9 +444,48 @@ watch(showDetails, (visible, wasVisible) => {
 }
 .detail-rail {
   position: relative;
+  height: calc(var(--td-comp-paddingTB-xs) * 2 + var(--td-size-2));
+  touch-action: none;
+  cursor: pointer;
+  user-select: none;
 }
-.detail-rail :deep(.t-slider) {
-  margin: 0;
-  padding: 8px 0;
+.detail-rail-track,
+.detail-rail-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: var(--td-size-2);
+  border-radius: var(--td-radius-round);
+  transform: translateY(-50%);
+  background: var(--td-bg-color-component);
+}
+.detail-rail-fill {
+  right: auto;
+  background: var(--td-brand-color);
+  pointer-events: none;
+}
+.detail-rail-mark {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: var(--td-size-3);
+  background: color-mix(in srgb, var(--td-text-color-secondary) 45%, transparent);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.detail-rail-thumb {
+  position: absolute;
+  top: 50%;
+  width: var(--td-comp-size-xxs);
+  height: var(--td-comp-size-xxs);
+  border-radius: var(--td-radius-circle);
+  border: 2px solid var(--td-brand-color);
+  background: var(--td-bg-color-container);
+  box-sizing: border-box;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  box-shadow: var(--td-shadow-1);
+  z-index: 2;
 }
 </style>

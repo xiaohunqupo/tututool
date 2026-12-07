@@ -21,5 +21,6 @@
     "src/auto-imports.d.ts",
     "src/components.d.ts",
     "node_modules/tdesign-vue-next/global.d.ts"
-  ]
+  ],
+  "exclude": ["src/**/*.test.ts"]
 }

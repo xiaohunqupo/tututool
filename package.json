@@ -63,8 +63,10 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
+    "test:unit": "node --experimental-strip-types --test src/utils/snapModifier.test.ts",
     "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui"
+    "test:e2e:ui": "playwright test --ui",
+    "test": "npm run test:unit && npm run test:e2e"
   },
   "peerDependencies": {
     "@lucide/vue": "^0.460.0 || ^1.0.0",
