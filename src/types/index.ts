@@ -8,7 +8,9 @@ export type EditorTool =
   | 'adjust'
   | 'annotate'
   | 'mask'
+  | 'tone'
   | 'filter'
+  | 'optimize'
   | null
 
 /** Sub-layouts inside the unified annotate tool (text / shapes / draw / icons). */

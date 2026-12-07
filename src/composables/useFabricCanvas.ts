@@ -17,6 +17,8 @@ import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { createHistory, type HistoryApi } from '@/composables/useHistory'
 import type { ExportFormat } from '@/types'
+import type { FilterOp } from '@/utils/filterPresets'
+import { getOptimizePreset } from '@/utils/optimizePresets'
 import { convertImageBlob } from '@/composables/useImageIO'
 
 export type CropShape = 'rect' | 'roundRect' | 'ellipse'
@@ -142,7 +144,14 @@ export interface FabricCanvasApi {
   addIcon: (kind?: 'star' | 'heart' | 'location' | 'arrow' | 'polygon') => Promise<void>
   styleActiveText: (patch: Record<string, unknown>) => void
   styleActiveShape: (patch: Record<string, unknown>) => void
-  applyFilter: (name: string, value?: number) => void
+  applyFilter: (
+    name: string,
+    value?: number | number[],
+    opts?: { history?: boolean },
+  ) => void
+  applyFilterPreset: (ops: FilterOp[]) => void
+  applyOptimizePreset: (id: string) => void
+  commitFilters: () => void
   clearFilters: () => void
   deleteActive: () => void
   exportBlob: (mime: ExportFormat, quality?: number) => Promise<Blob>
@@ -3423,28 +3432,106 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.markDirty()
   }
 
-  function applyFilter(name: string, value = 0) {
-    const img = getMainImage()
-    const canvas = canvasRef.value
-    if (!img || !canvas) return
+  function buildFabricFilter(name: string, value: number | number[] = 0) {
+    const num = typeof value === 'number' ? value : 0
     const map: Record<string, () => unknown> = {
       Grayscale: () => new filters.Grayscale(),
       Invert: () => new filters.Invert(),
       Sepia: () => new filters.Sepia(),
-      Brightness: () => new filters.Brightness({ brightness: value }),
-      Contrast: () => new filters.Contrast({ contrast: value }),
-      Noise: () => new filters.Noise({ noise: Math.round(value * 400) }),
-      Pixelate: () => new filters.Pixelate({ blocksize: Math.max(2, Math.round(value * 20)) }),
-      Blur: () => new filters.Blur({ blur: Math.max(0, value) }),
-      Saturation: () => new filters.Saturation({ saturation: value }),
+      BlackWhite: () => new filters.BlackWhite(),
+      Vintage: () => new filters.Vintage(),
+      Kodachrome: () => new filters.Kodachrome(),
+      Polaroid: () => new filters.Polaroid(),
+      Brownie: () => new filters.Brownie(),
+      Technicolor: () => new filters.Technicolor(),
+      Brightness: () => new filters.Brightness({ brightness: num }),
+      Contrast: () => new filters.Contrast({ contrast: num }),
+      Noise: () => new filters.Noise({ noise: Math.round(num * 400) }),
+      Pixelate: () => new filters.Pixelate({ blocksize: Math.max(2, Math.round(num * 20)) }),
+      Blur: () => new filters.Blur({ blur: Math.max(0, num) }),
+      Saturation: () => new filters.Saturation({ saturation: num }),
+      Vibrance: () => new filters.Vibrance({ vibrance: num }),
+      HueRotation: () => new filters.HueRotation({ rotation: num }),
+      Gamma: () =>
+        new filters.Gamma({
+          gamma: Array.isArray(value) && value.length === 3
+            ? (value as [number, number, number])
+            : [1, 1, 1],
+        }),
+      ColorMatrix: () =>
+        new filters.ColorMatrix({
+          matrix: Array.isArray(value) ? value : undefined,
+        }),
+      Convolute: () =>
+        new filters.Convolute({
+          matrix: Array.isArray(value) ? value : [0, 0, 0, 0, 1, 0, 0, 0, 0],
+        }),
     }
-    const factory = map[name]
-    if (!factory) return
+    return map[name]?.() ?? null
+  }
+
+  function applyFilter(
+    name: string,
+    value: number | number[] = 0,
+    opts?: { history?: boolean },
+  ) {
+    const img = getMainImage()
+    const canvas = canvasRef.value
+    if (!img || !canvas) return
+    const zeroable = new Set([
+      'Brightness',
+      'Contrast',
+      'Saturation',
+      'Vibrance',
+      'HueRotation',
+      'Blur',
+      'Noise',
+      'Pixelate',
+    ])
     const list = (img.filters || []).filter((f) => f && (f as { type?: string }).type !== name)
-    list.push(factory() as (typeof list)[number])
+    const isZeroNumber = typeof value === 'number' && value === 0 && zeroable.has(name)
+    const isIdentityGamma =
+      name === 'Gamma' &&
+      Array.isArray(value) &&
+      value.length === 3 &&
+      value.every((v) => Math.abs(Number(v) - 1) < 0.001)
+    if (!isZeroNumber && !isIdentityGamma) {
+      const next = buildFabricFilter(name, value)
+      if (!next) return
+      list.push(next as (typeof list)[number])
+    }
     img.filters = list
     img.applyFilters()
     canvas.requestRenderAll()
+    if (opts?.history !== false) history.push()
+    workspace.markDirty()
+  }
+
+  function applyFilterPreset(ops: FilterOp[]) {
+    const img = getMainImage()
+    const canvas = canvasRef.value
+    if (!img || !canvas) return
+    const list: NonNullable<FabricImage['filters']> = []
+    for (const op of ops) {
+      const value =
+        'value' in op ? op.value : 'matrix' in op ? op.matrix : 0
+      const next = buildFabricFilter(op.type, value as number | number[])
+      if (next) list.push(next as (typeof list)[number])
+    }
+    img.filters = list
+    img.applyFilters()
+    canvas.requestRenderAll()
+    history.push()
+    workspace.markDirty()
+  }
+
+  function applyOptimizePreset(id: string) {
+    const preset = getOptimizePreset(id)
+    if (!preset || preset.disabled) return
+    applyFilterPreset(preset.ops)
+  }
+
+  function commitFilters() {
     history.push()
     workspace.markDirty()
   }
@@ -3643,6 +3730,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     styleActiveText,
     styleActiveShape,
     applyFilter,
+    applyFilterPreset,
+    applyOptimizePreset,
+    commitFilters,
     clearFilters,
     deleteActive,
     exportBlob,

@@ -1,120 +1,139 @@
 <script setup lang="ts">
-import { inject, reactive, ref } from 'vue'
+import { inject } from 'vue'
+import { useEditorStore } from '@/stores/editor'
+import { useI18n } from '@/composables/useI18n'
 import { fabricApiKey } from '@/composables/canvasContext'
+import type { MessageKey } from '@/i18n/messages'
+import SvgIcon from '@/components/editor/SvgIcon.vue'
+import {
+  FILTER_CATEGORIES,
+  presetsByCategory,
+  type FilterPreset,
+} from '@/utils/filterPresets'
 
+const editor = useEditorStore()
 const api = inject(fabricApiKey)
+const { t } = useI18n()
 
-const toggles = reactive<Record<string, boolean>>({
-  Grayscale: false,
-  Invert: false,
-  Sepia: false,
-})
-
-const brightness = ref(0)
-const blur = ref(0)
-const noise = ref(0)
-const pixel = ref(0.2)
-
-function asNumber(value: unknown) {
-  return typeof value === 'number' ? value : Number(value)
-}
-
-function onToggle(name: string, checked: unknown) {
-  const on = Boolean(checked)
-  toggles[name] = on
-  if (on) {
-    api?.applyFilter(name)
+function pickPreset(preset: FilterPreset) {
+  if (preset.comingSoon) return
+  editor.activeFilterPreset = preset.id
+  editor.activeOptimizePreset = ''
+  if (!preset.ops.length) {
+    api?.clearFilters()
     return
   }
-  api?.clearFilters()
-  Object.entries(toggles).forEach(([key, enabled]) => {
-    if (enabled) api?.applyFilter(key)
-  })
-  if (brightness.value) api?.applyFilter('Brightness', brightness.value)
-  if (blur.value) api?.applyFilter('Blur', blur.value)
-  if (noise.value) api?.applyFilter('Noise', noise.value)
-  if (pixel.value) api?.applyFilter('Pixelate', pixel.value)
+  api?.applyFilterPreset(preset.ops)
 }
 
-function clearAll() {
-  Object.keys(toggles).forEach((k) => {
-    toggles[k] = false
-  })
-  brightness.value = 0
-  blur.value = 0
-  noise.value = 0
-  pixel.value = 0.2
-  api?.clearFilters()
+function labelOf(key: string) {
+  return t(key as MessageKey)
 }
 </script>
 
 <template>
-  <div class="tt-submenu">
-    <div class="tt-submenu-section">
-      <div class="tt-submenu-label">基础滤镜</div>
-      <t-list size="small">
-        <t-list-item>
-          灰度 Grayscale
-          <template #action>
-            <t-switch :value="toggles.Grayscale" @change="(v) => onToggle('Grayscale', v)" />
-          </template>
-        </t-list-item>
-        <t-list-item>
-          反相 Invert
-          <template #action>
-            <t-switch :value="toggles.Invert" @change="(v) => onToggle('Invert', v)" />
-          </template>
-        </t-list-item>
-        <t-list-item>
-          棕褐 Sepia
-          <template #action>
-            <t-switch :value="toggles.Sepia" @change="(v) => onToggle('Sepia', v)" />
-          </template>
-        </t-list-item>
-      </t-list>
-    </div>
-
-    <div class="tt-range-block">
-      <div class="tt-range-head"><span>亮度</span><strong>{{ brightness.toFixed(2) }}</strong></div>
-      <t-slider
-        v-model="brightness"
-        :min="-1"
-        :max="1"
-        :step="0.01"
-        @change="(v) => api?.applyFilter('Brightness', asNumber(v))"
-      />
-    </div>
-    <div class="tt-range-block">
-      <div class="tt-range-head"><span>模糊</span><strong>{{ blur.toFixed(2) }}</strong></div>
-      <t-slider
-        v-model="blur"
-        :min="0"
-        :max="1"
-        :step="0.01"
-        @change="(v) => api?.applyFilter('Blur', asNumber(v))"
-      />
-    </div>
-    <div class="tt-range-block">
-      <div class="tt-range-head"><span>噪点</span><strong>{{ noise.toFixed(2) }}</strong></div>
-      <t-slider
-        v-model="noise"
-        :min="0"
-        :max="1"
-        :step="0.01"
-        @change="(v) => api?.applyFilter('Noise', asNumber(v))"
-      />
-    </div>
-    <div class="tt-range-block">
-      <div class="tt-range-head"><span>像素化</span><strong>{{ pixel.toFixed(2) }}</strong></div>
-      <t-slider
-        v-model="pixel"
-        :min="0.05"
-        :max="1"
-        :step="0.01"
-        @change="(v) => api?.applyFilter('Pixelate', asNumber(v))"
-      />
-    </div>
-
-    <t-button block theme="danger" variant="outline" @click="clearAll">清除全部滤镜</t-button>
+  <div class="tt-submenu filter-panel">
+    <section
+      v-for="cat in FILTER_CATEGORIES"
+      :key="cat.id"
+      class="tt-submenu-section filter-cat"
+    >
+      <div class="section-title">
+        <SvgIcon name="filter" :size="18" />
+        {{ labelOf(cat.labelKey) }}
+      </div>
+      <div class="preset-grid">
+        <button
+          v-for="preset in presetsByCategory(cat.id)"
+          :key="preset.id"
+          type="button"
+          class="preset-tile"
+          :class="{
+            active: editor.activeFilterPreset === preset.id,
+            soon: preset.comingSoon,
+          }"
+          :title="labelOf(preset.labelKey)"
+          :disabled="preset.comingSoon"
+          @click="pickPreset(preset)"
+        >
+          <span
+            class="preset-preview"
+            :style="{ filter: preset.cssPreview }"
+            aria-hidden="true"
+          />
+          <span class="preset-label">{{ labelOf(preset.labelKey) }}</span>
+        </button>
+      </div>
+    </section>
   </div>
 </template>
+
+<style scoped>
+.filter-panel.tt-submenu {
+  gap: 0;
+}
+.section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  font: var(--td-font-title-medium);
+  color: var(--td-text-color-primary);
+}
+.filter-cat + .filter-cat {
+  margin-top: var(--td-comp-margin-xxl);
+  padding-top: var(--td-comp-margin-xxl);
+  border-top: 1px solid var(--td-component-border);
+}
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.preset-tile {
+  position: relative;
+  display: block;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  overflow: hidden;
+  background: transparent;
+  cursor: pointer;
+  aspect-ratio: 1;
+}
+.preset-tile:hover {
+  border-color: color-mix(in srgb, var(--tt-brand) 35%, transparent);
+}
+.preset-tile.active {
+  border-color: var(--tt-brand);
+}
+.preset-tile.soon {
+  cursor: default;
+  opacity: 0.72;
+}
+.preset-tile.soon:hover {
+  border-color: transparent;
+}
+.preset-preview {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background:
+    radial-gradient(ellipse 55% 40% at 30% 28%, #ffe8c8 0%, transparent 70%),
+    radial-gradient(ellipse 50% 45% at 72% 35%, #9ad0ff 0%, transparent 65%),
+    linear-gradient(160deg, #6db3f2 0%, #7bc67e 42%, #e8c07a 72%, #d9896c 100%);
+}
+.preset-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 14px 4px 5px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.72));
+  color: #fff;
+  font: var(--td-font-mark-small);
+  line-height: 1.2;
+  text-align: center;
+  pointer-events: none;
+  word-break: break-all;
+}
+</style>

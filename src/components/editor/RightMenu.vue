@@ -10,7 +10,9 @@ import SvgIcon from '@/components/editor/SvgIcon.vue'
 import AdjustPanel from '@/components/editor/panels/AdjustPanel.vue'
 import AnnotatePanel from '@/components/editor/panels/AnnotatePanel.vue'
 import MaskPanel from '@/components/editor/panels/MaskPanel.vue'
+import TonePanel from '@/components/editor/panels/TonePanel.vue'
 import FilterPanel from '@/components/editor/panels/FilterPanel.vue'
+import OptimizePanel from '@/components/editor/panels/OptimizePanel.vue'
 
 const editor = useEditorStore()
 const { t } = useI18n()
@@ -19,7 +21,9 @@ const toolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: To
   { key: 'adjust', labelKey: 'tool.adjust', icon: 'adjust' },
   { key: 'annotate', labelKey: 'tool.annotate', icon: 'annotate' },
   { key: 'mask', labelKey: 'tool.mask', icon: 'mask' },
+  { key: 'tone', labelKey: 'tool.tone', icon: 'tone' },
   { key: 'filter', labelKey: 'tool.filter', icon: 'filter' },
+  { key: 'optimize', labelKey: 'tool.optimize', icon: 'optimize' },
 ]
 
 const tools = computed(() =>
@@ -54,7 +58,9 @@ const panelTitle = computed(
         <AdjustPanel v-if="editor.activeTool === 'adjust'" />
         <AnnotatePanel v-else-if="editor.activeTool === 'annotate'" />
         <MaskPanel v-else-if="editor.activeTool === 'mask'" />
+        <TonePanel v-else-if="editor.activeTool === 'tone'" />
         <FilterPanel v-else-if="editor.activeTool === 'filter'" />
+        <OptimizePanel v-else-if="editor.activeTool === 'optimize'" />
       </div>
     </div>
     <nav class="rail" :aria-label="t('tool.rail')">

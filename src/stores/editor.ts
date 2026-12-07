@@ -5,6 +5,9 @@ import type { AnnotateLayout, EditorTool } from '@/types'
 export const useEditorStore = defineStore('editor', () => {
   const activeTool = ref<EditorTool>(null)
   const annotateLayout = ref<AnnotateLayout>('text')
+  const activeFilterPreset = ref('original')
+  const activeOptimizePreset = ref('')
+  const optimizeTab = ref<'text' | 'portrait' | 'drawing'>('text')
   const brushColor = ref('#e34d59')
   const brushWidth = ref(4)
   const brushStrokeStyle = ref<'solid' | 'dashed' | 'dotted'>('solid')
@@ -41,6 +44,10 @@ export const useEditorStore = defineStore('editor', () => {
     }
   }
 
+  function setOptimizeTab(tab: 'text' | 'portrait' | 'drawing') {
+    optimizeTab.value = tab
+  }
+
   function setTool(tool: EditorTool) {
     if (tool === null) {
       activeTool.value = null
@@ -52,6 +59,10 @@ export const useEditorStore = defineStore('editor', () => {
   return {
     activeTool,
     annotateLayout,
+    activeFilterPreset,
+    activeOptimizePreset,
+    optimizeTab,
+    setOptimizeTab,
     brushColor,
     brushWidth,
     brushStrokeStyle,
