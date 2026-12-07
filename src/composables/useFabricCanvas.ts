@@ -149,7 +149,7 @@ export interface FabricCanvasApi {
     value?: number | number[],
     opts?: { history?: boolean },
   ) => void
-  applyFilterPreset: (ops: FilterOp[]) => void
+  applyFilterPreset: (ops: FilterOp[], opts?: { history?: boolean }) => void
   applyOptimizePreset: (id: string) => void
   commitFilters: () => void
   clearFilters: () => void
@@ -3507,7 +3507,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.markDirty()
   }
 
-  function applyFilterPreset(ops: FilterOp[]) {
+  function applyFilterPreset(ops: FilterOp[], opts?: { history?: boolean }) {
     const img = getMainImage()
     const canvas = canvasRef.value
     if (!img || !canvas) return
@@ -3521,7 +3521,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     img.filters = list
     img.applyFilters()
     canvas.requestRenderAll()
-    history.push()
+    if (opts?.history !== false) history.push()
     workspace.markDirty()
   }
 

@@ -152,3 +152,8 @@ export function optimizePresetsByTab(tab: OptimizeTab): OptimizePreset[] {
 export function getOptimizePreset(id: string): OptimizePreset | undefined {
   return OPTIMIZE_PRESETS.find((p) => p.id === id)
 }
+
+/** Enabled presets with real ops can expose intensity in the detail section. */
+export function optimizeSupportsDetails(preset: OptimizePreset | undefined): boolean {
+  return Boolean(preset && !preset.disabled && preset.ops.length > 0)
+}

@@ -101,6 +101,8 @@ const tools = computed(() =>
   background: var(--tt-chrome-bg);
 }
 .panel-body {
+  display: flex;
+  flex-direction: column;
   padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-l);
   overflow: auto;
   flex: 1;

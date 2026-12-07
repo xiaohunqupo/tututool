@@ -656,3 +656,123 @@ export const FILTER_PRESETS: FilterPreset[] = [
 export function presetsByCategory(category: FilterCategory) {
   return FILTER_PRESETS.filter((p) => p.category === category)
 }
+
+export function getFilterPreset(id: string): FilterPreset | undefined {
+  return FILTER_PRESETS.find((p) => p.id === id)
+}
+
+/** Presets with real ops can expose intensity in the detail section. */
+export function presetSupportsDetails(preset: FilterPreset | undefined): boolean {
+  return Boolean(preset && !preset.comingSoon && preset.ops.length > 0)
+}
+
+const IDENTITY_COLOR_MATRIX = [
+  1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0,
+]
+
+const GRAYSCALE_MATRIX = [
+  0.2126, 0.7152, 0.0722, 0, 0, 0.2126, 0.7152, 0.0722, 0, 0, 0.2126, 0.7152,
+  0.0722, 0, 0, 0, 0, 0, 1, 0,
+]
+
+const SEPIA_MATRIX = [
+  0.393, 0.769, 0.189, 0, 0, 0.349, 0.686, 0.168, 0, 0, 0.272, 0.534, 0.131, 0,
+  0, 0, 0, 0, 1, 0,
+]
+
+const INVERT_MATRIX = [
+  -1, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, -1, 0, 1, 0, 0, 0, 1, 0,
+]
+
+const IDENTITY_CONVOLUTE = [0, 0, 0, 0, 1, 0, 0, 0, 0]
+
+function lerpNumber(a: number, b: number, t: number) {
+  return a + (b - a) * t
+}
+
+function lerpMatrix(from: number[], to: number[], t: number) {
+  const len = Math.min(from.length, to.length)
+  const out = new Array<number>(len)
+  for (let i = 0; i < len; i += 1) {
+    out[i] = lerpNumber(from[i]!, to[i]!, t)
+  }
+  return out
+}
+
+/**
+ * Scale a preset toward identity by intensity `t` in [0, 1].
+ * Parametric ops lerp; grayscale/sepia/invert use ColorMatrix blends;
+ * complex named film looks stay full-strength whenever t > 0.
+ */
+export function scaleFilterOps(ops: FilterOp[], t: number): FilterOp[] {
+  const k = Math.max(0, Math.min(1, t))
+  if (k <= 0) return []
+  if (k >= 1) return ops.map((op) => ({ ...op }))
+
+  const out: FilterOp[] = []
+  for (const op of ops) {
+    switch (op.type) {
+      case 'Brightness':
+      case 'Contrast':
+      case 'Saturation':
+      case 'Vibrance':
+      case 'HueRotation':
+      case 'Blur':
+      case 'Noise':
+      case 'Pixelate':
+        out.push({ type: op.type, value: op.value * k })
+        break
+      case 'Gamma':
+        out.push({
+          type: 'Gamma',
+          value: [
+            lerpNumber(1, op.value[0], k),
+            lerpNumber(1, op.value[1], k),
+            lerpNumber(1, op.value[2], k),
+          ],
+        })
+        break
+      case 'ColorMatrix':
+        out.push({
+          type: 'ColorMatrix',
+          matrix: lerpMatrix(IDENTITY_COLOR_MATRIX, op.matrix, k),
+        })
+        break
+      case 'Convolute':
+        out.push({
+          type: 'Convolute',
+          matrix: lerpMatrix(IDENTITY_CONVOLUTE, op.matrix, k),
+        })
+        break
+      case 'Grayscale':
+      case 'BlackWhite':
+        out.push({
+          type: 'ColorMatrix',
+          matrix: lerpMatrix(IDENTITY_COLOR_MATRIX, GRAYSCALE_MATRIX, k),
+        })
+        break
+      case 'Sepia':
+        out.push({
+          type: 'ColorMatrix',
+          matrix: lerpMatrix(IDENTITY_COLOR_MATRIX, SEPIA_MATRIX, k),
+        })
+        break
+      case 'Invert':
+        out.push({
+          type: 'ColorMatrix',
+          matrix: lerpMatrix(IDENTITY_COLOR_MATRIX, INVERT_MATRIX, k),
+        })
+        break
+      case 'Vintage':
+      case 'Kodachrome':
+      case 'Polaroid':
+      case 'Brownie':
+      case 'Technicolor':
+        out.push({ ...op })
+        break
+      default:
+        break
+    }
+  }
+  return out
+}
