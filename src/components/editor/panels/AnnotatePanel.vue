@@ -386,14 +386,20 @@ function setTextStroke(value: string) {
         <div class="prop-list">
           <div class="tt-range-block">
             <div class="tt-range-head">
-              <span>{{ t('annotate.opacity') }}</span>
+              <span class="prop-label with-icon">
+                <SvgIcon name="opacity" :size="15" />
+                {{ t('annotate.opacity') }}
+              </span>
               <strong>{{ opacityPercent }}%</strong>
             </div>
             <t-slider v-model="opacityPercent" :min="0" :max="100" />
           </div>
 
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.textColor') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="textColor" :size="15" />
+              {{ t('annotate.textColor') }}
+            </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.textColor')">
                 <i class="color-swatch" :style="{ backgroundColor: editor.textColor }" />
@@ -412,7 +418,10 @@ function setTextStroke(value: string) {
           </div>
 
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.textFill') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="textFill" :size="15" />
+              {{ t('annotate.textFill') }}
+            </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.textFill')">
                 <i
@@ -440,7 +449,10 @@ function setTextStroke(value: string) {
           </div>
 
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.textStroke') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="textStroke" :size="15" />
+              {{ t('annotate.textStroke') }}
+            </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.textStroke')">
                 <i
@@ -846,6 +858,13 @@ function setTextStroke(value: string) {
   flex: 0 0 4.5em;
   font: var(--td-font-body-small);
   color: var(--td-text-color-secondary);
+}
+.prop-label.with-icon {
+  flex-basis: 7.5em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
 }
 .prop-controls {
   display: inline-flex;

@@ -135,7 +135,7 @@ watch(
 .nav {
   /* absolute: stay inside stage; do not use relative (overrides parent .navigator) */
   position: absolute;
-  left: 12px;
+  right: 12px;
   bottom: 12px;
   z-index: 8;
   box-sizing: content-box;
