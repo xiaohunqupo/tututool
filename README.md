@@ -128,7 +128,8 @@ Convert / compress page:
 | `npm run format` | Prettier |
 | `npm run test:e2e` | Playwright e2e (crop/rotate matrix + image formats) |
 
-Format open/save manual checklist: [docs/格式测试流程.md](./docs/格式测试流程.md).
+Format open/save manual checklist: [docs/格式测试流程.md](./docs/格式测试流程.md).  
+Product roadmap: [docs/路线图.md](./docs/路线图.md).
 
 ## Project Layout
 

@@ -240,7 +240,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   const canvasRef = shallowRef<Canvas | null>(null)
   const workspace = useWorkspaceStore()
   const editor = useEditorStore()
-  const history = createHistory(() => canvasRef.value)
+  let afterHistoryRestore: (() => void) | null = null
+  const history = createHistory(() => canvasRef.value, {
+    onRestore: () => afterHistoryRestore?.(),
+  })
   let stageResizeObserver: ResizeObserver | null = null
   let stageResizeRaf = 0
   let fitScheduleToken = 0
@@ -1490,8 +1493,25 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   function getMainImage() {
     const canvas = canvasRef.value
     if (!canvas) return null
-    return (canvas.getObjects().find((o) => (o as FabricObject & { ttMain?: boolean }).ttMain) ||
-      null) as FabricImage | null
+    const tagged = canvas
+      .getObjects()
+      .find((o) => (o as FabricObject & { ttMain?: boolean }).ttMain)
+    if (tagged) return tagged as FabricImage
+    // Legacy history snapshots omitted ttMain — promote the bottom-most image.
+    const fallback = canvas.getObjects().find((o) => o instanceof FabricImage || o.type === 'Image')
+    if (fallback) {
+      ;(fallback as FabricObject & { ttMain?: boolean }).ttMain = true
+      return fallback as FabricImage
+    }
+    return null
+  }
+
+  function rebindMainImageAfterHistory() {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    const img = getMainImage()
+    if (img) lockMainImage(img)
+    applyToolEffects()
   }
 
   function mount(el: HTMLCanvasElement) {
@@ -1940,7 +1960,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     // Keep document image under overlays
     canvas.sendObjectToBack(img)
     fitToView()
-    history.reset(JSON.stringify(canvas.toJSON()))
+    history.reset(history.snapshot(canvas))
     history.push()
   }
 
@@ -2059,6 +2079,34 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvasRef.value?.requestRenderAll()
   }
 
+  /** Filter / tone / optimize: view-only — no object drag or transform handles. */
+  function isViewOnlyTool(tool: typeof editor.activeTool) {
+    return tool === 'filter' || tool === 'tone' || tool === 'optimize'
+  }
+
+  function lockCanvasInteraction() {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    canvas.isDrawingMode = false
+    canvas.selection = false
+    canvas.skipTargetFind = true
+    canvas.discardActiveObject()
+    canvas.getObjects().forEach((obj) => {
+      const isMain = (obj as FabricObject & { ttMain?: boolean }).ttMain
+      if (isMain) {
+        lockMainImage(obj as FabricImage)
+        return
+      }
+      obj.set({
+        selectable: false,
+        evented: false,
+        hasControls: false,
+        hasBorders: false,
+      })
+    })
+    canvas.requestRenderAll()
+  }
+
   function applyToolEffects() {
     const canvas = canvasRef.value
     if (!canvas) return
@@ -2074,7 +2122,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (tool !== 'adjust' && isCropping()) {
       void applyCrop()
     }
+    if (isViewOnlyTool(tool)) {
+      lockCanvasInteraction()
+      return
+    }
+    if (workspace.mode === 'edit' && !isCropping()) {
+      setInteractive(true)
+    }
   }
+
+  afterHistoryRestore = rebindMainImageAfterHistory
 
   function flip(axis: 'x' | 'y') {
     const img = getMainImage()

@@ -128,7 +128,8 @@ app.mount('#app')
 | `npm run format` | Prettier |
 | `npm run test:e2e` | Playwright e2e（裁剪/旋转矩阵 + 图片格式） |
 
-打开/保存格式手工清单见 [docs/格式测试流程.md](./格式测试流程.md)。
+打开/保存格式手工清单见 [docs/格式测试流程.md](./docs/格式测试流程.md)。  
+产品版本规划见 [docs/路线图.md](./docs/路线图.md)。
 
 ## 目录结构
 

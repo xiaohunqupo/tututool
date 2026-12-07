@@ -14,6 +14,7 @@ import {
   File1Icon,
   FileIconIcon,
 } from 'tdesign-icons-vue-next'
+import AboutMenu from '@/components/workspace/AboutMenu.vue'
 import BrandLockup from '@/components/workspace/BrandLockup.vue'
 import SettingsMenu from '@/components/workspace/SettingsMenu.vue'
 import { useI18n } from '@/composables/useI18n'
@@ -97,6 +98,7 @@ function onSave(item: any) {
           {{ t('chrome.save') }}
         </t-button>
       </t-dropdown>
+      <AboutMenu />
       <SettingsMenu />
     </div>
   </header>

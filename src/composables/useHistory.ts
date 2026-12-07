@@ -3,7 +3,13 @@ import { useEditorStore } from '@/stores/editor'
 
 const MAX = 40
 
-export function createHistory(getCanvas: () => Canvas | null) {
+/** Custom object flags that must survive undo / redo. */
+const HISTORY_PROPS = ['ttMain']
+
+export function createHistory(
+  getCanvas: () => Canvas | null,
+  opts?: { onRestore?: () => void },
+) {
   const undoStack: string[] = []
   const redoStack: string[] = []
   let locked = false
@@ -14,10 +20,14 @@ export function createHistory(getCanvas: () => Canvas | null) {
     editor.canRedo = redoStack.length > 0
   }
 
+  function snapshot(canvas: Canvas) {
+    return JSON.stringify(canvas.toObject(HISTORY_PROPS))
+  }
+
   async function push() {
     const canvas = getCanvas()
     if (!canvas || locked) return
-    const json = JSON.stringify(canvas.toJSON())
+    const json = snapshot(canvas)
     const last = undoStack[undoStack.length - 1]
     if (last === json) return
     undoStack.push(json)
@@ -34,6 +44,7 @@ export function createHistory(getCanvas: () => Canvas | null) {
     canvas.requestRenderAll()
     locked = false
     syncFlags()
+    opts?.onRestore?.()
   }
 
   async function undo() {
@@ -58,7 +69,7 @@ export function createHistory(getCanvas: () => Canvas | null) {
     syncFlags()
   }
 
-  return { push, undo, redo, reset, syncFlags }
+  return { push, undo, redo, reset, syncFlags, snapshot }
 }
 
 export type HistoryApi = ReturnType<typeof createHistory>

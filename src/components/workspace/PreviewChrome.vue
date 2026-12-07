@@ -8,6 +8,7 @@ import {
   DeleteIcon,
   FolderOpenIcon,
 } from 'tdesign-icons-vue-next'
+import AboutMenu from '@/components/workspace/AboutMenu.vue'
 import BrandLockup from '@/components/workspace/BrandLockup.vue'
 import SettingsMenu from '@/components/workspace/SettingsMenu.vue'
 import { useI18n } from '@/composables/useI18n'
@@ -103,6 +104,7 @@ const { t } = useI18n()
     </div>
     <div class="center" :title="workspace.fileName || undefined">{{ workspace.fileName }}</div>
     <div class="right">
+      <AboutMenu />
       <SettingsMenu />
     </div>
   </header>

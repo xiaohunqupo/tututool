@@ -12,6 +12,11 @@ const zh = {
   'settings.theme.dark': '深色',
   'settings.theme.system': '跟随系统',
 
+  'about.title': '关于',
+  'about.name': '图图兔 / tututool',
+  'about.desc': '纯前端图片预览、编辑与格式转换工具。可独立使用，也可作为 Vue 组件或 iframe 嵌入。',
+  'about.repo': '打开 GitHub 仓库',
+
   'chrome.edit': '编辑',
   'chrome.print': '打印',
   'chrome.convert': '转换格式',
@@ -290,6 +295,12 @@ const en: Record<MessageKey, string> = {
   'settings.theme.light': 'Light',
   'settings.theme.dark': 'Dark',
   'settings.theme.system': 'System',
+
+  'about.title': 'About',
+  'about.name': 'tututool',
+  'about.desc':
+    'A pure-frontend image preview, editor, and format converter. Use standalone, as a Vue component, or via iframe.',
+  'about.repo': 'Open GitHub repository',
 
   'chrome.edit': 'Edit',
   'chrome.print': 'Print',
