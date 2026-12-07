@@ -143,10 +143,17 @@ const checkerStyle = computed(() => {
  * Crop chrome lives in a layer that uses the SAME doc-px box + scale(zoom) as
  * `.canvas-frame`. Hole/dim use raw pasteboard coordinates (not pre-rounded
  * screen edges) so they stay pixel-locked to the Fabric image.
+ *
+ * `--crop-ui` (= 1/zoom) counter-scales stroke / handle / label sizes so the
+ * chrome stays fixed in screen pixels while geometry tracks the bitmap.
  */
 const cropChromeStyle = computed(() => {
   if (!workspace.cropping || !hasDocument.value) return null
-  return frameStyle.value
+  const z = Math.max(workspace.zoom, 0.0001)
+  return {
+    ...frameStyle.value,
+    '--crop-ui': String(1 / z),
+  }
 })
 
 const cropHoleStyle = computed(() => {
@@ -1067,10 +1074,11 @@ watch(
   cursor: grab;
   border: 0;
   pointer-events: auto;
-  /* Rings only — dimming is `.crop-dim` bars (no 9999px shadow). */
+  /* Rings only — dimming is `.crop-dim` bars (no 9999px shadow).
+   * Sizes × --crop-ui so they stay ~1.5/2.5 screen px under scale(zoom). */
   box-shadow:
-    0 0 0 1.5px rgba(255, 255, 255, 0.95),
-    0 0 0 2.5px rgba(0, 0, 0, 0.35);
+    0 0 0 calc(1.5px * var(--crop-ui, 1)) rgba(255, 255, 255, 0.95),
+    0 0 0 calc(2.5px * var(--crop-ui, 1)) rgba(0, 0, 0, 0.35);
   touch-action: none;
 }
 
@@ -1084,45 +1092,45 @@ watch(
   pointer-events: none;
   z-index: 4;
   background: #ff8a1f;
-  box-shadow: 0 0 0 1px rgba(255, 138, 31, 0.35);
+  box-shadow: 0 0 0 calc(1px * var(--crop-ui, 1)) rgba(255, 138, 31, 0.35);
 }
 
 .crop-snap-edge.is-l,
 .crop-snap-edge.is-r {
-  top: -2px;
-  bottom: -2px;
-  width: 2px;
+  top: calc(-2px * var(--crop-ui, 1));
+  bottom: calc(-2px * var(--crop-ui, 1));
+  width: calc(2px * var(--crop-ui, 1));
 }
 
 .crop-snap-edge.is-t,
 .crop-snap-edge.is-b {
-  left: -2px;
-  right: -2px;
-  height: 2px;
+  left: calc(-2px * var(--crop-ui, 1));
+  right: calc(-2px * var(--crop-ui, 1));
+  height: calc(2px * var(--crop-ui, 1));
 }
 
 .crop-snap-edge.is-l {
-  left: -2px;
+  left: calc(-2px * var(--crop-ui, 1));
 }
 .crop-snap-edge.is-r {
-  right: -2px;
+  right: calc(-2px * var(--crop-ui, 1));
 }
 .crop-snap-edge.is-t {
-  top: -2px;
+  top: calc(-2px * var(--crop-ui, 1));
 }
 .crop-snap-edge.is-b {
-  bottom: -2px;
+  bottom: calc(-2px * var(--crop-ui, 1));
 }
 
 .crop-label {
   position: absolute;
   left: 0;
-  top: calc(100% + 12px);
-  padding: 2px 6px;
-  border-radius: var(--td-radius-default);
+  top: calc(100% + 12px * var(--crop-ui, 1));
+  padding: calc(2px * var(--crop-ui, 1)) calc(6px * var(--crop-ui, 1));
+  border-radius: calc(var(--td-radius-default) * var(--crop-ui, 1));
   background: rgba(0, 0, 0, 0.55);
   color: #fff;
-  font-size: 11px;
+  font-size: calc(11px * var(--crop-ui, 1));
   line-height: 1.3;
   pointer-events: none;
   white-space: nowrap;
@@ -1132,11 +1140,12 @@ watch(
 /*
  * Outside L-brackets (美图 / Photos style): fully outside the hole so they
  * don't cover crop pixels. L vertex sits on the corner; arms run outward.
+ * All lengths × --crop-ui so brackets stay fixed screen size under zoom.
  */
 .crop-handle {
   position: absolute;
-  width: 14px;
-  height: 14px;
+  width: calc(14px * var(--crop-ui, 1));
+  height: calc(14px * var(--crop-ui, 1));
   padding: 0;
   border: 0;
   background: transparent;
@@ -1150,13 +1159,13 @@ watch(
   position: absolute;
   inset: 0;
   box-sizing: border-box;
-  border: 3px solid #fff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  border: calc(3px * var(--crop-ui, 1)) solid #fff;
+  box-shadow: 0 0 0 calc(1px * var(--crop-ui, 1)) rgba(0, 0, 0, 0.35);
 }
 
 .crop-handle.is-nw {
-  left: -14px;
-  top: -14px;
+  left: calc(-14px * var(--crop-ui, 1));
+  top: calc(-14px * var(--crop-ui, 1));
   cursor: nwse-resize;
 }
 .crop-handle.is-nw::before {
@@ -1165,8 +1174,8 @@ watch(
 }
 
 .crop-handle.is-ne {
-  right: -14px;
-  top: -14px;
+  right: calc(-14px * var(--crop-ui, 1));
+  top: calc(-14px * var(--crop-ui, 1));
   cursor: nesw-resize;
 }
 .crop-handle.is-ne::before {
@@ -1175,8 +1184,8 @@ watch(
 }
 
 .crop-handle.is-sw {
-  left: -14px;
-  bottom: -14px;
+  left: calc(-14px * var(--crop-ui, 1));
+  bottom: calc(-14px * var(--crop-ui, 1));
   cursor: nesw-resize;
 }
 .crop-handle.is-sw::before {
@@ -1185,8 +1194,8 @@ watch(
 }
 
 .crop-handle.is-se {
-  right: -14px;
-  bottom: -14px;
+  right: calc(-14px * var(--crop-ui, 1));
+  bottom: calc(-14px * var(--crop-ui, 1));
   cursor: nwse-resize;
 }
 .crop-handle.is-se::before {
@@ -1196,17 +1205,17 @@ watch(
 
 .crop-handle.is-n {
   left: 50%;
-  top: -10px;
-  width: 22px;
-  height: 10px;
+  top: calc(-10px * var(--crop-ui, 1));
+  width: calc(22px * var(--crop-ui, 1));
+  height: calc(10px * var(--crop-ui, 1));
   transform: translateX(-50%);
   cursor: ns-resize;
 }
 .crop-handle.is-n::before {
-  left: 3px;
-  right: 3px;
+  left: calc(3px * var(--crop-ui, 1));
+  right: calc(3px * var(--crop-ui, 1));
   top: 0;
-  bottom: 4px;
+  bottom: calc(4px * var(--crop-ui, 1));
   border-left: 0;
   border-right: 0;
   border-bottom: 0;
@@ -1214,16 +1223,16 @@ watch(
 
 .crop-handle.is-s {
   left: 50%;
-  bottom: -10px;
-  width: 22px;
-  height: 10px;
+  bottom: calc(-10px * var(--crop-ui, 1));
+  width: calc(22px * var(--crop-ui, 1));
+  height: calc(10px * var(--crop-ui, 1));
   transform: translateX(-50%);
   cursor: ns-resize;
 }
 .crop-handle.is-s::before {
-  left: 3px;
-  right: 3px;
-  top: 4px;
+  left: calc(3px * var(--crop-ui, 1));
+  right: calc(3px * var(--crop-ui, 1));
+  top: calc(4px * var(--crop-ui, 1));
   bottom: 0;
   border-left: 0;
   border-right: 0;
@@ -1231,35 +1240,35 @@ watch(
 }
 
 .crop-handle.is-w {
-  left: -10px;
+  left: calc(-10px * var(--crop-ui, 1));
   top: 50%;
-  width: 10px;
-  height: 22px;
+  width: calc(10px * var(--crop-ui, 1));
+  height: calc(22px * var(--crop-ui, 1));
   transform: translateY(-50%);
   cursor: ew-resize;
 }
 .crop-handle.is-w::before {
-  top: 3px;
-  bottom: 3px;
+  top: calc(3px * var(--crop-ui, 1));
+  bottom: calc(3px * var(--crop-ui, 1));
   left: 0;
-  right: 4px;
+  right: calc(4px * var(--crop-ui, 1));
   border-top: 0;
   border-bottom: 0;
   border-right: 0;
 }
 
 .crop-handle.is-e {
-  right: -10px;
+  right: calc(-10px * var(--crop-ui, 1));
   top: 50%;
-  width: 10px;
-  height: 22px;
+  width: calc(10px * var(--crop-ui, 1));
+  height: calc(22px * var(--crop-ui, 1));
   transform: translateY(-50%);
   cursor: ew-resize;
 }
 .crop-handle.is-e::before {
-  top: 3px;
-  bottom: 3px;
-  left: 4px;
+  top: calc(3px * var(--crop-ui, 1));
+  bottom: calc(3px * var(--crop-ui, 1));
+  left: calc(4px * var(--crop-ui, 1));
   right: 0;
   border-top: 0;
   border-bottom: 0;
