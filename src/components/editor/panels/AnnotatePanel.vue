@@ -85,11 +85,9 @@ const isFree = computed(() => layout.value === 'free')
 const shapeSectionTitle = computed(() =>
   isRect.value ? t('annotate.layout.rect') : t('annotate.layout.circle'),
 )
-const shapeSectionIcon = computed(() => (isRect.value ? 'rect' : 'circle'))
 const strokeSectionTitle = computed(() =>
   isArrow.value ? t('annotate.layout.arrow') : t('annotate.layout.line'),
 )
-const strokeSectionIcon = computed(() => (isArrow.value ? 'arrow' : 'line'))
 const isIcon = computed(
   () =>
     layout.value === 'star' ||
@@ -258,39 +256,39 @@ function setTextStroke(value: string) {
 
 <template>
   <div class="tt-submenu annotate">
-    <section class="tt-submenu-section">
+    <section class="tt-submenu-section annotate-section">
       <div class="section-title">
-        <SvgIcon name="draw" :size="18" />
-        {{ t('annotate.layout') }}
-      </div>
-      <div class="layout-grid">
-        <button
-          v-for="item in layouts"
-          :key="item.key"
-          type="button"
-          class="layout-btn"
-          :class="{ active: layout === item.key }"
-          :title="t(item.labelKey)"
-          :aria-label="t(item.labelKey)"
-          @click="pickLayout(item.key)"
-        >
-          <SvgIcon :name="item.icon" :size="22" />
-        </button>
-      </div>
-    </section>
-
-    <div class="section-divider" role="separator" />
-
-    <section v-if="isText" class="tt-submenu-section">
-      <div class="section-title">
-        <SvgIcon name="text" :size="18" />
-        {{ t('annotate.props.text') }}
-        <t-button size="small" variant="outline" class="add-text-btn" @click="api?.addText()">
-          {{ t('annotate.addText') }}
-        </t-button>
+        <SvgIcon name="annotate" :size="18" />
+        {{ t('tool.annotate') }}
       </div>
 
-      <div class="text-toolbar" role="toolbar" :aria-label="t('annotate.props.text')">
+      <div class="annotate-group">
+        <div class="annotate-group-label">{{ t('annotate.layout') }}</div>
+        <div class="layout-grid">
+          <button
+            v-for="item in layouts"
+            :key="item.key"
+            type="button"
+            class="layout-btn"
+            :class="{ active: layout === item.key }"
+            :title="t(item.labelKey)"
+            :aria-label="t(item.labelKey)"
+            @click="pickLayout(item.key)"
+          >
+            <SvgIcon :name="item.icon" :size="22" />
+          </button>
+        </div>
+      </div>
+
+      <div v-if="isText" class="annotate-group">
+        <div class="annotate-group-label">
+          {{ t('annotate.props.text') }}
+          <t-button size="small" variant="outline" class="add-btn" @click="api?.addText()">
+            {{ t('annotate.addText') }}
+          </t-button>
+        </div>
+
+        <div class="text-toolbar" role="toolbar" :aria-label="t('annotate.props.text')">
         <div class="tool-group">
           <t-select
             :model-value="editor.textFontFamily"
@@ -468,18 +466,17 @@ function setTextStroke(value: string) {
           </t-popup>
         </div>
       </div>
-    </section>
-
-    <section v-else-if="isShapeToolbar" class="tt-submenu-section">
-      <div class="section-title">
-        <SvgIcon :name="shapeSectionIcon" :size="18" />
-        {{ shapeSectionTitle }}
-        <t-button size="small" variant="outline" class="add-text-btn" @click="api?.addShape()">
-          {{ t('annotate.addShape') }}
-        </t-button>
       </div>
 
-      <div class="text-toolbar" role="toolbar" :aria-label="shapeSectionTitle">
+      <div v-else-if="isShapeToolbar" class="annotate-group">
+        <div class="annotate-group-label">
+          {{ shapeSectionTitle }}
+          <t-button size="small" variant="outline" class="add-btn" @click="api?.addShape()">
+            {{ t('annotate.addShape') }}
+          </t-button>
+        </div>
+
+        <div class="text-toolbar" role="toolbar" :aria-label="shapeSectionTitle">
         <div class="tool-group">
           <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
             <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
@@ -592,147 +589,144 @@ function setTextStroke(value: string) {
           </t-popup>
         </div>
       </div>
-    </section>
-
-    <section v-else-if="isTriangle" class="tt-submenu-section">
-      <div class="section-title">
-        <SvgIcon name="triangle" :size="18" />
-        {{ t('annotate.layout.triangle') }}
-        <t-button size="small" variant="outline" class="add-text-btn" @click="api?.addShape()">
-          {{ t('annotate.addShape') }}
-        </t-button>
       </div>
-      <div class="tt-submenu-label">{{ t('annotate.fill') }}</div>
-      <t-color-picker v-model="editor.shapeFill" format="HEX" :color-modes="['monochrome']" />
-      <div class="tt-submenu-label">{{ t('annotate.stroke') }}</div>
-      <t-color-picker v-model="editor.shapeStroke" format="HEX" :color-modes="['monochrome']" />
-      <div class="tt-range-block">
-        <div class="tt-range-head">
-          <span>{{ t('annotate.strokeWidth') }}</span>
-          <strong>{{ editor.shapeStrokeWidth }}</strong>
+
+      <div v-else-if="isTriangle" class="annotate-group">
+        <div class="annotate-group-label">
+          {{ t('annotate.layout.triangle') }}
+          <t-button size="small" variant="outline" class="add-btn" @click="api?.addShape()">
+            {{ t('annotate.addShape') }}
+          </t-button>
         </div>
-        <t-slider v-model="editor.shapeStrokeWidth" :min="0" :max="20" />
-      </div>
-    </section>
-
-    <section v-else-if="isStrokeToolbar" class="tt-submenu-section">
-      <div class="section-title">
-        <SvgIcon :name="strokeSectionIcon" :size="18" />
-        {{ strokeSectionTitle }}
-        <t-button
-          v-if="isArrow"
-          size="small"
-          variant="outline"
-          class="add-text-btn"
-          @click="api?.addIcon('arrow')"
-        >
-          {{ t('annotate.addArrow') }}
-        </t-button>
+        <div class="tt-submenu-label">{{ t('annotate.fill') }}</div>
+        <t-color-picker v-model="editor.shapeFill" format="HEX" :color-modes="['monochrome']" />
+        <div class="tt-submenu-label">{{ t('annotate.stroke') }}</div>
+        <t-color-picker v-model="editor.shapeStroke" format="HEX" :color-modes="['monochrome']" />
+        <div class="tt-range-block">
+          <div class="tt-range-head">
+            <span>{{ t('annotate.strokeWidth') }}</span>
+            <strong>{{ editor.shapeStrokeWidth }}</strong>
+          </div>
+          <t-slider v-model="editor.shapeStrokeWidth" :min="0" :max="20" />
+        </div>
       </div>
 
-      <div class="text-toolbar" role="toolbar" :aria-label="strokeSectionTitle">
-        <div class="tool-group">
-          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
-            <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
-              <span
-                class="stroke-preview"
-                :class="`is-${editor.brushStrokeStyle}`"
-                :style="{ borderColor: editor.brushColor }"
-              />
-            </button>
-            <template #content>
-              <div class="popup-col">
-                <button
-                  v-for="item in strokeStyleOptions"
-                  :key="item.value"
-                  type="button"
-                  class="popup-item stroke-item"
-                  :class="{ active: editor.brushStrokeStyle === item.value }"
-                  @click="setBrushStrokeStyle(item.value)"
-                >
-                  <span class="stroke-preview" :class="`is-${item.value}`" />
-                  {{ t(item.labelKey) }}
-                </button>
-              </div>
-            </template>
-          </t-popup>
-
-          <t-select
-            :model-value="editor.brushWidth"
-            class="size-select"
+      <div v-else-if="isStrokeToolbar" class="annotate-group">
+        <div class="annotate-group-label">
+          {{ strokeSectionTitle }}
+          <t-button
+            v-if="isArrow"
             size="small"
-            :options="strokeWidthOptions"
-            :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
-            @change="(v: number) => setBrushWidth(v)"
-          />
+            variant="outline"
+            class="add-btn"
+            @click="api?.addIcon('arrow')"
+          >
+            {{ t('annotate.addArrow') }}
+          </t-button>
         </div>
 
-        <span class="tool-sep" aria-hidden="true" />
-
-        <div class="tool-group">
-          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '10px 12px', minWidth: '160px' }">
-            <button type="button" class="tool-btn" :title="t('annotate.opacity')">
-              <SvgIcon name="opacity" :size="18" />
-            </button>
-            <template #content>
-              <div class="opacity-panel">
-                <div class="tt-range-head">
-                  <span>{{ t('annotate.opacity') }}</span>
-                  <strong>{{ brushOpacityPercent }}%</strong>
+        <div class="text-toolbar" role="toolbar" :aria-label="strokeSectionTitle">
+          <div class="tool-group">
+            <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
+              <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
+                <span
+                  class="stroke-preview"
+                  :class="`is-${editor.brushStrokeStyle}`"
+                  :style="{ borderColor: editor.brushColor }"
+                />
+              </button>
+              <template #content>
+                <div class="popup-col">
+                  <button
+                    v-for="item in strokeStyleOptions"
+                    :key="item.value"
+                    type="button"
+                    class="popup-item stroke-item"
+                    :class="{ active: editor.brushStrokeStyle === item.value }"
+                    @click="setBrushStrokeStyle(item.value)"
+                  >
+                    <span class="stroke-preview" :class="`is-${item.value}`" />
+                    {{ t(item.labelKey) }}
+                  </button>
                 </div>
-                <t-slider v-model="brushOpacityPercent" :min="0" :max="100" />
-              </div>
-            </template>
-          </t-popup>
+              </template>
+            </t-popup>
 
-          <t-popup trigger="click" placement="bottom">
-            <button type="button" class="tool-btn swatch" :title="t('annotate.color')">
-              <SvgIcon name="textStroke" :size="18" />
-              <i class="swatch-bar" :style="{ background: editor.brushColor }" />
-            </button>
-            <template #content>
-              <t-color-picker-panel
-                :model-value="editor.brushColor"
-                format="HEX"
-                :color-modes="['monochrome']"
-                :recent-colors="null"
-                @change="(v: string) => setBrushColor(v)"
-              />
-            </template>
-          </t-popup>
+            <t-select
+              :model-value="editor.brushWidth"
+              class="size-select"
+              size="small"
+              :options="strokeWidthOptions"
+              :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
+              @change="(v: number) => setBrushWidth(v)"
+            />
+          </div>
+
+          <span class="tool-sep" aria-hidden="true" />
+
+          <div class="tool-group">
+            <t-popup
+              trigger="click"
+              placement="bottom"
+              :overlay-inner-style="{ padding: '10px 12px', minWidth: '160px' }"
+            >
+              <button type="button" class="tool-btn" :title="t('annotate.opacity')">
+                <SvgIcon name="opacity" :size="18" />
+              </button>
+              <template #content>
+                <div class="opacity-panel">
+                  <div class="tt-range-head">
+                    <span>{{ t('annotate.opacity') }}</span>
+                    <strong>{{ brushOpacityPercent }}%</strong>
+                  </div>
+                  <t-slider v-model="brushOpacityPercent" :min="0" :max="100" />
+                </div>
+              </template>
+            </t-popup>
+
+            <t-popup trigger="click" placement="bottom">
+              <button type="button" class="tool-btn swatch" :title="t('annotate.color')">
+                <SvgIcon name="textStroke" :size="18" />
+                <i class="swatch-bar" :style="{ background: editor.brushColor }" />
+              </button>
+              <template #content>
+                <t-color-picker-panel
+                  :model-value="editor.brushColor"
+                  format="HEX"
+                  :color-modes="['monochrome']"
+                  :recent-colors="null"
+                  @change="(v: string) => setBrushColor(v)"
+                />
+              </template>
+            </t-popup>
+          </div>
         </div>
       </div>
-    </section>
 
-    <section v-else-if="isFree" class="tt-submenu-section">
-      <div class="section-title">
-        <SvgIcon name="freeDraw" :size="18" />
-        {{ t('annotate.layout.free') }}
-      </div>
-      <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
-      <t-color-picker
-        v-model="editor.brushColor"
-        format="HEX"
-        :color-modes="['monochrome']"
-        :swatch-colors="['#e34d59', '#ed7b2f', '#00a870', '#0052d9', '#ffffff', '#000000']"
-      />
-      <div class="tt-range-block">
-        <div class="tt-range-head">
-          <span>{{ t('annotate.brushWidth') }}</span>
-          <strong>{{ editor.brushWidth }}</strong>
+      <div v-else-if="isFree" class="annotate-group">
+        <div class="annotate-group-label">{{ t('annotate.layout.free') }}</div>
+        <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
+        <t-color-picker
+          v-model="editor.brushColor"
+          format="HEX"
+          :color-modes="['monochrome']"
+          :swatch-colors="['#e34d59', '#ed7b2f', '#00a870', '#0052d9', '#ffffff', '#000000']"
+        />
+        <div class="tt-range-block">
+          <div class="tt-range-head">
+            <span>{{ t('annotate.brushWidth') }}</span>
+            <strong>{{ editor.brushWidth }}</strong>
+          </div>
+          <t-slider v-model="editor.brushWidth" :min="1" :max="40" />
         </div>
-        <t-slider v-model="editor.brushWidth" :min="1" :max="40" />
       </div>
-    </section>
 
-    <section v-else-if="isIcon" class="tt-submenu-section">
-      <div class="section-title">
-        <SvgIcon name="icon" :size="18" />
-        {{ t('annotate.props.icon') }}
+      <div v-else-if="isIcon" class="annotate-group">
+        <div class="annotate-group-label">{{ t('annotate.props.icon') }}</div>
+        <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
+        <t-color-picker v-model="editor.shapeFill" format="HEX" :color-modes="['monochrome']" />
+        <p class="hint">{{ t('annotate.iconHint') }}</p>
       </div>
-      <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
-      <t-color-picker v-model="editor.shapeFill" format="HEX" :color-modes="['monochrome']" />
-      <p class="hint">{{ t('annotate.iconHint') }}</p>
     </section>
   </div>
 </template>
@@ -741,11 +735,8 @@ function setTextStroke(value: string) {
 .annotate.tt-submenu {
   gap: 0;
 }
-.section-divider {
-  height: 1px;
-  background: var(--td-component-border);
-  margin-block: var(--td-comp-margin-xxl);
-  margin-inline: calc(-1 * var(--td-comp-paddingLR-l));
+.annotate-section {
+  gap: var(--td-comp-margin-l);
 }
 .section-title {
   display: flex;
@@ -754,7 +745,22 @@ function setTextStroke(value: string) {
   font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
 }
-.add-text-btn {
+.annotate-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--td-comp-margin-m);
+  padding: 10px;
+  border-radius: var(--td-radius-large);
+  background: var(--td-bg-color-secondarycontainer);
+}
+.annotate-group-label {
+  display: flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  font: var(--td-font-body-medium);
+  color: var(--td-text-color-secondary);
+}
+.add-btn {
   margin-left: auto;
 }
 .layout-grid {
@@ -770,7 +776,7 @@ function setTextStroke(value: string) {
   min-height: var(--td-comp-size-xxl);
   border: 1px solid transparent;
   border-radius: var(--td-radius-large);
-  background: var(--td-bg-color-secondarycontainer);
+  background: var(--td-bg-color-container);
   color: var(--tt-text-secondary);
   cursor: pointer;
   transition:
@@ -792,9 +798,6 @@ function setTextStroke(value: string) {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 8px;
-  padding: 8px;
-  border-radius: var(--td-radius-large);
-  background: var(--td-bg-color-secondarycontainer);
 }
 .tool-group {
   display: inline-flex;

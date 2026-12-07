@@ -22,7 +22,10 @@ export type OptimizePreset = {
 /** Sharpen kernel for line enhancement. */
 const SHARPEN_MATRIX = [0, -1, 0, -1, 5, -1, 0, -1, 0]
 
-export const OPTIMIZE_TABS: { id: OptimizeTab; labelKey: string }[] = [
+export const OPTIMIZE_TABS: {
+  id: OptimizeTab
+  labelKey: string
+}[] = [
   { id: 'text', labelKey: 'optimize.tab.text' },
   { id: 'portrait', labelKey: 'optimize.tab.portrait' },
   { id: 'drawing', labelKey: 'optimize.tab.drawing' },

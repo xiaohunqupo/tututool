@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CloseIcon } from 'tdesign-icons-vue-next'
 import { useEditorStore } from '@/stores/editor'
 import { useI18n } from '@/composables/useI18n'
 import type { EditorTool } from '@/types'
@@ -21,39 +20,19 @@ const toolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: To
   { key: 'adjust', labelKey: 'tool.adjust', icon: 'adjust' },
   { key: 'annotate', labelKey: 'tool.annotate', icon: 'annotate' },
   { key: 'mask', labelKey: 'tool.mask', icon: 'mask' },
-  { key: 'tone', labelKey: 'tool.tone', icon: 'tone' },
-  { key: 'filter', labelKey: 'tool.filter', icon: 'filter' },
   { key: 'optimize', labelKey: 'tool.optimize', icon: 'optimize' },
+  { key: 'filter', labelKey: 'tool.filter', icon: 'filter' },
+  { key: 'tone', labelKey: 'tool.tone', icon: 'tone' },
 ]
 
 const tools = computed(() =>
   toolDefs.map((item) => ({ ...item, label: t(item.labelKey) })),
-)
-
-const panelTitle = computed(
-  () => tools.value.find((item) => item.key === editor.activeTool)?.label || '',
 )
 </script>
 
 <template>
   <aside class="right">
     <div v-if="editor.activeTool" class="panel">
-      <div
-        v-if="editor.activeTool !== 'adjust' && editor.activeTool !== 'annotate'"
-        class="panel-head"
-      >
-        <div class="panel-title">{{ panelTitle }}</div>
-        <t-button
-          variant="text"
-          shape="square"
-          size="small"
-          :title="t('tool.close')"
-          :aria-label="t('tool.close')"
-          @click="editor.setTool(null)"
-        >
-          <template #icon><close-icon /></template>
-        </t-button>
-      </div>
       <div class="panel-body">
         <AdjustPanel v-if="editor.activeTool === 'adjust'" />
         <AnnotatePanel v-else-if="editor.activeTool === 'annotate'" />
@@ -121,20 +100,26 @@ const panelTitle = computed(
   border-right: 1px solid var(--tt-border);
   background: var(--tt-chrome-bg);
 }
-.panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--td-comp-paddingTB-m) var(--td-comp-paddingLR-l) var(--td-comp-paddingTB-s);
-  border-bottom: 1px solid var(--td-component-border);
-}
-.panel-title {
-  font: var(--td-font-title-medium);
-  color: var(--td-text-color-primary);
-}
 .panel-body {
   padding: var(--td-comp-paddingTB-l) var(--td-comp-paddingLR-l);
   overflow: auto;
   flex: 1;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-scrollbar-color) transparent;
+}
+.panel-body::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.panel-body::-webkit-scrollbar-thumb {
+  background: var(--td-scrollbar-color);
+  border-radius: 3px;
+}
+.panel-body::-webkit-scrollbar-thumb:hover {
+  background: var(--td-scrollbar-hover-color);
+}
+.panel-body::-webkit-scrollbar-track {
+  background: transparent;
 }
 </style>

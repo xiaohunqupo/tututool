@@ -567,295 +567,278 @@ watch(
 
 <template>
   <div class="tt-submenu adjust">
-    <section class="tt-submenu-section">
+    <section class="tt-submenu-section adjust-section">
       <div class="section-title">
-        <SvgIcon name="crop" :size="18" />
-        {{ t('adjust.crop') }}
+        <SvgIcon name="adjust" :size="18" />
+        {{ t('tool.adjust') }}
       </div>
 
-      <t-radio-group
-        v-model="cropTab"
-        class="seg"
-        variant="primary-filled"
-      >
-        <t-radio-button value="size">{{ t('adjust.tabSize') }}</t-radio-button>
-        <t-radio-button value="ratio">{{ t('adjust.tabRatio') }}</t-radio-button>
-      </t-radio-group>
+      <div class="adjust-group">
+        <div class="adjust-group-label">{{ t('adjust.crop') }}</div>
 
-      <t-list v-if="cropTab === 'size'" size="small" class="preset-list">
-        <t-list-item :class="{ 'is-active': selectedSizeId === 'free' }" @click="pickFree">
-          {{ t('adjust.freeCrop') }}
-        </t-list-item>
-        <t-list-item
-          :class="{ 'is-active': selectedSizeId === 'original' }"
-          @click="pickOriginal"
-        >
-          {{ t('adjust.originalSize') }}
-          <template #action>{{ originSizeText }}</template>
-        </t-list-item>
-        <t-list-item
-          v-for="item in favorites"
-          :key="item.id"
-          :class="{ 'is-active': selectedSizeId === item.id }"
-          @click="pickFavorite(item)"
-        >
-          {{ item.width }}×{{ item.height }}px
-          <template #action>{{ t('adjust.favorites') }}</template>
-        </t-list-item>
-        <t-list-item
-          v-for="item in sizePresets"
-          :key="item.id"
-          :class="{ 'is-active': selectedSizeId === item.id }"
-          @click="pickSizePreset(item)"
-        >
-          {{ t(item.labelKey) }}
-          <template #action>{{ item.width }}×{{ item.height }}px</template>
-        </t-list-item>
-      </t-list>
-
-      <t-list v-else size="small" class="preset-list">
-        <t-list-item :class="{ 'is-active': selectedSizeId === 'free' }" @click="pickFree">
-          {{ t('adjust.freeCrop') }}
-        </t-list-item>
-        <t-list-item
-          :class="{ 'is-active': selectedSizeId === 'original-ratio' }"
-          @click="pickOriginalRatio"
-        >
-          {{ t('adjust.originalRatio') }}
-        </t-list-item>
-        <t-list-item
-          v-for="item in ratioFavorites"
-          :key="item.id"
-          :class="{ 'is-active': selectedSizeId === `rfav:${item.id}` }"
-          @click="pickRatioFavorite(item)"
-        >
-          {{ item.label }}
-          <template #action>{{ t('adjust.favorites') }}</template>
-        </t-list-item>
-        <t-list-item
-          v-for="item in ratioPresets"
-          :key="item.id"
-          :class="{ 'is-active': selectedSizeId === `ratio:${item.id}` }"
-          @click="pickRatio(item)"
-        >
-          {{ t(item.labelKey) }}
-        </t-list-item>
-      </t-list>
-
-      <div class="size-row">
-        <t-input-number
-          :model-value="displayWidth"
-          class="size-field"
-          size="small"
-          theme="normal"
-          :min="sizeUnit === 'px' ? 1 : 0.01"
-          :step="sizeUnit === 'px' ? 1 : 0.01"
-          :decimal-places="sizeDecimals"
-          :label="t('adjust.width')"
-          @change="onCropDisplayWidth"
-        />
-        <t-button
-          size="small"
-          variant="text"
-          shape="square"
-          :theme="lock ? 'primary' : 'default'"
-          :title="t('adjust.lockRatio')"
-          @click="toggleLock"
-        >
-          <template #icon>
-            <link-icon v-if="lock" />
-            <link-unlink-icon v-else />
-          </template>
-        </t-button>
-        <t-input-number
-          :model-value="displayHeight"
-          class="size-field"
-          size="small"
-          theme="normal"
-          :min="sizeUnit === 'px' ? 1 : 0.01"
-          :step="sizeUnit === 'px' ? 1 : 0.01"
-          :decimal-places="sizeDecimals"
-          :label="t('adjust.height')"
-          @change="onCropDisplayHeight"
-        />
-        <t-select
-          v-model="sizeUnit"
-          class="unit-select"
-          size="small"
-          :options="unitOptions"
-          :popup-props="{ overlayClassName: 'unit-select-popup' }"
-        />
-        <t-tooltip :content="favoriteTooltip">
-          <t-button
-            size="small"
-            variant="outline"
-            shape="square"
-            :theme="isFavorite ? 'warning' : 'default'"
-            @click="toggleFavorite"
-          >
-            <template #icon>
-              <star-filled-icon v-if="isFavorite" />
-              <star-icon v-else />
-            </template>
-          </t-button>
-        </t-tooltip>
-      </div>
-
-      <div class="shape-row">
-        <span class="shape-label">{{ t('adjust.cropShape') }}</span>
-        <t-radio-group
-          v-model="cropShape"
-          class="shape-seg"
-          size="medium"
-          variant="primary-filled"
-          @change="pickShape"
-        >
-          <t-radio-button
-            v-for="item in shapeOptions"
-            :key="item.id"
-            :value="item.id"
-            :title="t(item.labelKey)"
-          >
-            <SvgIcon :name="item.icon" :size="16" />
-          </t-radio-button>
+        <t-radio-group v-model="cropTab" class="seg" variant="primary-filled">
+          <t-radio-button value="size">{{ t('adjust.tabSize') }}</t-radio-button>
+          <t-radio-button value="ratio">{{ t('adjust.tabRatio') }}</t-radio-button>
         </t-radio-group>
-      </div>
 
-      <div v-if="cropShape === 'roundRect'" class="tt-range-block radius-block">
-        <div class="radius-head">
-          <span class="radius-label">{{ t('adjust.cornerRadius') }}</span>
+        <t-list v-if="cropTab === 'size'" size="small" class="preset-list">
+          <t-list-item :class="{ 'is-active': selectedSizeId === 'free' }" @click="pickFree">
+            {{ t('adjust.freeCrop') }}
+          </t-list-item>
+          <t-list-item
+            :class="{ 'is-active': selectedSizeId === 'original' }"
+            @click="pickOriginal"
+          >
+            {{ t('adjust.originalSize') }}
+            <template #action>{{ originSizeText }}</template>
+          </t-list-item>
+          <t-list-item
+            v-for="item in favorites"
+            :key="item.id"
+            :class="{ 'is-active': selectedSizeId === item.id }"
+            @click="pickFavorite(item)"
+          >
+            {{ item.width }}×{{ item.height }}px
+            <template #action>{{ t('adjust.favorites') }}</template>
+          </t-list-item>
+          <t-list-item
+            v-for="item in sizePresets"
+            :key="item.id"
+            :class="{ 'is-active': selectedSizeId === item.id }"
+            @click="pickSizePreset(item)"
+          >
+            {{ t(item.labelKey) }}
+            <template #action>{{ item.width }}×{{ item.height }}px</template>
+          </t-list-item>
+        </t-list>
+
+        <t-list v-else size="small" class="preset-list">
+          <t-list-item :class="{ 'is-active': selectedSizeId === 'free' }" @click="pickFree">
+            {{ t('adjust.freeCrop') }}
+          </t-list-item>
+          <t-list-item
+            :class="{ 'is-active': selectedSizeId === 'original-ratio' }"
+            @click="pickOriginalRatio"
+          >
+            {{ t('adjust.originalRatio') }}
+          </t-list-item>
+          <t-list-item
+            v-for="item in ratioFavorites"
+            :key="item.id"
+            :class="{ 'is-active': selectedSizeId === `rfav:${item.id}` }"
+            @click="pickRatioFavorite(item)"
+          >
+            {{ item.label }}
+            <template #action>{{ t('adjust.favorites') }}</template>
+          </t-list-item>
+          <t-list-item
+            v-for="item in ratioPresets"
+            :key="item.id"
+            :class="{ 'is-active': selectedSizeId === `ratio:${item.id}` }"
+            @click="pickRatio(item)"
+          >
+            {{ t(item.labelKey) }}
+          </t-list-item>
+        </t-list>
+
+        <div class="size-row">
           <t-input-number
-            class="radius-input"
+            :model-value="displayWidth"
+            class="size-field"
             size="small"
             theme="normal"
-            align="center"
+            :min="sizeUnit === 'px' ? 1 : 0.01"
+            :step="sizeUnit === 'px' ? 1 : 0.01"
+            :decimal-places="sizeDecimals"
+            :label="t('adjust.width')"
+            @change="onCropDisplayWidth"
+          />
+          <t-button
+            size="small"
+            variant="text"
+            shape="square"
+            :theme="lock ? 'primary' : 'default'"
+            :title="t('adjust.lockRatio')"
+            @click="toggleLock"
+          >
+            <template #icon>
+              <link-icon v-if="lock" />
+              <link-unlink-icon v-else />
+            </template>
+          </t-button>
+          <t-input-number
+            :model-value="displayHeight"
+            class="size-field"
+            size="small"
+            theme="normal"
+            :min="sizeUnit === 'px' ? 1 : 0.01"
+            :step="sizeUnit === 'px' ? 1 : 0.01"
+            :decimal-places="sizeDecimals"
+            :label="t('adjust.height')"
+            @change="onCropDisplayHeight"
+          />
+          <t-select
+            v-model="sizeUnit"
+            class="unit-select"
+            size="small"
+            :options="unitOptions"
+            :popup-props="{ overlayClassName: 'unit-select-popup' }"
+          />
+          <t-tooltip :content="favoriteTooltip">
+            <t-button
+              size="small"
+              variant="outline"
+              shape="square"
+              :theme="isFavorite ? 'warning' : 'default'"
+              @click="toggleFavorite"
+            >
+              <template #icon>
+                <star-filled-icon v-if="isFavorite" />
+                <star-icon v-else />
+              </template>
+            </t-button>
+          </t-tooltip>
+        </div>
+
+        <div class="shape-row">
+          <span class="shape-label">{{ t('adjust.cropShape') }}</span>
+          <t-radio-group
+            v-model="cropShape"
+            class="shape-seg"
+            size="medium"
+            variant="primary-filled"
+            @change="pickShape"
+          >
+            <t-radio-button
+              v-for="item in shapeOptions"
+              :key="item.id"
+              :value="item.id"
+              :title="t(item.labelKey)"
+            >
+              <SvgIcon :name="item.icon" :size="16" />
+            </t-radio-button>
+          </t-radio-group>
+        </div>
+
+        <div v-if="cropShape === 'roundRect'" class="tt-range-block radius-block">
+          <div class="radius-head">
+            <span class="radius-label">{{ t('adjust.cornerRadius') }}</span>
+            <t-input-number
+              class="radius-input"
+              size="small"
+              theme="normal"
+              align="center"
+              :model-value="cornerRadius"
+              :min="0"
+              :max="maxCornerRadius"
+              :step="1"
+              :decimal-places="0"
+              @change="onCornerRadius"
+            />
+          </div>
+          <t-slider
             :model-value="cornerRadius"
             :min="0"
             :max="maxCornerRadius"
-            :step="1"
-            :decimal-places="0"
+            @update:model-value="onCornerRadius"
             @change="onCornerRadius"
           />
         </div>
-        <t-slider
-          :model-value="cornerRadius"
-          :min="0"
-          :max="maxCornerRadius"
-          @update:model-value="onCornerRadius"
-          @change="onCornerRadius"
-        />
-      </div>
-    </section>
-
-    <div class="section-divider" role="separator" />
-
-    <section class="tt-submenu-section">
-      <div class="section-title">
-        <SvgIcon name="rotate" :size="18" />
-        {{ t('adjust.rotate') }}
       </div>
 
-      <t-radio-group
-        :model-value="workspace.cropRotateMode"
-        class="seg"
-        variant="primary-filled"
-        @change="setCropRotateMode"
-      >
-        <t-radio-button value="match">{{ t('adjust.matchRotate') }}</t-radio-button>
-        <t-radio-button value="free">{{ t('adjust.freeRotate') }}</t-radio-button>
-        <t-radio-button value="internal">{{ t('adjust.internalRotate') }}</t-radio-button>
-        <t-radio-button value="size">{{ t('adjust.sizeRotate') }}</t-radio-button>
-      </t-radio-group>
+      <div class="adjust-group">
+        <div class="adjust-group-label">{{ t('adjust.rotate') }}</div>
 
-      <div class="tt-range-block angle-block">
-        <div class="angle-head">
-          <span class="angle-label">{{ t('adjust.angle') }}</span>
-          <t-input-number
-            class="angle-input"
-            size="small"
-            theme="normal"
-            align="center"
-            suffix="°"
-            :model-value="angle"
-            :min="-180"
-            :max="180"
-            :step="1"
-            :decimal-places="0"
-            @change="onAngleChange"
-          />
-        </div>
-        <div
-          ref="angleRailRef"
-          class="angle-rail"
-          role="slider"
-          tabindex="0"
-          :aria-valuemin="-180"
-          :aria-valuemax="180"
-          :aria-valuenow="angle"
-          @pointerdown="onAngleRailPointerDown"
+        <t-radio-group
+          :model-value="workspace.cropRotateMode"
+          class="seg"
+          variant="primary-filled"
+          @change="setCropRotateMode"
         >
-          <div class="angle-rail-track" />
-          <div class="angle-rail-fill" :style="{ width: angleThumbPercent }" />
-          <span
-            v-for="mark in angleSliderMarks"
-            :key="mark"
-            class="angle-rail-mark"
-            :style="{ left: `${angleToPercent(mark)}%` }"
-          />
-          <span class="angle-rail-thumb" :style="{ left: angleThumbPercent }" />
+          <t-radio-button value="match">{{ t('adjust.matchRotate') }}</t-radio-button>
+          <t-radio-button value="free">{{ t('adjust.freeRotate') }}</t-radio-button>
+          <t-radio-button value="internal">{{ t('adjust.internalRotate') }}</t-radio-button>
+          <t-radio-button value="size">{{ t('adjust.sizeRotate') }}</t-radio-button>
+        </t-radio-group>
+
+        <div class="tt-range-block angle-block">
+          <div class="angle-head">
+            <span class="angle-label">{{ t('adjust.angle') }}</span>
+            <t-input-number
+              class="angle-input"
+              size="small"
+              theme="normal"
+              align="center"
+              suffix="°"
+              :model-value="angle"
+              :min="-180"
+              :max="180"
+              :step="1"
+              :decimal-places="0"
+              @change="onAngleChange"
+            />
+          </div>
+          <div
+            ref="angleRailRef"
+            class="angle-rail"
+            role="slider"
+            tabindex="0"
+            :aria-valuemin="-180"
+            :aria-valuemax="180"
+            :aria-valuenow="angle"
+            @pointerdown="onAngleRailPointerDown"
+          >
+            <div class="angle-rail-track" />
+            <div class="angle-rail-fill" :style="{ width: angleThumbPercent }" />
+            <span
+              v-for="mark in angleSliderMarks"
+              :key="mark"
+              class="angle-rail-mark"
+              :style="{ left: `${angleToPercent(mark)}%` }"
+            />
+            <span class="angle-rail-thumb" :style="{ left: angleThumbPercent }" />
+          </div>
+        </div>
+
+        <div class="nudge-row">
+          <t-button size="small" variant="outline" @click="api?.rotateBy(-90)">
+            <template #icon><SvgIcon name="rotateLeft" :size="16" /></template>
+            {{ t('adjust.rotateLeft90') }}
+          </t-button>
+          <t-button size="small" variant="outline" @click="api?.rotateBy(-30)">
+            {{ t('adjust.rotateLeft30') }}
+          </t-button>
+          <t-button size="small" variant="outline" @click="api?.rotateBy(30)">
+            {{ t('adjust.rotateRight30') }}
+          </t-button>
+          <t-button size="small" variant="outline" @click="api?.rotateBy(90)">
+            <template #icon><SvgIcon name="rotateRight" :size="16" /></template>
+            {{ t('adjust.rotateRight90') }}
+          </t-button>
         </div>
       </div>
 
-      <div class="nudge-row">
-        <t-button size="small" variant="outline" @click="api?.rotateBy(-90)">
-          <template #icon><SvgIcon name="rotateLeft" :size="16" /></template>
-          {{ t('adjust.rotateLeft90') }}
-        </t-button>
-        <t-button size="small" variant="outline" @click="api?.rotateBy(-30)">
-          {{ t('adjust.rotateLeft30') }}
-        </t-button>
-        <t-button size="small" variant="outline" @click="api?.rotateBy(30)">
-          {{ t('adjust.rotateRight30') }}
-        </t-button>
-        <t-button size="small" variant="outline" @click="api?.rotateBy(90)">
-          <template #icon><SvgIcon name="rotateRight" :size="16" /></template>
-          {{ t('adjust.rotateRight90') }}
-        </t-button>
-      </div>
-    </section>
+      <div class="adjust-group">
+        <div class="adjust-group-label">{{ t('adjust.flip') }}</div>
 
-    <div class="section-divider" role="separator" />
-
-    <section class="tt-submenu-section">
-      <div class="section-title">
-        <SvgIcon name="flipX" :size="18" />
-        {{ t('adjust.flip') }}
-      </div>
-
-      <div class="flip-row">
-        <t-button size="medium" variant="outline" @click="api?.flip('x')">
-          <template #icon><SvgIcon name="flipX" :size="18" /></template>
-          {{ t('adjust.flipX') }}
-        </t-button>
-        <t-button size="medium" variant="outline" @click="api?.flip('y')">
-          <template #icon><SvgIcon name="flipY" :size="18" /></template>
-          {{ t('adjust.flipY') }}
-        </t-button>
+        <div class="flip-row">
+          <t-button size="medium" variant="outline" @click="api?.flip('x')">
+            <template #icon><SvgIcon name="flipX" :size="18" /></template>
+            {{ t('adjust.flipX') }}
+          </t-button>
+          <t-button size="medium" variant="outline" @click="api?.flip('y')">
+            <template #icon><SvgIcon name="flipY" :size="18" /></template>
+            {{ t('adjust.flipY') }}
+          </t-button>
+        </div>
       </div>
     </section>
   </div>
 </template>
 
 <style scoped>
-/* Bleed past panel-body padding so dividers read as panel section breaks, not in-block rules. */
 .adjust.tt-submenu {
   gap: 0;
-}
-.section-divider {
-  height: 1px;
-  background: var(--td-component-border);
-  margin-block: var(--td-comp-margin-xxl);
-  margin-inline: calc(-1 * var(--td-comp-paddingLR-l));
 }
 .section-title {
   display: flex;
@@ -863,6 +846,21 @@ watch(
   gap: var(--td-comp-margin-s);
   font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
+}
+.adjust-section {
+  gap: var(--td-comp-margin-l);
+}
+.adjust-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--td-comp-margin-m);
+  padding: 10px;
+  border-radius: var(--td-radius-large);
+  background: var(--td-bg-color-secondarycontainer);
+}
+.adjust-group-label {
+  font: var(--td-font-body-medium);
+  color: var(--td-text-color-secondary);
 }
 .angle-head {
   position: relative;
@@ -1021,6 +1019,22 @@ watch(
   overflow: auto;
   border: 1px solid var(--td-component-border);
   border-radius: var(--td-radius-default);
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-scrollbar-color) transparent;
+}
+.preset-list::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.preset-list::-webkit-scrollbar-thumb {
+  background: var(--td-scrollbar-color);
+  border-radius: 3px;
+}
+.preset-list::-webkit-scrollbar-thumb:hover {
+  background: var(--td-scrollbar-hover-color);
+}
+.preset-list::-webkit-scrollbar-track {
+  background: transparent;
 }
 .preset-list :deep(.t-list-item) {
   cursor: pointer;

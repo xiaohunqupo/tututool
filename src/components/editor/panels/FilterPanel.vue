@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { inject } from 'vue'
+import { inject, onMounted, ref, watch } from 'vue'
 import { useEditorStore } from '@/stores/editor'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
 import { fabricApiKey } from '@/composables/canvasContext'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import { captureMainImageThumb } from '@/utils/mainImageThumb'
 import {
   FILTER_CATEGORIES,
   presetsByCategory,
@@ -12,8 +14,15 @@ import {
 } from '@/utils/filterPresets'
 
 const editor = useEditorStore()
+const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
+
+const thumbUrl = ref('')
+
+function refreshThumb() {
+  thumbUrl.value = captureMainImageThumb(api?.getMainImage())
+}
 
 function pickPreset(preset: FilterPreset) {
   if (preset.comingSoon) return
@@ -29,40 +38,60 @@ function pickPreset(preset: FilterPreset) {
 function labelOf(key: string) {
   return t(key as MessageKey)
 }
+
+onMounted(refreshThumb)
+
+watch(
+  () =>
+    [
+      workspace.objectUrl,
+      workspace.meta?.width,
+      workspace.meta?.height,
+      workspace.canvasWidth,
+      workspace.canvasHeight,
+      editor.activeTool,
+    ] as const,
+  () => {
+    if (editor.activeTool === 'filter') refreshThumb()
+  },
+)
 </script>
 
 <template>
   <div class="tt-submenu filter-panel">
-    <section
-      v-for="cat in FILTER_CATEGORIES"
-      :key="cat.id"
-      class="tt-submenu-section filter-cat"
-    >
+    <section class="tt-submenu-section filter-section">
       <div class="section-title">
         <SvgIcon name="filter" :size="18" />
-        {{ labelOf(cat.labelKey) }}
+        {{ t('tool.filter') }}
       </div>
-      <div class="preset-grid">
-        <button
-          v-for="preset in presetsByCategory(cat.id)"
-          :key="preset.id"
-          type="button"
-          class="preset-tile"
-          :class="{
-            active: editor.activeFilterPreset === preset.id,
-            soon: preset.comingSoon,
-          }"
-          :title="labelOf(preset.labelKey)"
-          :disabled="preset.comingSoon"
-          @click="pickPreset(preset)"
-        >
-          <span
-            class="preset-preview"
-            :style="{ filter: preset.cssPreview }"
-            aria-hidden="true"
-          />
-          <span class="preset-label">{{ labelOf(preset.labelKey) }}</span>
-        </button>
+
+      <div v-for="cat in FILTER_CATEGORIES" :key="cat.id" class="filter-group">
+        <div class="filter-group-label">{{ labelOf(cat.labelKey) }}</div>
+        <div class="preset-grid">
+          <button
+            v-for="preset in presetsByCategory(cat.id)"
+            :key="preset.id"
+            type="button"
+            class="preset-tile"
+            :class="{
+              active: editor.activeFilterPreset === preset.id,
+              soon: preset.comingSoon,
+            }"
+            :title="labelOf(preset.labelKey)"
+            :disabled="preset.comingSoon"
+            @click="pickPreset(preset)"
+          >
+            <span
+              class="preset-preview"
+              :style="{
+                backgroundImage: thumbUrl ? `url(${thumbUrl})` : undefined,
+                filter: preset.cssPreview || 'none',
+              }"
+              aria-hidden="true"
+            />
+            <span class="preset-label">{{ labelOf(preset.labelKey) }}</span>
+          </button>
+        </div>
       </div>
     </section>
   </div>
@@ -72,6 +101,9 @@ function labelOf(key: string) {
 .filter-panel.tt-submenu {
   gap: 0;
 }
+.filter-section {
+  gap: var(--td-comp-margin-l);
+}
 .section-title {
   display: flex;
   align-items: center;
@@ -79,10 +111,17 @@ function labelOf(key: string) {
   font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
 }
-.filter-cat + .filter-cat {
-  margin-top: var(--td-comp-margin-xxl);
-  padding-top: var(--td-comp-margin-xxl);
-  border-top: 1px solid var(--td-component-border);
+.filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--td-comp-margin-m);
+  padding: 10px;
+  border-radius: var(--td-radius-large);
+  background: var(--td-bg-color-secondarycontainer);
+}
+.filter-group-label {
+  font: var(--td-font-body-medium);
+  color: var(--td-text-color-secondary);
 }
 .preset-grid {
   display: grid;
@@ -96,7 +135,7 @@ function labelOf(key: string) {
   border: 2px solid transparent;
   border-radius: 10px;
   overflow: hidden;
-  background: transparent;
+  background: var(--td-bg-color-container);
   cursor: pointer;
   aspect-ratio: 1;
 }
@@ -117,10 +156,9 @@ function labelOf(key: string) {
   display: block;
   width: 100%;
   height: 100%;
-  background:
-    radial-gradient(ellipse 55% 40% at 30% 28%, #ffe8c8 0%, transparent 70%),
-    radial-gradient(ellipse 50% 45% at 72% 35%, #9ad0ff 0%, transparent 65%),
-    linear-gradient(160deg, #6db3f2 0%, #7bc67e 42%, #e8c07a 72%, #d9896c 100%);
+  background-color: #2a2a2a;
+  background-size: cover;
+  background-position: center;
 }
 .preset-label {
   position: absolute;

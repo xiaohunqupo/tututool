@@ -22,7 +22,13 @@ export type FilterOp =
   | { type: 'ColorMatrix'; matrix: number[] }
   | { type: 'Convolute'; matrix: number[] }
 
-export type FilterCategory = 'basic' | 'film' | 'portrait' | 'landscape' | 'creative'
+export type FilterCategory =
+  | 'basic'
+  | 'film'
+  | 'portrait'
+  | 'landscape'
+  | 'food'
+  | 'creative'
 
 export type FilterPreset = {
   id: string
@@ -40,6 +46,7 @@ export const FILTER_CATEGORIES: { id: FilterCategory; labelKey: string }[] = [
   { id: 'film', labelKey: 'filter.cat.film' },
   { id: 'portrait', labelKey: 'filter.cat.portrait' },
   { id: 'landscape', labelKey: 'filter.cat.landscape' },
+  { id: 'food', labelKey: 'filter.cat.food' },
   { id: 'creative', labelKey: 'filter.cat.creative' },
 ]
 
@@ -405,6 +412,111 @@ export const FILTER_PRESETS: FilterPreset[] = [
     cssPreview: 'sepia(0.4) saturate(1.2) contrast(1.1) brightness(1.05)',
   },
 
+  // —— 美食 ——
+  {
+    id: 'foodVivid',
+    labelKey: 'filter.preset.foodVivid',
+    category: 'food',
+    ops: [
+      { type: 'Saturation', value: 0.42 },
+      { type: 'Vibrance', value: 0.28 },
+      { type: 'Contrast', value: 0.12 },
+      { type: 'Brightness', value: 0.04 },
+    ],
+    cssPreview: 'saturate(1.55) contrast(1.12) brightness(1.04)',
+  },
+  {
+    id: 'creamy',
+    labelKey: 'filter.preset.creamy',
+    category: 'food',
+    ops: [
+      { type: 'Brightness', value: 0.12 },
+      { type: 'Contrast', value: -0.12 },
+      { type: 'Saturation', value: 0.08 },
+      { type: 'HueRotation', value: -0.04 },
+      { type: 'Gamma', value: [1.12, 1.08, 1.02] },
+    ],
+    cssPreview: 'brightness(1.14) contrast(0.88) saturate(1.1) sepia(0.12)',
+  },
+  {
+    id: 'delicious',
+    labelKey: 'filter.preset.delicious',
+    category: 'food',
+    ops: [
+      { type: 'HueRotation', value: -0.08 },
+      { type: 'Saturation', value: 0.3 },
+      { type: 'Contrast', value: 0.14 },
+      { type: 'Vibrance', value: 0.2 },
+      { type: 'Brightness', value: 0.06 },
+    ],
+    cssPreview: 'sepia(0.22) saturate(1.4) contrast(1.14) brightness(1.06)',
+  },
+  {
+    id: 'picnic',
+    labelKey: 'filter.preset.picnic',
+    category: 'food',
+    ops: [
+      { type: 'Brightness', value: 0.1 },
+      { type: 'Saturation', value: 0.22 },
+      { type: 'Contrast', value: 0.06 },
+      { type: 'HueRotation', value: 0.04 },
+      { type: 'Vibrance', value: 0.15 },
+    ],
+    cssPreview: 'brightness(1.1) saturate(1.3) contrast(1.06) hue-rotate(6deg)',
+  },
+  {
+    id: 'caramel',
+    labelKey: 'filter.preset.caramel',
+    category: 'food',
+    ops: [
+      { type: 'Sepia' },
+      { type: 'Saturation', value: 0.18 },
+      { type: 'Brightness', value: 0.04 },
+      { type: 'Contrast', value: 0.08 },
+      { type: 'Gamma', value: [1.15, 1.05, 0.92] },
+    ],
+    cssPreview: 'sepia(0.4) saturate(1.25) contrast(1.08) brightness(1.04)',
+  },
+  {
+    id: 'freshFood',
+    labelKey: 'filter.preset.freshFood',
+    category: 'food',
+    ops: [
+      { type: 'HueRotation', value: 0.08 },
+      { type: 'Saturation', value: 0.25 },
+      { type: 'Brightness', value: 0.08 },
+      { type: 'Contrast', value: 0.05 },
+      { type: 'Vibrance', value: 0.18 },
+    ],
+    cssPreview: 'hue-rotate(12deg) saturate(1.35) brightness(1.08) contrast(1.05)',
+  },
+  {
+    id: 'roast',
+    labelKey: 'filter.preset.roast',
+    category: 'food',
+    ops: [
+      { type: 'HueRotation', value: -0.1 },
+      { type: 'Contrast', value: 0.2 },
+      { type: 'Saturation', value: 0.15 },
+      { type: 'Brightness', value: -0.02 },
+      { type: 'Gamma', value: [1.18, 1.0, 0.88] },
+    ],
+    cssPreview: 'sepia(0.28) contrast(1.2) saturate(1.2) brightness(0.98) hue-rotate(-10deg)',
+  },
+  {
+    id: 'dessert',
+    labelKey: 'filter.preset.dessert',
+    category: 'food',
+    ops: [
+      { type: 'Brightness', value: 0.14 },
+      { type: 'Contrast', value: -0.08 },
+      { type: 'Saturation', value: 0.18 },
+      { type: 'HueRotation', value: -0.06 },
+      { type: 'Blur', value: 0.03 },
+    ],
+    cssPreview: 'brightness(1.16) contrast(0.92) saturate(1.22) sepia(0.15)',
+  },
+
   // —— 创意 ——
   {
     id: 'clay',
@@ -538,14 +650,6 @@ export const FILTER_PRESETS: FilterPreset[] = [
       { type: 'Saturation', value: 0.2 },
     ],
     cssPreview: 'contrast(1.15) saturate(1.25)',
-  },
-  {
-    id: 'moreSoon',
-    labelKey: 'filter.preset.moreSoon',
-    category: 'creative',
-    ops: [],
-    cssPreview: 'grayscale(0.4) brightness(0.7)',
-    comingSoon: true,
   },
 ]
 

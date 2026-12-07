@@ -155,6 +155,11 @@ function onToneCommit() {
 }
 
 function onToneNumber(key: ToneKey, value: unknown) {
+  if (value === null || value === undefined || value === '') {
+    applyTone(key, 0, true)
+    sliding.value = false
+    return
+  }
   const n = typeof value === 'number' ? value : Number(value)
   if (!Number.isFinite(n)) return
   applyTone(key, n, true)
@@ -180,18 +185,25 @@ function clearAll() {
   <div class="tt-submenu tone-panel">
     <section class="tt-submenu-section tone-section">
       <div class="section-title">
-        <SvgIcon name="tone" :size="18" />
-        {{ t('filter.tone') }}
+        <span class="section-title-main">
+          <SvgIcon name="tone" :size="18" />
+          {{ t('filter.tone') }}
+        </span>
+        <t-button
+          size="small"
+          variant="text"
+          :title="t('filter.reset')"
+          :aria-label="t('filter.reset')"
+          @click="clearAll"
+        >
+          <template #icon><SvgIcon name="reset" :size="16" /></template>
+          {{ t('filter.reset') }}
+        </t-button>
       </div>
 
       <div v-for="group in toneGroups" :key="group.labelKey" class="tone-group">
         <div class="tone-group-label">{{ t(group.labelKey) }}</div>
-        <div
-          v-for="def in group.sliders"
-          :key="def.key"
-          class="tone-row"
-          :title="t('filter.resetSlider')"
-        >
+        <div v-for="def in group.sliders" :key="def.key" class="tone-row">
           <div class="tone-head">
             <span>{{ t(def.labelKey) }}</span>
             <t-input-number
@@ -204,6 +216,8 @@ function clearAll() {
               :max="def.max"
               :step="1"
               :decimal-places="0"
+              :input-props="{ clearable: true }"
+              :title="t('filter.resetSlider')"
               @change="(v) => onToneNumber(def.key, v)"
               @dblclick="resetTone(def.key)"
             />
@@ -225,22 +239,9 @@ function clearAll() {
               @touchend="onToneCommit"
             />
             <span v-if="def.bipolar" class="tone-center" aria-hidden="true" />
-            <button
-              v-if="tone[def.key] !== 0"
-              type="button"
-              class="tone-reset"
-              :title="t('filter.resetSlider')"
-              @click="resetTone(def.key)"
-            >
-              0
-            </button>
           </div>
         </div>
       </div>
-
-      <t-button block theme="danger" variant="outline" @click="clearAll">
-        {{ t('filter.clear') }}
-      </t-button>
     </section>
   </div>
 </template>
@@ -252,9 +253,16 @@ function clearAll() {
 .section-title {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--td-comp-margin-s);
   font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
+}
+.section-title-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  min-width: 0;
 }
 .tone-section {
   gap: var(--td-comp-margin-l);
@@ -285,16 +293,12 @@ function clearAll() {
   color: var(--td-text-color-secondary);
 }
 .tone-input {
-  width: 76px;
+  width: 88px;
 }
 .tone-rail {
   position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 .tone-rail :deep(.t-slider) {
-  flex: 1;
   margin: 0;
   padding: 8px 0;
 }
@@ -328,25 +332,5 @@ function clearAll() {
   background: color-mix(in srgb, var(--td-text-color-secondary) 55%, transparent);
   pointer-events: none;
   z-index: 1;
-}
-.tone-rail:has(.tone-reset) .tone-center {
-  left: calc((100% - 28px) / 2);
-}
-.tone-reset {
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid var(--td-component-border);
-  border-radius: 999px;
-  background: var(--td-bg-color-container);
-  color: var(--td-text-color-secondary);
-  font: var(--td-font-body-small);
-  line-height: 1;
-  cursor: pointer;
-}
-.tone-reset:hover {
-  color: var(--tt-brand);
-  border-color: color-mix(in srgb, var(--tt-brand) 40%, transparent);
 }
 </style>
