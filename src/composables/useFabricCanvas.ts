@@ -1691,6 +1691,54 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   /**
+   * Resize/rotate cursors aligned with crop chrome (ew/ns/nwse/nesw), derived from
+   * control placement + object angle — not Fabric's coord quadrant helper, which
+   * can resolve every corner to an axis cursor under our edit VPT/CSS zoom.
+   */
+  function cursorForAnnotationControl(
+    obj: FabricObject,
+    key: string,
+    control: { x: number; y: number; cursorStyle?: string },
+    opts?: { dragging?: boolean },
+  ): string {
+    if (key === 'mtr') {
+      return opts?.dragging ? 'grabbing' : control.cursorStyle || 'grab'
+    }
+    // Same 45° buckets as legacy Fabric findCornerQuadrant(control.x/y, angle).
+    const cornerAngle =
+      obj.getTotalAngle() + (Math.atan2(control.y, control.x) * 180) / Math.PI + 360
+    const n = Math.round((cornerAngle % 360) / 45) % 8
+    // Match CanvasStage crop handles: diagonals for corners, axis for edges.
+    const cursors = [
+      'ew-resize',
+      'nwse-resize',
+      'ns-resize',
+      'nesw-resize',
+      'ew-resize',
+      'nwse-resize',
+      'ns-resize',
+      'nesw-resize',
+    ] as const
+    return cursors[n] || 'move'
+  }
+
+  function bindAnnotationControlCursors(obj: FabricObject) {
+    const controls = obj.controls
+    if (!controls) return
+    for (const key of Object.keys(controls)) {
+      const control = controls[key]
+      if (!control) continue
+      if (key === 'mtr') {
+        control.cursorStyle = 'grab'
+        control.cursorStyleHandler = () => control.cursorStyle || 'grab'
+        continue
+      }
+      control.cursorStyleHandler = (_e, ctrl, fabricObject) =>
+        cursorForAnnotationControl(fabricObject, key, ctrl)
+    }
+  }
+
+  /**
    * Keep selection box / handles / rotation stem at fixed screen pixels under
    * CSS zoom (Fabric paints them in document px; the canvas CSS box scales).
    * Size uses 1/zoom metrics; sharpness needs editCanvasPaintScale on the buffer.
@@ -1705,6 +1753,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
     const mtr = obj.controls?.mtr
     if (mtr) mtr.offsetY = style.mtrOffsetY
+    bindAnnotationControlCursors(obj)
     obj.setCoords()
   }
 
@@ -2705,6 +2754,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return isDragDrawLayout() || isFreeDrawLayout()
   }
 
+  type AnnotationObject = FabricObject & { ttMain?: boolean }
+
   /**
    * True when the pointer is on an annotation or its transform handles.
    * Drag-draw / brush must yield so resize/move/rotate keep working.
@@ -2714,21 +2765,47 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     e: Event,
     target?: FabricObject | null,
   ): boolean {
-    const hit = target as (FabricObject & { ttMain?: boolean }) | null | undefined
+    const hit = target as AnnotationObject | null | undefined
     if (hit && !hit.ttMain) return true
-    const transforming = canvas._currentTransform?.target as
-      | (FabricObject & { ttMain?: boolean })
-      | undefined
+    const transforming = canvas._currentTransform?.target as AnnotationObject | undefined
     if (transforming && !transforming.ttMain) return true
-    const active = canvas.getActiveObject() as
-      | (FabricObject & { ttMain?: boolean })
-      | undefined
+    const active = canvas.getActiveObject() as AnnotationObject | undefined
     if (!active || active.ttMain) return false
     return Boolean(active.findControl(canvas.getViewportPoint(e)))
   }
 
   function isAnnotationTarget(obj: FabricObject | null | undefined) {
-    return Boolean(obj && !(obj as FabricObject & { ttMain?: boolean }).ttMain)
+    return Boolean(obj && !(obj as AnnotationObject).ttMain)
+  }
+
+  /**
+   * CSS cursor for the active annotation's scale/rotate control under the
+   * pointer (or the control that owns an in-flight non-drag transform).
+   */
+  function annotationControlCursor(canvas: Canvas, _e: Event): string | null {
+    const transform = (
+      canvas as Canvas & {
+        _currentTransform?: {
+          action?: string
+          corner?: string
+          target: AnnotationObject
+        } | null
+      }
+    )._currentTransform
+    if (transform && !transform.target.ttMain && transform.action && transform.action !== 'drag') {
+      const key = transform.corner
+      const control = key ? transform.target.controls?.[key] : undefined
+      if (key && control) {
+        return cursorForAnnotationControl(transform.target, key, control, {
+          dragging: true,
+        })
+      }
+    }
+    const active = canvas.getActiveObject() as AnnotationObject | undefined
+    if (!active || active.ttMain) return null
+    const hit = active.findControl(canvas.getViewportPoint(_e))
+    if (!hit) return null
+    return cursorForAnnotationControl(active, hit.key, hit.control)
   }
 
   function clearAnnotateHoverHighlight() {
@@ -2780,9 +2857,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       syncAnnotateHoverHighlight(canvas, null, { drawing: true })
       return
     }
+    // Handles / mid scale-rotate: keep stretch or rotate cursors. The previous
+    // path forced `move` whenever pointerOnAnnotation was true (incl. controls).
+    const controlCursor = annotationControlCursor(canvas, e)
+    if (controlCursor) {
+      canvas.setCursor(controlCursor)
+      syncAnnotateHoverHighlight(canvas, null)
+      return
+    }
     const { target } = canvas.findTarget(e)
     if (pointerOnAnnotation(canvas, e, target)) {
-      // Override freeDrawingCursor / default crosshair for this frame.
+      // Override freeDrawingCursor / default crosshair for body hit / move-drag.
       canvas.setCursor('move')
       syncAnnotateHoverHighlight(canvas, target)
       return

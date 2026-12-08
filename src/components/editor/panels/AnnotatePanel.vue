@@ -7,6 +7,15 @@ import type { AnnotateLayout } from '@/types'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
+
+/** Shared width rail: marks every 5; snap ±2 so thumb seats on ticks. */
+const WIDTH_MARK_STEP = 5
+const WIDTH_SNAP = 2
+const STROKE_WIDTH_MIN = 0
+const STROKE_WIDTH_MAX = 40
+const BRUSH_WIDTH_MIN = 1
+const BRUSH_WIDTH_MAX = 40
 
 const editor = useEditorStore()
 const api = inject(fabricApiKey)
@@ -67,11 +76,6 @@ const strokeStyleOptions = [
   { value: 'dotted' as const, labelKey: 'annotate.strokeDotted' as MessageKey },
 ]
 
-const strokeWidthOptions = [1, 2, 3, 4, 6, 8, 10, 12, 16, 20].map((n) => ({
-  label: `${n}px`,
-  value: n,
-}))
-
 const layout = computed(() => editor.annotateLayout)
 const isText = computed(() => layout.value === 'text')
 const isRect = computed(() => layout.value === 'rect')
@@ -130,10 +134,11 @@ function setShapeStrokeStyle(value: 'solid' | 'dashed' | 'dotted') {
 }
 
 function setShapeStrokeWidth(value: number) {
-  editor.shapeStrokeWidth = value
+  const next = Math.max(STROKE_WIDTH_MIN, Math.min(STROKE_WIDTH_MAX, Math.round(value)))
+  editor.shapeStrokeWidth = next
   applyShape({
-    strokeWidth: value,
-    strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, value),
+    strokeWidth: next,
+    strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, next),
   })
 }
 
@@ -161,10 +166,11 @@ function setBrushStrokeStyle(value: 'solid' | 'dashed' | 'dotted') {
 }
 
 function setBrushWidth(value: number) {
-  editor.brushWidth = value
+  const next = Math.max(BRUSH_WIDTH_MIN, Math.min(BRUSH_WIDTH_MAX, Math.round(value)))
+  editor.brushWidth = next
   applyShape({
-    strokeWidth: value,
-    strokeDashArray: shapeDashArray(editor.brushStrokeStyle, value),
+    strokeWidth: next,
+    strokeDashArray: shapeDashArray(editor.brushStrokeStyle, next),
   })
 }
 
@@ -222,6 +228,16 @@ function setTextStroke(value: string) {
   editor.textStroke = value
   if (editor.textStrokeWidth <= 0) editor.textStrokeWidth = 1
   applyText({ stroke: value, strokeWidth: editor.textStrokeWidth })
+}
+
+function setTextStrokeWidth(value: number) {
+  const next = Math.max(STROKE_WIDTH_MIN, Math.min(STROKE_WIDTH_MAX, Math.round(value)))
+  editor.textStrokeWidth = next
+  if (next <= 0) {
+    applyText({ strokeWidth: 0, stroke: undefined })
+    return
+  }
+  applyText({ stroke: editor.textStroke, strokeWidth: next })
 }
 </script>
 
@@ -442,10 +458,7 @@ function setTextStroke(value: string) {
                     size="small"
                     variant="outline"
                     block
-                    @click="
-                      editor.textStrokeWidth = 0;
-                      applyText({ strokeWidth: 0, stroke: undefined })
-                    "
+                    @click="setTextStrokeWidth(0)"
                   >
                     {{ t('annotate.clearStroke') }}
                   </t-button>
@@ -453,6 +466,21 @@ function setTextStroke(value: string) {
               </template>
             </t-popup>
           </div>
+
+          <MarkRailSlider
+            :model-value="editor.textStrokeWidth"
+            :min="STROKE_WIDTH_MIN"
+            :max="STROKE_WIDTH_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.strokeWidth')"
+            @change="setTextStrokeWidth"
+          >
+            <template #label>
+              <SvgIcon name="strokeWidth" :size="15" />
+              {{ t('annotate.strokeWidth') }}
+            </template>
+          </MarkRailSlider>
         </div>
       </div>
 
@@ -493,16 +521,23 @@ function setTextStroke(value: string) {
                   </div>
                 </template>
               </t-popup>
-              <t-select
-                :model-value="editor.shapeStrokeWidth"
-                class="size-select"
-                size="small"
-                :options="strokeWidthOptions"
-                :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
-                @change="(v: number) => setShapeStrokeWidth(v)"
-              />
             </div>
           </div>
+
+          <MarkRailSlider
+            :model-value="editor.shapeStrokeWidth"
+            :min="STROKE_WIDTH_MIN"
+            :max="STROKE_WIDTH_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.strokeWidth')"
+            @change="setShapeStrokeWidth"
+          >
+            <template #label>
+              <SvgIcon name="strokeWidth" :size="15" />
+              {{ t('annotate.strokeWidth') }}
+            </template>
+          </MarkRailSlider>
 
           <div class="prop-row">
             <span class="prop-label with-icon">
@@ -618,21 +653,20 @@ function setTextStroke(value: string) {
               </template>
             </t-popup>
           </div>
-          <div class="tt-range-block">
-            <div class="tt-range-head">
-              <span class="prop-label with-icon">
-                <SvgIcon name="strokeWidth" :size="15" />
-                {{ t('annotate.strokeWidth') }}
-              </span>
-              <strong>{{ editor.shapeStrokeWidth }}</strong>
-            </div>
-            <t-slider
-              :model-value="editor.shapeStrokeWidth"
-              :min="0"
-              :max="20"
-              @change="(v: number) => setShapeStrokeWidth(v)"
-            />
-          </div>
+          <MarkRailSlider
+            :model-value="editor.shapeStrokeWidth"
+            :min="STROKE_WIDTH_MIN"
+            :max="STROKE_WIDTH_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.strokeWidth')"
+            @change="setShapeStrokeWidth"
+          >
+            <template #label>
+              <SvgIcon name="strokeWidth" :size="15" />
+              {{ t('annotate.strokeWidth') }}
+            </template>
+          </MarkRailSlider>
         </div>
       </div>
 
@@ -681,16 +715,23 @@ function setTextStroke(value: string) {
                   </div>
                 </template>
               </t-popup>
-              <t-select
-                :model-value="editor.brushWidth"
-                class="size-select"
-                size="small"
-                :options="strokeWidthOptions"
-                :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
-                @change="(v: number) => setBrushWidth(v)"
-              />
             </div>
           </div>
+
+          <MarkRailSlider
+            :model-value="editor.brushWidth"
+            :min="BRUSH_WIDTH_MIN"
+            :max="BRUSH_WIDTH_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.brushWidth')"
+            @change="setBrushWidth"
+          >
+            <template #label>
+              <SvgIcon name="strokeWidth" :size="15" />
+              {{ t('annotate.brushWidth') }}
+            </template>
+          </MarkRailSlider>
 
           <div class="prop-row">
             <span class="prop-label with-icon">
@@ -727,16 +768,20 @@ function setTextStroke(value: string) {
           :color-modes="['monochrome']"
           :swatch-colors="['#e34d59', '#ed7b2f', '#00a870', '#0052d9', '#ffffff', '#000000']"
         />
-        <div class="tt-range-block">
-          <div class="tt-range-head">
-            <span class="prop-label with-icon">
-              <SvgIcon name="strokeWidth" :size="15" />
-              {{ t('annotate.brushWidth') }}
-            </span>
-            <strong>{{ editor.brushWidth }}</strong>
-          </div>
-          <t-slider v-model="editor.brushWidth" :min="1" :max="40" />
-        </div>
+        <MarkRailSlider
+          :model-value="editor.brushWidth"
+          :min="BRUSH_WIDTH_MIN"
+          :max="BRUSH_WIDTH_MAX"
+          :mark-step="WIDTH_MARK_STEP"
+          :snap-threshold="WIDTH_SNAP"
+          :aria-label="t('annotate.brushWidth')"
+          @change="setBrushWidth"
+        >
+          <template #label>
+            <SvgIcon name="strokeWidth" :size="15" />
+            {{ t('annotate.brushWidth') }}
+          </template>
+        </MarkRailSlider>
       </div>
 
       <div v-else-if="isIcon" class="annotate-group">
