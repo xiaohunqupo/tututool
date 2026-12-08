@@ -96,33 +96,6 @@ const isIcon = computed(
     layout.value === 'polygon',
 )
 
-const opacityPercent = computed({
-  get: () => Math.round(editor.textOpacity * 100),
-  set: (n: number) => {
-    const next = Math.min(100, Math.max(0, Number(n) || 0)) / 100
-    editor.textOpacity = next
-    api?.styleActiveText({ opacity: next })
-  },
-})
-
-const shapeOpacityPercent = computed({
-  get: () => Math.round(editor.shapeOpacity * 100),
-  set: (n: number) => {
-    const next = Math.min(100, Math.max(0, Number(n) || 0)) / 100
-    editor.shapeOpacity = next
-    api?.styleActiveShape({ opacity: next })
-  },
-})
-
-const brushOpacityPercent = computed({
-  get: () => Math.round(editor.brushOpacity * 100),
-  set: (n: number) => {
-    const next = Math.min(100, Math.max(0, Number(n) || 0)) / 100
-    editor.brushOpacity = next
-    api?.styleActiveShape({ opacity: next })
-  },
-})
-
 function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
   if (style === 'dashed') return [Math.max(8, width * 3), Math.max(4, width * 2)]
   if (style === 'dotted') return [Math.max(1, width), Math.max(4, width * 2)]
@@ -382,17 +355,6 @@ function setTextStroke(value: string) {
         </div>
 
         <div class="prop-list">
-          <div class="tt-range-block">
-            <div class="tt-range-head">
-              <span class="prop-label with-icon">
-                <SvgIcon name="opacity" :size="15" />
-                {{ t('annotate.opacity') }}
-              </span>
-              <strong>{{ opacityPercent }}%</strong>
-            </div>
-            <t-slider v-model="opacityPercent" :min="0" :max="100" />
-          </div>
-
           <div class="prop-row">
             <span class="prop-label with-icon">
               <SvgIcon name="textColor" :size="15" />
@@ -400,13 +362,14 @@ function setTextStroke(value: string) {
             </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.textColor')">
-                <i class="color-swatch" :style="{ backgroundColor: editor.textColor }" />
-                <span class="color-hex">{{ editor.textColor }}</span>
+                <i class="color-swatch" :style="{ '--swatch-color': editor.textColor }" />
+                <span class="color-value">{{ editor.textColor }}</span>
               </button>
               <template #content>
                 <t-color-picker-panel
                   :model-value="editor.textColor"
-                  format="HEX"
+                  format="CSS"
+                  enable-alpha
                   :color-modes="['monochrome']"
                   :recent-colors="null"
                   @change="(v: string) => setTextColor(v)"
@@ -425,15 +388,16 @@ function setTextStroke(value: string) {
                 <i
                   class="color-swatch"
                   :class="{ 'is-empty': !editor.textBackground }"
-                  :style="{ backgroundColor: editor.textBackground || 'transparent' }"
+                  :style="{ '--swatch-color': editor.textBackground || 'transparent' }"
                 />
-                <span class="color-hex">{{ editor.textBackground || t('annotate.clearFill') }}</span>
+                <span class="color-value">{{ editor.textBackground || t('annotate.clearFill') }}</span>
               </button>
               <template #content>
                 <div class="color-panel">
                   <t-color-picker-panel
                     :model-value="editor.textBackground || '#000000'"
-                    format="HEX"
+                    format="CSS"
+                    enable-alpha
                     :color-modes="['monochrome']"
                     :recent-colors="null"
                     @change="(v: string) => setTextBackground(v)"
@@ -456,9 +420,11 @@ function setTextStroke(value: string) {
                 <i
                   class="color-swatch"
                   :class="{ 'is-empty': editor.textStrokeWidth <= 0 }"
-                  :style="{ backgroundColor: editor.textStrokeWidth > 0 ? editor.textStroke : 'transparent' }"
+                  :style="{
+                    '--swatch-color': editor.textStrokeWidth > 0 ? editor.textStroke : 'transparent',
+                  }"
                 />
-                <span class="color-hex">
+                <span class="color-value">
                   {{ editor.textStrokeWidth > 0 ? editor.textStroke : t('annotate.clearStroke') }}
                 </span>
               </button>
@@ -466,7 +432,8 @@ function setTextStroke(value: string) {
                 <div class="color-panel">
                   <t-color-picker-panel
                     :model-value="editor.textStroke"
-                    format="HEX"
+                    format="CSS"
+                    enable-alpha
                     :color-modes="['monochrome']"
                     :recent-colors="null"
                     @change="(v: string) => setTextStroke(v)"
@@ -537,17 +504,6 @@ function setTextStroke(value: string) {
             </div>
           </div>
 
-          <div class="tt-range-block">
-            <div class="tt-range-head">
-              <span class="prop-label with-icon">
-                <SvgIcon name="opacity" :size="15" />
-                {{ t('annotate.opacity') }}
-              </span>
-              <strong>{{ shapeOpacityPercent }}%</strong>
-            </div>
-            <t-slider v-model="shapeOpacityPercent" :min="0" :max="100" />
-          </div>
-
           <div class="prop-row">
             <span class="prop-label with-icon">
               <SvgIcon name="fill" :size="15" />
@@ -555,13 +511,14 @@ function setTextStroke(value: string) {
             </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.fill')">
-                <i class="color-swatch" :style="{ backgroundColor: editor.shapeFill }" />
-                <span class="color-hex">{{ editor.shapeFill }}</span>
+                <i class="color-swatch" :style="{ '--swatch-color': editor.shapeFill }" />
+                <span class="color-value">{{ editor.shapeFill }}</span>
               </button>
               <template #content>
                 <t-color-picker-panel
                   :model-value="editor.shapeFill"
-                  format="HEX"
+                  format="CSS"
+                  enable-alpha
                   :color-modes="['monochrome']"
                   :recent-colors="null"
                   @change="(v: string) => setShapeFill(v)"
@@ -577,13 +534,14 @@ function setTextStroke(value: string) {
             </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.stroke')">
-                <i class="color-swatch" :style="{ backgroundColor: editor.shapeStroke }" />
-                <span class="color-hex">{{ editor.shapeStroke }}</span>
+                <i class="color-swatch" :style="{ '--swatch-color': editor.shapeStroke }" />
+                <span class="color-value">{{ editor.shapeStroke }}</span>
               </button>
               <template #content>
                 <t-color-picker-panel
                   :model-value="editor.shapeStroke"
-                  format="HEX"
+                  format="CSS"
+                  enable-alpha
                   :color-modes="['monochrome']"
                   :recent-colors="null"
                   @change="(v: string) => setShapeStroke(v)"
@@ -616,16 +574,6 @@ function setTextStroke(value: string) {
         </div>
         <p class="hint">{{ t('annotate.drawShape') }}</p>
         <div class="prop-list">
-          <div class="tt-range-block">
-            <div class="tt-range-head">
-              <span class="prop-label with-icon">
-                <SvgIcon name="opacity" :size="15" />
-                {{ t('annotate.opacity') }}
-              </span>
-              <strong>{{ shapeOpacityPercent }}%</strong>
-            </div>
-            <t-slider v-model="shapeOpacityPercent" :min="0" :max="100" />
-          </div>
           <div class="prop-row">
             <span class="prop-label with-icon">
               <SvgIcon name="fill" :size="15" />
@@ -633,13 +581,14 @@ function setTextStroke(value: string) {
             </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.fill')">
-                <i class="color-swatch" :style="{ backgroundColor: editor.shapeFill }" />
-                <span class="color-hex">{{ editor.shapeFill }}</span>
+                <i class="color-swatch" :style="{ '--swatch-color': editor.shapeFill }" />
+                <span class="color-value">{{ editor.shapeFill }}</span>
               </button>
               <template #content>
                 <t-color-picker-panel
                   :model-value="editor.shapeFill"
-                  format="HEX"
+                  format="CSS"
+                  enable-alpha
                   :color-modes="['monochrome']"
                   :recent-colors="null"
                   @change="(v: string) => setShapeFill(v)"
@@ -654,13 +603,14 @@ function setTextStroke(value: string) {
             </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.stroke')">
-                <i class="color-swatch" :style="{ backgroundColor: editor.shapeStroke }" />
-                <span class="color-hex">{{ editor.shapeStroke }}</span>
+                <i class="color-swatch" :style="{ '--swatch-color': editor.shapeStroke }" />
+                <span class="color-value">{{ editor.shapeStroke }}</span>
               </button>
               <template #content>
                 <t-color-picker-panel
                   :model-value="editor.shapeStroke"
-                  format="HEX"
+                  format="CSS"
+                  enable-alpha
                   :color-modes="['monochrome']"
                   :recent-colors="null"
                   @change="(v: string) => setShapeStroke(v)"
@@ -742,17 +692,6 @@ function setTextStroke(value: string) {
             </div>
           </div>
 
-          <div class="tt-range-block">
-            <div class="tt-range-head">
-              <span class="prop-label with-icon">
-                <SvgIcon name="opacity" :size="15" />
-                {{ t('annotate.opacity') }}
-              </span>
-              <strong>{{ brushOpacityPercent }}%</strong>
-            </div>
-            <t-slider v-model="brushOpacityPercent" :min="0" :max="100" />
-          </div>
-
           <div class="prop-row">
             <span class="prop-label with-icon">
               <SvgIcon name="color" :size="15" />
@@ -760,13 +699,14 @@ function setTextStroke(value: string) {
             </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.color')">
-                <i class="color-swatch" :style="{ backgroundColor: editor.brushColor }" />
-                <span class="color-hex">{{ editor.brushColor }}</span>
+                <i class="color-swatch" :style="{ '--swatch-color': editor.brushColor }" />
+                <span class="color-value">{{ editor.brushColor }}</span>
               </button>
               <template #content>
                 <t-color-picker-panel
                   :model-value="editor.brushColor"
-                  format="HEX"
+                  format="CSS"
+                  enable-alpha
                   :color-modes="['monochrome']"
                   :recent-colors="null"
                   @change="(v: string) => setBrushColor(v)"
@@ -782,7 +722,8 @@ function setTextStroke(value: string) {
         <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
         <t-color-picker
           v-model="editor.brushColor"
-          format="HEX"
+          format="CSS"
+          enable-alpha
           :color-modes="['monochrome']"
           :swatch-colors="['#e34d59', '#ed7b2f', '#00a870', '#0052d9', '#ffffff', '#000000']"
         />
@@ -801,7 +742,12 @@ function setTextStroke(value: string) {
       <div v-else-if="isIcon" class="annotate-group">
         <div class="annotate-group-label">{{ t('annotate.props.icon') }}</div>
         <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
-        <t-color-picker v-model="editor.shapeFill" format="HEX" :color-modes="['monochrome']" />
+        <t-color-picker
+          v-model="editor.shapeFill"
+          format="CSS"
+          enable-alpha
+          :color-modes="['monochrome']"
+        />
         <p class="hint">{{ t('annotate.iconHint') }}</p>
       </div>
     </section>
@@ -910,8 +856,9 @@ function setTextStroke(value: string) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  max-width: 100%;
+  box-sizing: border-box;
+  width: 132px;
+  flex: 0 0 132px;
   height: 32px;
   padding: 0 10px 0 6px;
   border: 1px solid var(--td-component-border);
@@ -925,19 +872,28 @@ function setTextStroke(value: string) {
   background: var(--td-bg-color-container-hover);
 }
 .color-swatch {
+  --swatch-color: transparent;
   display: block;
   width: 18px;
   height: 18px;
   border-radius: 4px;
   border: 1px solid color-mix(in srgb, var(--td-component-border) 80%, transparent);
   flex: 0 0 auto;
+  background-color: transparent;
   background-image:
+    linear-gradient(var(--swatch-color), var(--swatch-color)),
     linear-gradient(45deg, #bbb 25%, transparent 25%),
     linear-gradient(-45deg, #bbb 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, #bbb 75%),
     linear-gradient(-45deg, transparent 75%, #bbb 75%);
-  background-size: 8px 8px;
+  background-size:
+    auto,
+    8px 8px,
+    8px 8px,
+    8px 8px,
+    8px 8px;
   background-position:
+    0 0,
     0 0,
     0 4px,
     4px -4px,
@@ -946,12 +902,13 @@ function setTextStroke(value: string) {
 .color-swatch.is-empty {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--td-error-color) 55%, transparent);
 }
-.color-hex {
+.color-value {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font: var(--td-font-body-small);
-  text-transform: uppercase;
 }
 .tool-group {
   display: inline-flex;

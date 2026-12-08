@@ -3747,7 +3747,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       underline: editor.textUnderline,
       textAlign: editor.textAlign,
       lineHeight: editor.textLineHeight,
-      opacity: editor.textOpacity,
       textBackgroundColor: editor.textBackground || undefined,
       stroke: editor.textStrokeWidth > 0 ? editor.textStroke : undefined,
       strokeWidth: editor.textStrokeWidth,
@@ -3782,7 +3781,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       stroke: editor.shapeStroke,
       strokeWidth: editor.shapeStrokeWidth,
       strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, editor.shapeStrokeWidth),
-      opacity: editor.shapeOpacity,
     }
     let shape: FabricObject
     if (editor.shapeType === 'circle') shape = new Circle({ ...common, radius: 60 })
@@ -3844,7 +3842,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         stroke: editor.brushColor,
         strokeWidth: width,
         strokeDashArray: dash,
-        opacity: editor.brushOpacity,
         strokeLineCap: 'round',
         strokeLineJoin: 'round',
         scaleX: 4,
@@ -4184,7 +4181,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             stroke: editor.brushColor,
             strokeWidth: editor.brushWidth,
             strokeDashArray: dashFor(editor.brushStrokeStyle, editor.brushWidth),
-            opacity: editor.brushOpacity,
             selectable: false,
             evented: false,
           })
@@ -4238,7 +4234,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           strokeWidth: editor.shapeStrokeWidth,
           strokeUniform: true,
           strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, editor.shapeStrokeWidth),
-          opacity: editor.shapeOpacity,
           selectable: false,
           evented: false,
         }

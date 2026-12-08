@@ -10,14 +10,12 @@ export const useEditorStore = defineStore('editor', () => {
   const brushColor = ref('#e34d59')
   const brushWidth = ref(4)
   const brushStrokeStyle = ref<'solid' | 'dashed' | 'dotted'>('solid')
-  const brushOpacity = ref(1)
   const drawMode = ref<'free' | 'line'>('free')
   const shapeType = ref<'rect' | 'circle' | 'triangle'>('rect')
   const shapeFill = ref('#e34d59')
   const shapeStroke = ref('#e34d59')
   const shapeStrokeWidth = ref(4)
   const shapeStrokeStyle = ref<'solid' | 'dashed' | 'dotted'>('solid')
-  const shapeOpacity = ref(1)
   const shapeCornerRadius = ref(0)
   const textColor = ref('#e34d59')
   const textSize = ref(28)
@@ -27,7 +25,6 @@ export const useEditorStore = defineStore('editor', () => {
   const textUnderline = ref(false)
   const textAlign = ref<'left' | 'center' | 'right'>('left')
   const textLineHeight = ref(1.2)
-  const textOpacity = ref(1)
   const textBackground = ref('')
   const textStroke = ref('#e34d59')
   const textStrokeWidth = ref(0)
@@ -59,14 +56,12 @@ export const useEditorStore = defineStore('editor', () => {
     brushColor,
     brushWidth,
     brushStrokeStyle,
-    brushOpacity,
     drawMode,
     shapeType,
     shapeFill,
     shapeStroke,
     shapeStrokeWidth,
     shapeStrokeStyle,
-    shapeOpacity,
     shapeCornerRadius,
     textColor,
     textSize,
@@ -76,7 +71,6 @@ export const useEditorStore = defineStore('editor', () => {
     textUnderline,
     textAlign,
     textLineHeight,
-    textOpacity,
     textBackground,
     textStroke,
     textStrokeWidth,
