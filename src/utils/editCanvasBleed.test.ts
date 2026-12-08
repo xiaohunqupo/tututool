@@ -482,6 +482,163 @@ describe('document card centering', () => {
   })
 })
 
+/**
+ * Regressions from the bleed / annotation-drag session:
+ * - tall far-above annotation needs dynamic bleed (fixed 120 was not enough)
+ * - left-only “pan” from bleed growth without scroll compensation
+ * - host overflow must not pin scroll to 0 (image stuck top-left)
+ * - detach is allowed but not past ANNOTATION_MAX_DETACH; size is never cropped
+ * - drag-back after hitting the soft edge uses clamp + grab re-base (not freeze)
+ */
+describe('bleed / annotation drag regressions', () => {
+  it('does not pin scroll to 0 when a large 100% image makes the host overflow', () => {
+    // User report: P&ID at 100% sat in the top-left because centerContent pinned
+    // scrollLeft/Top to 0 whenever editHostOverflowsViewport was true.
+    const layout = editCanvasBleedLayout({ width: 2400, height: 1600, zoom: 1 })
+    const viewport = { width: 1024, height: 700 }
+    assert.equal(
+      editHostOverflowsViewport({
+        hostWidth: layout.host.width,
+        hostHeight: layout.host.height,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+      }),
+      true,
+    )
+    // After layout, the card sits at (bleed, bleed) inside the host. With scroll
+    // pinned at 0 the card is near the start edge — far from viewport center.
+    const cardLeftAtScroll0 = layout.card.left
+    const cardTopAtScroll0 = layout.card.top
+    const stuck = scrollDeltaToCenterCard({
+      cardLeft: cardLeftAtScroll0,
+      cardTop: cardTopAtScroll0,
+      cardWidth: layout.scaler.width,
+      cardHeight: layout.scaler.height,
+      viewportLeft: 0,
+      viewportTop: 0,
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height,
+    })
+    // A correct center pass must move scroll (non-zero delta), not leave 0.
+    assert.ok(Math.abs(stuck.dx) > 1 || Math.abs(stuck.dy) > 1)
+  })
+
+  it('keeps left/right bleed growth scroll-symmetric via compensation', () => {
+    // User report: only dragging left appeared to move the image; right felt broken.
+    const grow = scrollCompensationForBleedDelta(SHAPE_CANVAS_BLEED, SHAPE_CANVAS_BLEED + 80, 1)
+    assert.deepEqual(grow, { dx: 80, dy: 80 })
+    const shrink = scrollCompensationForBleedDelta(SHAPE_CANVAS_BLEED + 80, SHAPE_CANVAS_BLEED, 1)
+    assert.deepEqual(shrink, { dx: -80, dy: -80 })
+  })
+
+  it('treats host-fits vs host-overflow differently for scroll follow', () => {
+    // When the host still fits, scroll must stay at 0 (place-items:center).
+    // Compensating there shifts the document off-center (user report).
+    const small = editCanvasBleedLayout({ width: 400, height: 300, zoom: 1 })
+    assert.equal(
+      editHostOverflowsViewport({
+        hostWidth: small.host.width,
+        hostHeight: small.host.height,
+        viewportWidth: 1200,
+        viewportHeight: 900,
+      }),
+      false,
+    )
+    const grown = editCanvasBleedLayout({
+      width: 400,
+      height: 300,
+      zoom: 1,
+      bleed: requiredShapeBleedForRects(400, 300, [
+        { left: 50, top: -200, width: 100, height: 280 },
+      ]),
+    })
+    assert.ok(grown.bleed > SHAPE_CANVAS_BLEED)
+    assert.equal(
+      editHostOverflowsViewport({
+        hostWidth: grown.host.width,
+        hostHeight: grown.host.height,
+        viewportWidth: 1200,
+        viewportHeight: 900,
+      }),
+      false,
+    )
+  })
+
+  it('clamps detach on every side without cropping size (pull-back friendly)', () => {
+    const doc = { w: 800, h: 600 }
+    const size = { width: 160, height: 80 }
+    // Gap must exceed ANNOTATION_MAX_DETACH (120) on the near edge.
+    const cases = [
+      { left: -400, top: 100, edge: 'left' },
+      { left: 1000, top: 100, edge: 'right' },
+      { left: 100, top: -400, edge: 'top' },
+      { left: 100, top: 800, edge: 'bottom' },
+    ] as const
+    for (const c of cases) {
+      const far = { ...size, left: c.left, top: c.top }
+      assert.equal(sceneRectNearDocument(far, doc.w, doc.h), false, c.edge)
+      const clamped = clampSceneRectNearDocument(far, doc.w, doc.h)
+      assert.equal(clamped.width, size.width, c.edge)
+      assert.equal(clamped.height, size.height, c.edge)
+      assert.equal(sceneRectNearDocument(clamped, doc.w, doc.h), true, c.edge)
+      assert.equal(sceneRectDetachDistance(clamped, doc.w, doc.h), ANNOTATION_MAX_DETACH, c.edge)
+    }
+  })
+
+  it('allows a fully detached pose that is still within max detach', () => {
+    // right = -40 → gap 40; fully off the document but near enough.
+    const mild = {
+      left: -(ANNOTATION_MAX_DETACH + 80),
+      top: 200,
+      width: 160,
+      height: 80,
+    }
+    assert.ok(mild.left + mild.width < 0)
+    assert.equal(sceneRectNearDocument(mild, 800, 600), true)
+    assert.equal(clampSceneRectNearDocument(mild, 800, 600).left, mild.left)
+  })
+
+  it('grows bleed past the default for a 2×-height far-above but attached rect', () => {
+    // crop-test left red ≈ 251px; test annotation = 2× height, hung high.
+    const tall = { left: 420, top: -280, width: 160, height: 502 }
+    assert.equal(sceneRectDetachDistance(tall, 800, 600), 0)
+    const need = requiredShapeBleedForRects(800, 600, [tall])
+    assert.ok(need >= 280 + SELECTION_CONTROL_PADDING)
+    const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom: 1, bleed: need })
+    assert.equal(fabricBitmapCoversSceneControls(layout, tall), true)
+    assert.equal(frameOverhangsHostStartEdge(layout), false)
+  })
+
+  it('reveals annotations equally when crossing left or right viewport edges', () => {
+    const base = {
+      sceneTop: 100,
+      sceneBottom: 200,
+      bleed: SHAPE_CANVAS_BLEED,
+      zoom: 1,
+      scrollTop: 0,
+      viewportWidth: 800,
+      viewportHeight: 600,
+      margin: 24,
+    }
+    const right = scrollDeltaToRevealSceneRect({
+      ...base,
+      sceneLeft: 700,
+      sceneRight: 860,
+      scrollLeft: 0,
+    })
+    const left = scrollDeltaToRevealSceneRect({
+      ...base,
+      sceneLeft: -40,
+      sceneRight: 80,
+      scrollLeft: 100,
+    })
+    assert.ok(right.dx > 0)
+    assert.ok(left.dx < 0)
+    assert.equal(right.dy, 0)
+    assert.equal(left.dy, 0)
+  })
+})
+
 describe('initialEditChromeState (start editing regression)', () => {
   it('hides the navigator at 100% when the card fits (user report)', () => {
     const state = initialEditChromeState({
