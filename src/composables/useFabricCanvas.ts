@@ -2654,6 +2654,28 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     )
   }
 
+  /**
+   * True when the pointer is on an annotation or its transform handles.
+   * Drag-draw / brush must yield so resize/move/rotate keep working.
+   */
+  function pointerOnAnnotation(
+    canvas: Canvas,
+    e: Event,
+    target?: FabricObject | null,
+  ): boolean {
+    const hit = target as (FabricObject & { ttMain?: boolean }) | null | undefined
+    if (hit && !hit.ttMain) return true
+    const transforming = canvas._currentTransform?.target as
+      | (FabricObject & { ttMain?: boolean })
+      | undefined
+    if (transforming && !transforming.ttMain) return true
+    const active = canvas.getActiveObject() as
+      | (FabricObject & { ttMain?: boolean })
+      | undefined
+    if (!active || active.ttMain) return false
+    return Boolean(active.findControl(canvas.getViewportPoint(e)))
+  }
+
   afterHistoryRestore = rebindMainImageAfterHistory
 
   function flip(axis: 'x' | 'y') {
@@ -4304,6 +4326,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       const canvas = canvasRef.value
       if (!canvas) return
       canvas.off('mouse:down')
+      canvas.off('mouse:down:before')
       canvas.off('mouse:move')
       canvas.off('mouse:up')
       canvas.defaultCursor = 'default'
@@ -4316,11 +4339,29 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         return undefined
       }
 
+      // Brush: yield to transform handles / existing paths for this gesture.
+      if (layout === 'free') {
+        canvas.on('mouse:down:before', (opt) => {
+          if (!canvas.isDrawingMode) return
+          const { target } = canvas.findTarget(opt.e)
+          if (!pointerOnAnnotation(canvas, opt.e, target)) return
+          canvas.isDrawingMode = false
+        })
+        canvas.on('mouse:up', () => {
+          if (editor.activeTool === 'annotate' && editor.annotateLayout === 'free') {
+            canvas.isDrawingMode = true
+          }
+        })
+        return
+      }
+
       if (layout === 'line') {
         canvas.selection = false
         canvas.defaultCursor = 'crosshair'
         let line: Line | null = null
         canvas.on('mouse:down', (opt) => {
+          // Handles / existing annotations: transform only — do not start a new line.
+          if (pointerOnAnnotation(canvas, opt.e, opt.target)) return
           const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
           line = new Line([p.x, p.y, p.x, p.y], {
             stroke: editor.brushColor,
@@ -4329,6 +4370,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             selectable: false,
             evented: false,
           })
+          canvas.discardActiveObject()
           canvas.add(line)
         })
         canvas.on('mouse:move', (opt) => {
@@ -4406,9 +4448,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       }
 
       canvas.on('mouse:down', (opt) => {
-        const target = opt.target as (FabricObject & { ttMain?: boolean }) | undefined
-        // Existing shapes stay selectable; drag on empty canvas (or the photo) draws.
-        if (target && !target.ttMain) return
+        // Existing shapes / handles stay interactive; empty canvas draws.
+        if (pointerOnAnnotation(canvas, opt.e, opt.target)) return
         const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
         originX = p.x
         originY = p.y
