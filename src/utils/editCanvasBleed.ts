@@ -107,6 +107,28 @@ export function selectionControlStyleForZoom(zoom: number) {
 }
 
 /**
+ * Edit-mode Fabric backstore multiplier (via getRetinaScaling).
+ * CSS zoom enlarges a document-sized bitmap; without this, inverse-sized
+ * selection chrome is painted with fewer pixels then upscaled → blurry.
+ * Cap so fabric×scale stays under FABRIC_BITMAP_SIDE_LIMIT.
+ * Crop must keep scale 1 (pasteboard CSS stays 1:1 with the backstore).
+ */
+export function editCanvasPaintScale(
+  zoom: number,
+  fabricWidth: number,
+  fabricHeight: number,
+  devicePixelRatio = 1,
+) {
+  const z = Math.max(0.05, Number.isFinite(zoom) ? zoom : 1)
+  const dpr = Math.max(1, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1)
+  const desired = z * dpr
+  if (desired <= 1) return 1
+  const maxSide = Math.max(1, fabricWidth, fabricHeight)
+  const cap = FABRIC_BITMAP_SIDE_LIMIT / maxSide
+  return Math.min(desired, Math.max(1, cap))
+}
+
+/**
  * How far an annotation may fully leave the document (gap past the nearest
  * edge). Detach is allowed; drifting into the far void is not.
  */

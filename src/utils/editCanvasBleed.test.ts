@@ -8,6 +8,7 @@ import {
   SELECTION_MTR_OFFSET_Y_SCREEN,
   selectionControlPaddingDoc,
   selectionControlStyleForZoom,
+  editCanvasPaintScale,
   maxSafeShapeBleed,
   FABRIC_BITMAP_SIDE_LIMIT,
   annotationRunawaySpan,
@@ -144,6 +145,22 @@ describe('selection control screen sizing', () => {
     assert.ok(at2.cornerSize < at1.cornerSize)
     assert.ok(Math.abs(at2.mtrOffsetY) < Math.abs(at1.mtrOffsetY))
     assert.ok(selectionControlPaddingDoc(2) < selectionControlPaddingDoc(1))
+  })
+})
+
+describe('edit canvas paint scale', () => {
+  it('tracks zoom×DPR so CSS-zoomed chrome keeps backing pixels', () => {
+    assert.equal(editCanvasPaintScale(1, 800, 600, 1), 1)
+    assert.equal(editCanvasPaintScale(2, 800, 600, 1), 2)
+    assert.equal(editCanvasPaintScale(2, 800, 600, 2), 4)
+    assert.equal(editCanvasPaintScale(0.5, 800, 600, 1), 1)
+  })
+
+  it('caps scale so fabric×scale stays under the bitmap side limit', () => {
+    const side = 8192
+    const scale = editCanvasPaintScale(8, side, side, 2)
+    assert.ok(scale <= FABRIC_BITMAP_SIDE_LIMIT / side)
+    assert.ok(side * scale <= FABRIC_BITMAP_SIDE_LIMIT + 1e-6)
   })
 })
 

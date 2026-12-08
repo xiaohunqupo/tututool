@@ -416,6 +416,17 @@ function refreshNavThumb() {
   navThumb.value = workspace.objectUrl || ''
 }
 
+/** Coalesce rapid contentRevision bumps (history restore + markDirty). */
+let navThumbRefreshTimer = 0
+function scheduleNavThumbRefresh() {
+  if (workspace.cropping) return
+  window.clearTimeout(navThumbRefreshTimer)
+  navThumbRefreshTimer = window.setTimeout(() => {
+    navThumbRefreshTimer = 0
+    refreshNavThumb()
+  }, 48)
+}
+
 function onNavUpdateView(next: { x: number; y: number }) {
   const vp = viewportRef.value
   const scaler = scalerRef.value
@@ -462,11 +473,18 @@ watch(
 )
 
 watch(
-  () => [workspace.objectUrl, workspace.canvasWidth, workspace.canvasHeight, workspace.dirty],
+  () => [
+    workspace.objectUrl,
+    workspace.canvasWidth,
+    workspace.canvasHeight,
+    workspace.contentRevision,
+  ],
   () => {
     if (workspace.cropping) return
     nextTick(() => {
-      refreshNavThumb()
+      // contentRevision keeps the thumb in sync after every edit; dirty alone
+      // sticks at true and would never re-fire.
+      scheduleNavThumbRefresh()
       syncNavigator()
     })
   },
@@ -931,6 +949,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   stopPan()
   stopCropDrag()
+  if (navThumbRefreshTimer) {
+    window.clearTimeout(navThumbRefreshTimer)
+    navThumbRefreshTimer = 0
+  }
   viewportResizeObserver?.disconnect()
   viewportResizeObserver = null
   viewportRef.value?.removeEventListener('scroll', onViewportScroll)

@@ -14,6 +14,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   /** Incremented on fitToView so the stage recenters even if zoom is unchanged. */
   const fitLayoutNonce = ref(0)
   const dirty = ref(false)
+  /**
+   * Monotonic content stamp for navigator thumbs / exporters.
+   * `dirty` alone stays `true` after the first edit, so watchers must not key
+   * off that boolean — bump this whenever canvas content actually changes.
+   */
+  const contentRevision = ref(0)
   const hasImage = computed(() => Boolean(meta.value))
   const objectUrl = ref<string | null>(null)
   /** Fabric document size in image pixels */
@@ -173,6 +179,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     fileName.value = info.name
     objectUrl.value = url
     dirty.value = false
+    contentRevision.value = 0
     setCanvasSize(info.width, info.height)
   }
 
@@ -182,6 +189,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     meta.value = null
     fileName.value = ''
     dirty.value = false
+    contentRevision.value = 0
     mode.value = 'preview'
     zoom.value = 1
     zoomAnchor.value = 'fit'
@@ -201,6 +209,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function markDirty(value = true) {
     dirty.value = value
+    if (value) contentRevision.value += 1
+  }
+
+  /** Content changed without flipping dirty (e.g. undo back to last saved). */
+  function bumpContentRevision() {
+    contentRevision.value += 1
   }
 
   function updateMeta(partial: Partial<ImageMeta>) {
@@ -229,6 +243,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     zoomAnchor,
     fitLayoutNonce,
     dirty,
+    contentRevision,
     hasImage,
     objectUrl,
     canvasWidth,
@@ -259,6 +274,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     setImage,
     clearImage,
     markDirty,
+    bumpContentRevision,
     updateMeta,
   }
 })

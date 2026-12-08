@@ -31,6 +31,7 @@ import {
   scrollCompensationForBleedDelta,
   selectionControlPaddingDoc,
   selectionControlStyleForZoom,
+  editCanvasPaintScale,
   clampDrawScenePoint,
 } from '@/utils/editCanvasBleed'
 import {
@@ -116,7 +117,7 @@ export interface FabricCanvasApi {
   /** End match/free straighten and optionally push history. */
   endCropStraighten: (opts?: { history?: boolean }) => void
   resizeImage: (w: number, h: number) => Promise<void>
-  startCrop: (opts?: StartCropOptions) => void
+  startCrop: (opts?: StartCropOptions) => Promise<void>
   setCropCornerRadius: (radius: number) => void
   applyCrop: () => Promise<void>
   isCropping: () => boolean
@@ -189,6 +190,12 @@ let cropCornerRadius = 32
 
 /** Fabric bitmap hard cap — larger boards blank in Chromium after setDimensions. */
 const MAX_PASTEBOARD_EDGE = 8192
+
+/**
+ * Last Fabric getRetinaScaling applied in edit (or 1 in crop).
+ * Zoom only changes CSS unless we refresh the backstore to match.
+ */
+let appliedEditPaintScale = 1
 
 /** Edge soft-snap hold for one axis (no center — that zone covers all travel near cover). */
 type CropSnapHold = 'start' | 'end'
@@ -274,6 +281,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   /** Bumped when a new crop session starts so an in-flight apply abandons teardown. */
   let cropApplyGeneration = 0
   let applyCropInflight: Promise<void> | null = null
+  /** Shared so leave-annotate + startCrop await the same bake. */
+  let flattenAnnotationsInflight: Promise<boolean> | null = null
   /**
    * While transforming an annotation, pin `.viewport` scroll. Overflow:auto
    * otherwise edge-autoscrolls under a pressed mouse, which looks like the
@@ -288,6 +297,87 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   function isCropping() {
     return Boolean(cropSession?.active)
+  }
+
+  function annotationObjects() {
+    const canvas = canvasRef.value
+    if (!canvas) return [] as FabricObject[]
+    return canvas
+      .getObjects()
+      .filter((obj) => !(obj as FabricObject & { ttMain?: boolean }).ttMain)
+  }
+
+  /**
+   * Bake overlay annotations into the main image (§0 leave-add = apply).
+   * Crop only moves the main bitmap; unbaked overlays drift off the hole.
+   */
+  async function flattenAnnotationsIntoMain(opts?: { history?: boolean }) {
+    if (flattenAnnotationsInflight) return flattenAnnotationsInflight
+
+    flattenAnnotationsInflight = (async () => {
+      const canvas = canvasRef.value
+      const img = getMainImage()
+      if (!canvas || !img || isCropping()) return false
+      if (annotationObjects().length === 0) return false
+
+      const docW = Math.max(
+        1,
+        Math.round(workspace.meta?.width || workspace.canvasWidth || canvas.getWidth()),
+      )
+      const docH = Math.max(
+        1,
+        Math.round(workspace.meta?.height || workspace.canvasHeight || canvas.getHeight()),
+      )
+
+      canvas.discardActiveObject()
+      canvas.requestRenderAll()
+
+      const crop = exportCropFromCanvasSize(
+        canvas.getWidth(),
+        canvas.getHeight(),
+        docW,
+        docH,
+      )
+      const dataUrl = canvas.toDataURL({
+        format: 'png',
+        multiplier: 1,
+        left: crop.left,
+        top: crop.top,
+        width: crop.width,
+        height: crop.height,
+        enableRetinaScaling: false,
+      })
+
+      const next = await FabricImage.fromURL(dataUrl)
+      ;(next as FabricObject & { ttMain?: boolean }).ttMain = true
+      lockMainImage(next)
+      next.set({
+        originX: 'left',
+        originY: 'top',
+        left: 0,
+        top: 0,
+        scaleX: 1,
+        scaleY: 1,
+      })
+
+      canvas.getObjects().slice().forEach((obj) => canvas.remove(obj))
+      workspace.setShapeBleed(SHAPE_CANVAS_BLEED)
+      syncDocumentSize(docW, docH)
+      canvas.add(next)
+      canvas.sendObjectToBack(next)
+      workspace.updateMeta({ width: docW, height: docH })
+      canvas.requestRenderAll()
+
+      if (opts?.history !== false) {
+        history.push()
+        workspace.markDirty()
+      }
+      return true
+    })().finally(() => {
+      flattenAnnotationsInflight = null
+    })
+
+    return flattenAnnotationsInflight
   }
 
   function snapshotMainImage(img: FabricImage): MainImageSnapshot {
@@ -1565,17 +1655,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       refreshShapeBleed({ allowShrink: true })
     }
     applyToolEffects()
+    // Undo/redo changes pixels without markDirty; bump so the navigator thumb
+    // rebuilds even when dirty was already true.
+    workspace.bumpContentRevision()
   }
 
   /**
-   * Match Fabric CSS box to the Vue frame.
-   * Edit: frame is screen-sized (fabric×zoom) with transform:none — CSS must
-   * follow zoom so the bitmap fills the host (no parent CSS transform clip).
-   * Crop: parent uses scale(zoom); CSS stays 1:1 with the backstore.
-   */
-  /**
    * Keep selection box / handles / rotation stem at fixed screen pixels under
    * CSS zoom (Fabric paints them in document px; the canvas CSS box scales).
+   * Size uses 1/zoom metrics; sharpness needs editCanvasPaintScale on the buffer.
    */
   function applySelectionControlScreenSize(obj: FabricObject, zoom = workspace.zoom) {
     if ((obj as FabricObject & { ttMain?: boolean }).ttMain) return
@@ -1601,11 +1689,45 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (active) applySelectionControlScreenSize(active, z)
   }
 
+  function devicePixelRatioSafe() {
+    if (typeof window === 'undefined') return 1
+    const dpr = window.devicePixelRatio
+    return Number.isFinite(dpr) && dpr > 0 ? dpr : 1
+  }
+
+  function paintScaleForCanvas(canvas: Canvas) {
+    if (isCropping()) return 1
+    return editCanvasPaintScale(
+      workspace.zoom,
+      canvas.getWidth(),
+      canvas.getHeight(),
+      devicePixelRatioSafe(),
+    )
+  }
+
+  /** Bind Fabric retina multiplier so edit CSS zoom does not soft-upscale chrome. */
+  function bindEditPaintScaling(canvas: Canvas) {
+    canvas.getRetinaScaling = () => paintScaleForCanvas(canvas)
+  }
+
+  /**
+   * Match Fabric CSS box to the Vue frame, and keep the paint buffer sharp.
+   * Edit: frame is screen-sized (fabric×zoom) with transform:none — CSS must
+   * follow zoom so the bitmap fills the host; backstore uses paintScale≈zoom×DPR.
+   * Crop: parent uses scale(zoom); CSS stays 1:1 with the backstore (paintScale 1).
+   */
   function syncFabricDisplaySize() {
     const canvas = canvasRef.value
     if (!canvas) return
     const bw = canvas.getWidth()
     const bh = canvas.getHeight()
+    const paintScale = paintScaleForCanvas(canvas)
+    if (Math.abs(appliedEditPaintScale - paintScale) > 1e-6) {
+      appliedEditPaintScale = paintScale
+      // Refresh lower+upper backstores; clears pixels — repaint immediately.
+      canvas.setDimensions({ width: bw, height: bh }, { backstoreOnly: true })
+      canvas.requestRenderAll()
+    }
     if (isCropping()) {
       canvas.setDimensions({ width: bw, height: bh }, { cssOnly: true })
       return
@@ -1785,7 +1907,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       preserveObjectStacking: true,
       selection: false,
       backgroundColor: 'transparent',
-      // Keep CSS px == document px so crop chrome (scaled with the frame) aligns.
+      // Default off: crop chrome needs CSS px == document px. Edit mode overrides
+      // getRetinaScaling via bindEditPaintScaling so zoomed selection chrome stays sharp.
       enableRetinaScaling: false,
       // Draw selection controls after any clip/overlay so edge handles stay visible.
       controlsAboveOverlay: true,
@@ -1793,6 +1916,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       width: 1,
       height: 1,
     })
+    bindEditPaintScaling(canvas)
+    appliedEditPaintScale = 1
     canvasRef.value = canvas
     const brush = new PencilBrush(canvas)
     brush.color = editor.brushColor
@@ -1896,6 +2021,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   /**
    * Drop the edit-time margin and identity viewport before crop reads canvas
    * size. Crop pasteboard coordinates are canvas pixels.
+   * Called before cropSession is active, so force paint scale 1 explicitly
+   * (do not ask syncFabricDisplaySize — it would still use edit zoom×DPR).
    */
   function exitShapeBleed() {
     const canvas = canvasRef.value
@@ -1910,13 +2037,21 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const needsResize =
       canvas.getWidth() !== layout.fabricWidth || canvas.getHeight() !== layout.fabricHeight
     const needsIdentity = vpt?.[4] !== 0 || vpt?.[5] !== 0
-    if (!needsResize && !needsIdentity) return
+    const needsPaintReset = Math.abs(appliedEditPaintScale - 1) > 1e-6
+    if (!needsResize && !needsIdentity && !needsPaintReset) return
     canvas.setViewportTransform([1, 0, 0, 1, 0, 0])
-    if (needsResize) {
+    // Force 1× backstore while isCropping() is still false.
+    canvas.getRetinaScaling = () => 1
+    if (needsResize || needsPaintReset) {
       canvas.setDimensions({ width: layout.fabricWidth, height: layout.fabricHeight })
     }
+    appliedEditPaintScale = 1
+    bindEditPaintScaling(canvas)
     // Crop host uses scale(zoom); CSS must match the backstore 1:1.
-    syncFabricDisplaySize()
+    canvas.setDimensions(
+      { width: layout.fabricWidth, height: layout.fabricHeight },
+      { cssOnly: true },
+    )
     canvas.requestRenderAll()
   }
 
@@ -1946,7 +2081,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!sizeMatches) {
       // setDimensions clears the bitmap; paint immediately so Vue's scaler resize
       // never shows a blank frame (the main source of drag/rotate flicker).
+      // Uses patched getRetinaScaling (edit paint scale) for a sharp backstore.
       canvas.setDimensions({ width: layout.fabricWidth, height: layout.fabricHeight })
+      appliedEditPaintScale = isCropping()
+        ? 1
+        : editCanvasPaintScale(
+            workspace.zoom,
+            layout.fabricWidth,
+            layout.fabricHeight,
+            devicePixelRatioSafe(),
+          )
     }
     // Scene (0,0) stays the image origin; the margin is only canvas pixels.
     canvas.setViewportTransform([1, 0, 0, 1, layout.viewportX, layout.viewportY])
@@ -2471,10 +2615,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.freeDrawingBrush.color = editor.brushColor
       canvas.freeDrawingBrush.width = editor.brushWidth
     }
-    // Leaving Adjust commits the crop (same as Apply). Other tools already
-    // write to the canvas as you go; closing/switching them keeps that work.
+    // Leaving Adjust commits the crop (same as Apply).
     if (tool !== 'adjust' && isCropping()) {
       void applyCrop()
+    }
+    // Leaving Add bakes overlays into the main image (§0). startCrop awaits the
+    // same inflight promise so annotate → adjust cannot race a half-baked board.
+    if (tool !== 'annotate' && !isCropping() && annotationObjects().length > 0) {
+      void flattenAnnotationsIntoMain()
     }
     if (isViewOnlyTool(tool)) {
       canvas.defaultCursor = 'default'
@@ -2873,7 +3021,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.updateMeta({ width: Math.round(w), height: Math.round(h) })
   }
 
-  function startCrop(opts?: StartCropOptions) {
+  async function startCrop(opts?: StartCropOptions) {
+    // Overlays must be pixels on the main image before the pasteboard moves it.
+    if (!isCropping()) {
+      await flattenAnnotationsIntoMain()
+    }
+
     const canvas = canvasRef.value
     const img = getMainImage()
     if (!canvas || !img) return
@@ -2935,7 +3088,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
 
     layoutCropStage({ preserveImage })
-    const liveAngle = img.angle
+    const liveAngle = getMainImage()?.angle
     workspace.setCropAngle(Number.isFinite(liveAngle) ? Number(liveAngle) : 0)
     // Fit the selection view to the stage; keep image pan/zoom from layoutCropStage.
     fitViewToStage()
@@ -4107,6 +4260,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     stageResizeRaf = 0
     canvasRef.value?.dispose()
     canvasRef.value = null
+    appliedEditPaintScale = 1
     clearAllCropSnapState()
     cropSession = null
     straightenSession = null
