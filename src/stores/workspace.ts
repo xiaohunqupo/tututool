@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import type { CropRotateMode, ImageMeta, WorkspaceMode } from '@/types'
+import { SHAPE_CANVAS_BLEED } from '@/utils/editCanvasBleed'
 
 export const useWorkspaceStore = defineStore('workspace', () => {
   const mode = ref<WorkspaceMode>('preview')
@@ -18,6 +19,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   /** Fabric document size in image pixels */
   const canvasWidth = ref(0)
   const canvasHeight = ref(0)
+  /**
+   * Edit-mode symmetric margin (document px) around the image so annotations /
+   * selection controls past the edge stay on the Fabric bitmap. Grows with
+   * overhanging objects; crop mode ignores this (bleed forced to 0).
+   */
+  const shapeBleed = ref(SHAPE_CANVAS_BLEED)
   /** Crop compose mode */
   const cropping = ref(false)
   /** Shape preview is CSS on the stage (not Fabric), so it stays aligned. */
@@ -154,6 +161,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     canvasHeight.value = h
   }
 
+  function setShapeBleed(next: number) {
+    const v = Math.max(0, Math.round(next))
+    if (shapeBleed.value === v) return
+    shapeBleed.value = v
+  }
+
   function setImage(info: ImageMeta, url: string | null) {
     if (objectUrl.value) URL.revokeObjectURL(objectUrl.value)
     meta.value = info
@@ -174,6 +187,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     zoomAnchor.value = 'fit'
     canvasWidth.value = 0
     canvasHeight.value = 0
+    shapeBleed.value = SHAPE_CANVAS_BLEED
     cropping.value = false
     cropShape.value = 'rect'
     cropCornerRadius.value = 32
@@ -219,6 +233,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     objectUrl,
     canvasWidth,
     canvasHeight,
+    shapeBleed,
     cropping,
     cropShape,
     cropCornerRadius,
@@ -240,6 +255,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     setZoom,
     bumpFitLayout,
     setCanvasSize,
+    setShapeBleed,
     setImage,
     clearImage,
     markDirty,

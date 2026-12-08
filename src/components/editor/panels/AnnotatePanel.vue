@@ -138,8 +138,6 @@ function pickLayout(next: AnnotateLayout) {
     void api?.addIcon('arrow')
   } else if (next === 'text' && same) {
     api?.addText()
-  } else if ((next === 'rect' || next === 'circle' || next === 'triangle') && same) {
-    api?.addShape()
   }
 }
 
@@ -494,14 +492,15 @@ function setTextStroke(value: string) {
       <div v-else-if="isShapeToolbar" class="annotate-group">
         <div class="annotate-group-label">
           {{ shapeSectionTitle }}
-          <t-button size="small" variant="outline" class="add-btn" @click="api?.addShape()">
-            {{ t('annotate.addShape') }}
-          </t-button>
         </div>
+        <p class="hint">{{ t('annotate.drawShape') }}</p>
 
         <div class="prop-list" role="group" :aria-label="shapeSectionTitle">
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.strokeStyle') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="strokeStyle" :size="15" />
+              {{ t('annotate.strokeStyle') }}
+            </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
                 <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
@@ -540,14 +539,20 @@ function setTextStroke(value: string) {
 
           <div class="tt-range-block">
             <div class="tt-range-head">
-              <span>{{ t('annotate.opacity') }}</span>
+              <span class="prop-label with-icon">
+                <SvgIcon name="opacity" :size="15" />
+                {{ t('annotate.opacity') }}
+              </span>
               <strong>{{ shapeOpacityPercent }}%</strong>
             </div>
             <t-slider v-model="shapeOpacityPercent" :min="0" :max="100" />
           </div>
 
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.fill') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="fill" :size="15" />
+              {{ t('annotate.fill') }}
+            </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.fill')">
                 <i class="color-swatch" :style="{ backgroundColor: editor.shapeFill }" />
@@ -566,7 +571,10 @@ function setTextStroke(value: string) {
           </div>
 
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.stroke') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="stroke" :size="15" />
+              {{ t('annotate.stroke') }}
+            </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.stroke')">
                 <i class="color-swatch" :style="{ backgroundColor: editor.shapeStroke }" />
@@ -586,7 +594,10 @@ function setTextStroke(value: string) {
 
           <div v-if="isRect" class="tt-range-block">
             <div class="tt-range-head">
-              <span>{{ t('annotate.cornerRadius') }}</span>
+              <span class="prop-label with-icon">
+                <SvgIcon name="cornerRadius" :size="15" />
+                {{ t('annotate.cornerRadius') }}
+              </span>
               <strong>{{ editor.shapeCornerRadius }}</strong>
             </div>
             <t-slider
@@ -602,20 +613,24 @@ function setTextStroke(value: string) {
       <div v-else-if="isTriangle" class="annotate-group">
         <div class="annotate-group-label">
           {{ t('annotate.layout.triangle') }}
-          <t-button size="small" variant="outline" class="add-btn" @click="api?.addShape()">
-            {{ t('annotate.addShape') }}
-          </t-button>
         </div>
+        <p class="hint">{{ t('annotate.drawShape') }}</p>
         <div class="prop-list">
           <div class="tt-range-block">
             <div class="tt-range-head">
-              <span>{{ t('annotate.opacity') }}</span>
+              <span class="prop-label with-icon">
+                <SvgIcon name="opacity" :size="15" />
+                {{ t('annotate.opacity') }}
+              </span>
               <strong>{{ shapeOpacityPercent }}%</strong>
             </div>
             <t-slider v-model="shapeOpacityPercent" :min="0" :max="100" />
           </div>
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.fill') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="fill" :size="15" />
+              {{ t('annotate.fill') }}
+            </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.fill')">
                 <i class="color-swatch" :style="{ backgroundColor: editor.shapeFill }" />
@@ -633,7 +648,10 @@ function setTextStroke(value: string) {
             </t-popup>
           </div>
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.stroke') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="stroke" :size="15" />
+              {{ t('annotate.stroke') }}
+            </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.stroke')">
                 <i class="color-swatch" :style="{ backgroundColor: editor.shapeStroke }" />
@@ -652,7 +670,10 @@ function setTextStroke(value: string) {
           </div>
           <div class="tt-range-block">
             <div class="tt-range-head">
-              <span>{{ t('annotate.strokeWidth') }}</span>
+              <span class="prop-label with-icon">
+                <SvgIcon name="strokeWidth" :size="15" />
+                {{ t('annotate.strokeWidth') }}
+              </span>
               <strong>{{ editor.shapeStrokeWidth }}</strong>
             </div>
             <t-slider
@@ -681,7 +702,10 @@ function setTextStroke(value: string) {
 
         <div class="prop-list" role="group" :aria-label="strokeSectionTitle">
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.strokeStyle') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="strokeStyle" :size="15" />
+              {{ t('annotate.strokeStyle') }}
+            </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
                 <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
@@ -720,14 +744,20 @@ function setTextStroke(value: string) {
 
           <div class="tt-range-block">
             <div class="tt-range-head">
-              <span>{{ t('annotate.opacity') }}</span>
+              <span class="prop-label with-icon">
+                <SvgIcon name="opacity" :size="15" />
+                {{ t('annotate.opacity') }}
+              </span>
               <strong>{{ brushOpacityPercent }}%</strong>
             </div>
             <t-slider v-model="brushOpacityPercent" :min="0" :max="100" />
           </div>
 
           <div class="prop-row">
-            <span class="prop-label">{{ t('annotate.color') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="color" :size="15" />
+              {{ t('annotate.color') }}
+            </span>
             <t-popup trigger="click" placement="bottom">
               <button type="button" class="color-trigger" :title="t('annotate.color')">
                 <i class="color-swatch" :style="{ backgroundColor: editor.brushColor }" />
@@ -758,7 +788,10 @@ function setTextStroke(value: string) {
         />
         <div class="tt-range-block">
           <div class="tt-range-head">
-            <span>{{ t('annotate.brushWidth') }}</span>
+            <span class="prop-label with-icon">
+              <SvgIcon name="strokeWidth" :size="15" />
+              {{ t('annotate.brushWidth') }}
+            </span>
             <strong>{{ editor.brushWidth }}</strong>
           </div>
           <t-slider v-model="editor.brushWidth" :min="1" :max="40" />

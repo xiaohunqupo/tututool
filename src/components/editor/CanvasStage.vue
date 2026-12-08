@@ -3,6 +3,14 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { fabricApiKey } from '@/composables/canvasContext'
 import { useWorkspaceStore } from '@/stores/workspace'
 import NavigatorMinimap from '@/components/editor/NavigatorMinimap.vue'
+import {
+  documentCardOverflowsViewport,
+  editCanvasBleedLayout,
+  editHostOverflowsViewport,
+  exportCropFromCanvasSize,
+  navigatorScrollTarget,
+  scrollDeltaToCenterCard,
+} from '@/utils/editCanvasBleed'
 import { snapEnabled, watchSnapModifier } from '@/utils/snapModifier'
 
 type HandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
@@ -16,6 +24,14 @@ const panning = ref(false)
 const imageDragging = ref(false)
 const panLast = ref({ x: 0, y: 0 })
 const showNavigator = ref(false)
+/** True when the document card fits the viewport (ignore bleed overhang). */
+const documentCardFits = ref(true)
+/**
+ * True when the edit host (card + bleed) fits the viewport.
+ * Large overhang annotations grow bleed past the viewport even while the card
+ * still fits — scroll snap / pan must follow the host, not only the card.
+ */
+const editHostFits = ref(true)
 const navThumb = ref('')
 const navView = ref({ x: 0, y: 0, w: 1, h: 1 })
 /** Reactive viewport client box so crop scaler absolute-center tracks resize. */
@@ -46,9 +62,16 @@ const docAspect = computed(() => {
   return workspace.canvasHeight > 0 ? workspace.canvasWidth / workspace.canvasHeight : 1
 })
 
-/** Layout box for non-crop fit/nav; crop uses pasteboard via screenEdges(0,0,…). */
-const layoutWidth = computed(() => workspace.canvasWidth)
-const layoutHeight = computed(() => workspace.canvasHeight)
+/** Shared bleed layout: document-sized card + overhanging Fabric frame. */
+const bleedLayout = computed(() =>
+  editCanvasBleedLayout({
+    width: workspace.canvasWidth,
+    height: workspace.canvasHeight,
+    zoom: workspace.zoom,
+    cropping: workspace.cropping,
+    bleed: workspace.shapeBleed,
+  }),
+)
 
 /** Doc box → screen edges via consistent rounding (not round(w*z)). */
 function screenEdges(
@@ -65,16 +88,18 @@ function screenEdges(
   return { left: l, top: t, right: r, bottom: b, width: r - l, height: b - t }
 }
 
-const scalerStyle = computed(() => {
+/**
+ * Grid item: includes control bleed so a centered overflow:auto viewport cannot
+ * clip top/left handles (start-edge overhang is unreachable when scrolling).
+ * Crop: host === pasteboard (absolute-centered).
+ */
+const hostStyle = computed(() => {
   if (!hasDocument.value) return { width: '0px', height: '0px' }
   const z = workspace.zoom
   const frame = workspace.cropFrame
   const drag = cropDrag.value
-  // Freeze after real movement (handle or pan) so pasteboard grow doesn't shift the hole.
   const freezingPasteboard = Boolean(drag && drag.moved && frame)
 
-  // Crop: scaler === pasteboard (hole is inset). A hole-sized scaler + overflowing
-  // frame was clipped because `transform` makes overflow:visible compute like auto.
   let w: number
   let h: number
   if (freezingPasteboard && drag) {
@@ -85,8 +110,8 @@ const scalerStyle = computed(() => {
     w = Math.max(1, board.width)
     h = Math.max(1, board.height)
   } else {
-    w = Math.round(layoutWidth.value * z)
-    h = Math.round(layoutHeight.value * z)
+    w = bleedLayout.value.host.width
+    h = bleedLayout.value.host.height
   }
 
   const style: Record<string, string> = {
@@ -103,7 +128,6 @@ const scalerStyle = computed(() => {
     return style
   }
 
-  // Same absolute center math as handle freeze (viewportClient keeps it live).
   void viewportClient.value
   const center = centeredPasteboardScreen()
   style.position = 'absolute'
@@ -113,27 +137,57 @@ const scalerStyle = computed(() => {
   return style
 })
 
-const frameStyle = computed(() => {
-  if (!hasDocument.value) return {}
-  const z = workspace.zoom
+/** Document card inside the host — sized to the image for nav/fit measure. */
+const scalerStyle = computed(() => {
+  if (!hasDocument.value) return { width: '0px', height: '0px' }
+  if (workspace.cropping) {
+    // Crop: host IS the pasteboard; card fills it.
+    return { width: '100%', height: '100%', left: '0px', top: '0px' }
+  }
+  const { scaler, card } = bleedLayout.value
   return {
-    width: `${workspace.canvasWidth}px`,
-    height: `${workspace.canvasHeight}px`,
-    left: '0px',
-    top: '0px',
-    transform: `scale(${z})`,
+    width: `${scaler.width}px`,
+    height: `${scaler.height}px`,
+    left: `${card.left}px`,
+    top: `${card.top}px`,
   }
 })
 
 /**
- * Checker lives under the scaled frame, so counter-scale tile size to keep a
- * fixed ~16px screen density (like PS / Figma transparency cloth).
+ * Fabric frame inside the host.
+ * Edit: fills host (bleed included), transform none.
+ * Crop: doc-px + scale(zoom) shared with crop chrome.
+ */
+const frameStyle = computed(() => {
+  if (!hasDocument.value) return {}
+  const { frame } = bleedLayout.value
+  return {
+    width: `${frame.width}px`,
+    height: `${frame.height}px`,
+    left: `${frame.left}px`,
+    top: `${frame.top}px`,
+    transform: frame.transform,
+  }
+})
+
+/**
+ * Checker at the image origin inside the frame.
+ * Edit: screen px (frame already screen-sized). Crop: doc px under scale(zoom).
  */
 const checkerStyle = computed(() => {
+  const layout = bleedLayout.value
   const z = Math.max(workspace.zoom, 0.0001)
-  const cell = 16 / z
+  const screenSpace = layout.frame.transform === 'none'
+  const bleed = screenSpace ? layout.bleed * z : layout.bleed
+  const width = screenSpace ? layout.scaler.width : workspace.canvasWidth
+  const height = screenSpace ? layout.scaler.height : workspace.canvasHeight
+  const cell = screenSpace ? 16 : 16 / z
   const half = cell / 2
   return {
+    left: `${bleed}px`,
+    top: `${bleed}px`,
+    width: `${width}px`,
+    height: `${height}px`,
     backgroundSize: `${cell}px ${cell}px`,
     backgroundPosition: `0 0, 0 ${half}px, ${half}px ${-half}px, ${-half}px 0`,
   }
@@ -217,6 +271,7 @@ const handles: HandleDir[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 
 function centerContentInViewport() {
   const vp = viewportRef.value
+  const scaler = scalerRef.value
   if (!vp) return
   // Crop scaler is absolutely centered; scrolling would shift it off-center.
   if (workspace.cropping) {
@@ -225,8 +280,26 @@ function centerContentInViewport() {
     syncNavigator()
     return
   }
-  vp.scrollLeft = Math.max(0, (vp.scrollWidth - vp.clientWidth) / 2)
-  vp.scrollTop = Math.max(0, (vp.scrollHeight - vp.clientHeight) / 2)
+  if (!scaler) {
+    syncNavigator()
+    return
+  }
+  // Always center the document card. Pinning scroll to 0 when the bled host
+  // overflows left the image stuck in the top-left (safe-center → start).
+  const vr = vp.getBoundingClientRect()
+  const sc = scaler.getBoundingClientRect()
+  const delta = scrollDeltaToCenterCard({
+    cardLeft: sc.left,
+    cardTop: sc.top,
+    cardWidth: sc.width,
+    cardHeight: sc.height,
+    viewportLeft: vr.left,
+    viewportTop: vr.top,
+    viewportWidth: vr.width,
+    viewportHeight: vr.height,
+  })
+  vp.scrollLeft += delta.dx
+  vp.scrollTop += delta.dy
   syncNavigator()
 }
 
@@ -260,17 +333,39 @@ function syncNavigator() {
   const scaler = scalerRef.value
   if (!vp || !scaler || !hasDocument.value) {
     showNavigator.value = false
+    documentCardFits.value = true
+    editHostFits.value = true
     return
   }
 
-  const overflow =
-    vp.scrollWidth > vp.clientWidth + 1 || vp.scrollHeight > vp.clientHeight + 1
-  showNavigator.value = overflow && !workspace.cropping
-  if (!showNavigator.value) return
-
+  // Scaler === document card. Do not use scrollWidth — bleed overhang inflates it
+  // and falsely shows the navigator at 100% when the card still fits.
   const vpR = vp.getBoundingClientRect()
   const scR = scaler.getBoundingClientRect()
-  if (scR.width <= 0 || scR.height <= 0) return
+  if (scR.width <= 0 || scR.height <= 0) {
+    showNavigator.value = false
+    documentCardFits.value = true
+    editHostFits.value = true
+    return
+  }
+
+  const overflows = documentCardOverflowsViewport({
+    cardWidth: scR.width,
+    cardHeight: scR.height,
+    viewportWidth: vp.clientWidth,
+    viewportHeight: vp.clientHeight,
+  })
+  const host = bleedLayout.value.host
+  const hostOverflows = editHostOverflowsViewport({
+    hostWidth: host.width,
+    hostHeight: host.height,
+    viewportWidth: vp.clientWidth,
+    viewportHeight: vp.clientHeight,
+  })
+  documentCardFits.value = !overflows && !workspace.cropping
+  editHostFits.value = !hostOverflows && !workspace.cropping
+  showNavigator.value = overflows && !workspace.cropping
+  if (!showNavigator.value) return
 
   const interLeft = Math.max(vpR.left, scR.left)
   const interTop = Math.max(vpR.top, scR.top)
@@ -298,10 +393,20 @@ function refreshNavThumb() {
   try {
     const canvas = api?.canvas.value
     if (canvas) {
+      const crop = exportCropFromCanvasSize(
+        canvas.getWidth(),
+        canvas.getHeight(),
+        workspace.canvasWidth,
+        workspace.canvasHeight,
+      )
       navThumb.value = canvas.toDataURL({
         format: 'jpeg',
         quality: 0.72,
-        multiplier: Math.min(1, 240 / Math.max(workspace.canvasWidth, 1)),
+        multiplier: Math.min(1, 240 / Math.max(crop.width, 1)),
+        left: crop.left,
+        top: crop.top,
+        width: crop.width,
+        height: crop.height,
       })
       return
     }
@@ -317,10 +422,20 @@ function onNavUpdateView(next: { x: number; y: number }) {
   if (!vp || !scaler) return
   const vpR = vp.getBoundingClientRect()
   const scR = scaler.getBoundingClientRect()
-  const targetLeft = scR.left + next.x * scR.width
-  const targetTop = scR.top + next.y * scR.height
-  vp.scrollLeft += targetLeft - vpR.left
-  vp.scrollTop += targetTop - vpR.top
+  const nextScroll = navigatorScrollTarget({
+    viewX: next.x,
+    viewY: next.y,
+    docLeft: scR.left,
+    docTop: scR.top,
+    docWidth: scR.width,
+    docHeight: scR.height,
+    viewportLeft: vpR.left,
+    viewportTop: vpR.top,
+    scrollLeft: vp.scrollLeft,
+    scrollTop: vp.scrollTop,
+  })
+  vp.scrollLeft = nextScroll.scrollLeft
+  vp.scrollTop = nextScroll.scrollTop
   syncNavigator()
 }
 
@@ -354,6 +469,16 @@ watch(
       refreshNavThumb()
       syncNavigator()
     })
+  },
+)
+
+watch(
+  () => workspace.shapeBleed,
+  () => {
+    if (workspace.cropping || !hasDocument.value) return
+    // Scroll compensation for bleed growth lives in refreshShapeBleed (keeps
+    // left/right drag follow symmetric). Here only remeasure navigator fit.
+    nextTick(() => syncNavigator())
   },
 )
 
@@ -402,6 +527,10 @@ function onPanMove(e: PointerEvent) {
     return
   }
 
+  // Host fits: keep centered — panning would only fight residual scroll chrome.
+  // When bleed grows past the viewport (card may still fit), allow pan to reveal.
+  if (editHostFits.value) return
+
   const vp = viewportRef.value
   if (!vp) return
   vp.scrollLeft -= dx
@@ -441,22 +570,48 @@ function onViewportAuxClick(e: MouseEvent) {
 
 function onViewportWheel(e: WheelEvent) {
   if (!hasDocument.value) return
-  // Crop: wheel zooms the image; selection stays fixed. Otherwise Ctrl/Meta+wheel zooms the view.
-  if (api?.isCropping()) {
-    e.preventDefault()
-    e.stopPropagation()
-    const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08
-    api.scaleMainImageBy(factor, { snap: snapEnabled(e) })
-    return
-  }
-  if (!(e.ctrlKey || e.metaKey)) return
+  // Crop: wheel zooms the image; selection stays fixed. Otherwise wheel zooms the view.
   e.preventDefault()
   e.stopPropagation()
   const factor = e.deltaY < 0 ? 1.08 : 1 / 1.08
+  if (api?.isCropping()) {
+    api.scaleMainImageBy(factor, { snap: snapEnabled(e) })
+    return
+  }
   api?.setZoom(workspace.zoom * factor)
 }
 
+let centeringScroll = false
 function onViewportScroll() {
+  // Snap only when the whole host fits. Initial/fit centering always targets
+  // the document card (see centerContentInViewport); do not pin scroll to 0.
+  if (centeringScroll) return
+  if (editHostFits.value && !workspace.cropping) {
+    const vp = viewportRef.value
+    const scaler = scalerRef.value
+    if (vp && scaler) {
+      const vr = vp.getBoundingClientRect()
+      const sc = scaler.getBoundingClientRect()
+      const delta = scrollDeltaToCenterCard({
+        cardLeft: sc.left,
+        cardTop: sc.top,
+        cardWidth: sc.width,
+        cardHeight: sc.height,
+        viewportLeft: vr.left,
+        viewportTop: vr.top,
+        viewportWidth: vr.width,
+        viewportHeight: vr.height,
+      })
+      if (Math.abs(delta.dx) > 0.5 || Math.abs(delta.dy) > 0.5) {
+        centeringScroll = true
+        vp.scrollLeft += delta.dx
+        vp.scrollTop += delta.dy
+        centeringScroll = false
+      }
+    }
+    syncNavigator()
+    return
+  }
   syncNavigator()
 }
 
@@ -806,19 +961,34 @@ watch(
     <div
       ref="viewportRef"
       class="viewport"
-      :class="{ panning: panning || imageDragging, cropping: workspace.cropping }"
+      :class="{
+        panning: panning || imageDragging,
+        cropping: workspace.cropping,
+        fit: editHostFits && !workspace.cropping,
+      }"
       @pointerdown.capture="onViewportPointerDown"
       @auxclick.capture="onViewportAuxClick"
     >
       <div
-        ref="scalerRef"
-        class="canvas-scaler"
+        class="canvas-host"
         :class="{
           ready: hasDocument,
           cropping: workspace.cropping,
         }"
-        :style="scalerStyle"
+        :style="hostStyle"
       >
+        <!--
+          Host = grid item including bleed (avoids start-edge clip in a centered
+          scrollport). Scaler = document card for chrome + nav/fit measure.
+        -->
+        <div
+          ref="scalerRef"
+          class="canvas-scaler"
+          :class="{ cropping: workspace.cropping }"
+          :style="scalerStyle"
+        >
+          <div v-if="!workspace.cropping" class="canvas-plate" aria-hidden="true" />
+        </div>
         <div class="canvas-frame" :style="frameStyle">
           <div
             v-if="!workspace.cropping"
@@ -913,9 +1083,13 @@ watch(
 .viewport {
   position: absolute;
   inset: 0;
+  /* Keep programmatic / middle-button pan; hide native scrollbar chrome. */
   overflow: auto;
+  scrollbar-width: none;
   display: grid;
+  /* safe: if host overflows, prefer start so top/left bleed stays reachable. */
   place-items: center;
+  place-items: safe center;
   padding: 36px;
   background:
     radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--tt-brand) 8%, transparent), transparent 55%),
@@ -924,6 +1098,18 @@ watch(
   pointer-events: auto;
 }
 
+.viewport::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/*
+ * Do NOT set overflow:hidden while .fit — that clips selection controls in the
+ * edit bleed that overhang the document card into the viewport margin.
+ * Scroll is snapped back to center in onViewportScroll when the host fits.
+ * (Card-only fit is wrong once dynamic bleed exceeds the viewport.)
+ */
 .viewport.panning {
   cursor: grabbing;
   user-select: none;
@@ -940,37 +1126,60 @@ watch(
   pointer-events: none !important;
 }
 
-.canvas-scaler {
+/*
+ * Grid item = document + 2×bleed. Bleed is inside this box so a centered
+ * overflow:auto viewport cannot clip top/left selection controls.
+ */
+.canvas-host {
   position: relative;
   flex-shrink: 0;
   visibility: hidden;
+  pointer-events: none;
+  overflow: visible;
+  background: transparent;
+}
+
+.canvas-host.ready {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* Document card (chrome + nav/fit measure). Positioned inside the host. */
+.canvas-scaler {
+  position: absolute;
+  z-index: 0;
+  overflow: visible;
+  border-radius: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+/* Document card chrome (does not wrap the bled Fabric frame). */
+.canvas-plate {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
   pointer-events: none;
   border-radius: var(--td-radius-default);
   outline: 1px solid color-mix(in srgb, var(--tt-text) 28%, transparent);
   box-shadow:
     0 0 0 10px color-mix(in srgb, var(--tt-chrome-bg) 88%, #000 12%),
     0 18px 48px color-mix(in srgb, #000 38%, transparent);
-}
-
-.canvas-scaler.ready {
-  visibility: visible;
-  pointer-events: auto;
+  background: #fff;
 }
 
 /*
- * Layout box === pasteboard. Crop hole is inset; image overflow stays visible
- * outside the hole (dimmed by .crop-hole). No transform on the scaler — a
- * transform would force-clip overflow and hide the bitmap past the hole.
+ * Crop: host === pasteboard. Hole is inset; image overflow stays visible.
  */
-.canvas-scaler.cropping {
+.canvas-host.cropping {
   outline: none;
   box-shadow: none;
   border-radius: 0;
+  background: transparent;
   overflow: visible;
-  /* position/left/top come from scalerStyle */
 }
 
-.canvas-scaler.cropping .canvas-frame {
+.canvas-host.cropping .canvas-frame {
   /* Hole + handles own all crop pointers; Fabric must not receive overflow drags. */
   pointer-events: none;
   border-radius: 0;
@@ -978,28 +1187,28 @@ watch(
   overflow: visible;
 }
 
-[theme-mode='dark'] .canvas-scaler.cropping {
+[theme-mode='dark'] .canvas-host.cropping {
   outline: none;
   box-shadow: none;
-}
-
-[theme-mode='dark'] .canvas-scaler.cropping .canvas-frame {
   background: transparent;
 }
 
 .canvas-frame {
   position: absolute;
-  top: 0;
-  left: 0;
   transform-origin: top left;
-  border-radius: var(--td-radius-small);
-  overflow: hidden;
-  background: #fff;
+  z-index: 1;
+  /*
+   * Edit: fills host (includes bleed), transform:none — no CSS overflow clip.
+   * Must not use negative left/top on the grid item (start-edge clip).
+   */
+  overflow: visible;
+  background: transparent;
+  border-radius: 0;
+  pointer-events: auto;
 }
 
 .canvas-checker {
   position: absolute;
-  inset: 0;
   z-index: 0;
   pointer-events: none;
   background-color: #f3f3f3;
@@ -1008,17 +1217,13 @@ watch(
     linear-gradient(-45deg, #cacaca 25%, transparent 25%),
     linear-gradient(45deg, transparent 75%, #cacaca 75%),
     linear-gradient(-45deg, transparent 75%, #cacaca 75%);
-  /* background-size / position set in checkerStyle to cancel zoom */
 }
 
-[theme-mode='dark'] .canvas-scaler {
+[theme-mode='dark'] .canvas-plate {
   outline-color: color-mix(in srgb, #fff 22%, transparent);
   box-shadow:
     0 0 0 10px color-mix(in srgb, var(--tt-chrome-bg) 92%, #000 8%),
     0 22px 56px color-mix(in srgb, #000 65%, transparent);
-}
-
-[theme-mode='dark'] .canvas-frame {
   background: #1a1a1a;
 }
 
@@ -1038,10 +1243,10 @@ watch(
 }
 
 .canvas-frame :deep(.canvas-container) {
-  position: relative !important;
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
   z-index: 1;
-  width: 100% !important;
-  height: 100% !important;
 }
 
 .crop-chrome {

@@ -5,6 +5,7 @@ import {
   PencilBrush,
   Rect,
   Circle,
+  Ellipse,
   Triangle,
   IText,
   Line,
@@ -20,6 +21,18 @@ import type { ExportFormat } from '@/types'
 import type { FilterOp } from '@/utils/filterPresets'
 import { getOptimizePreset } from '@/utils/optimizePresets'
 import { convertImageBlob } from '@/composables/useImageIO'
+import {
+  SHAPE_CANVAS_BLEED,
+  SELECTION_CONTROL_PADDING,
+  clampSceneRectNearDocument,
+  editCanvasBleedLayout,
+  editHostOverflowsViewport,
+  exportCropFromCanvasSize,
+  requiredShapeBleedForRects,
+  scrollCompensationForBleedDelta,
+} from '@/utils/editCanvasBleed'
+
+export { SHAPE_CANVAS_BLEED }
 
 export type CropShape = 'rect' | 'roundRect' | 'ellipse'
 
@@ -1510,7 +1523,216 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas) return
     const img = getMainImage()
     if (img) lockMainImage(img)
+    if (!isCropping()) {
+      refreshShapeBleed({ allowShrink: true })
+    }
     applyToolEffects()
+  }
+
+  /**
+   * Match Fabric CSS box to the Vue frame.
+   * Edit: frame is screen-sized (fabric×zoom) with transform:none — CSS must
+   * follow zoom so the bitmap fills the host (no parent CSS transform clip).
+   * Crop: parent uses scale(zoom); CSS stays 1:1 with the backstore.
+   */
+  function syncFabricDisplaySize() {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    const bw = canvas.getWidth()
+    const bh = canvas.getHeight()
+    if (isCropping()) {
+      canvas.setDimensions({ width: bw, height: bh }, { cssOnly: true })
+      return
+    }
+    const z = Math.max(0.05, workspace.zoom)
+    canvas.setDimensions(
+      {
+        width: Math.max(1, Math.round(bw * z)),
+        height: Math.max(1, Math.round(bh * z)),
+      },
+      { cssOnly: true },
+    )
+  }
+
+  /**
+   * Scene AABB of non-main objects (annotations).
+   * Fabric getBoundingRect is already in scene space (viewport translation is
+   * not baked in), so do not subtract viewportX/Y.
+   */
+  function annotationSceneRects() {
+    const canvas = canvasRef.value
+    if (!canvas) return [] as Array<{ left: number; top: number; width: number; height: number }>
+    const rects: Array<{ left: number; top: number; width: number; height: number }> = []
+    for (const obj of canvas.getObjects()) {
+      if ((obj as FabricObject & { ttMain?: boolean }).ttMain) continue
+      const br = obj.getBoundingRect()
+      rects.push({
+        left: br.left,
+        top: br.top,
+        width: br.width,
+        height: br.height,
+      })
+    }
+    return rects
+  }
+
+  /**
+   * Grow (or optionally shrink) edit bleed so overhanging annotations and their
+   * selection controls stay inside the Fabric bitmap / host.
+   */
+  function refreshShapeBleed(opts?: { allowShrink?: boolean }) {
+    if (isCropping()) return
+    const width = workspace.meta?.width ?? workspace.canvasWidth
+    const height = workspace.meta?.height ?? workspace.canvasHeight
+    if (width <= 0 || height <= 0) return
+    const prevBleed = workspace.shapeBleed
+    let bleed = requiredShapeBleedForRects(width, height, annotationSceneRects())
+    if (!opts?.allowShrink) bleed = Math.max(prevBleed, bleed)
+    workspace.setShapeBleed(bleed)
+    syncDocumentSize(width, height)
+    if (bleed === prevBleed) return
+    const vp = editViewportEl()
+    if (!vp) return
+    const z = workspace.zoom
+    const hostW = Math.round((width + bleed * 2) * z)
+    const hostH = Math.round((height + bleed * 2) * z)
+    // Host still fits: keep scroll at 0 so place-items:center can center the card.
+    // Compensating scroll here was shifting the document off-center.
+    if (
+      !editHostOverflowsViewport({
+        hostWidth: hostW,
+        hostHeight: hostH,
+        viewportWidth: vp.clientWidth,
+        viewportHeight: vp.clientHeight,
+      })
+    ) {
+      vp.scrollLeft = 0
+      vp.scrollTop = 0
+      return
+    }
+    // Host overflows: compensate so the document card stays screen-fixed.
+    const fix = scrollCompensationForBleedDelta(prevBleed, bleed, z)
+    if (Math.abs(fix.dx) > 0.5 || Math.abs(fix.dy) > 0.5) {
+      vp.scrollLeft += fix.dx
+      vp.scrollTop += fix.dy
+    }
+  }
+
+  /** Stage scrollport that hosts the bled canvas (under the fit/measure box). */
+  function editViewportEl() {
+    return containerRef.value?.querySelector('.viewport') as HTMLElement | null
+  }
+
+  /**
+   * After clamping at the soft limit, re-base Fabric's pointer offset so the
+   * next move is relative to the clamped pose (can drag back without mouseup).
+   */
+  function rebaseAnnotationDragOffset(obj: FabricObject, e?: Event) {
+    const canvas = canvasRef.value
+    if (!canvas || !e) return
+    const transform = (
+      canvas as Canvas & {
+        _currentTransform?: {
+          target: FabricObject
+          action?: string
+          offsetX: number
+          offsetY: number
+        } | null
+      }
+    )._currentTransform
+    if (!transform || transform.target !== obj) return
+    if (transform.action && transform.action !== 'drag') return
+    const p = canvas.getScenePoint(e as MouseEvent)
+    transform.offsetX = p.x - (obj.left || 0)
+    transform.offsetY = p.y - (obj.top || 0)
+  }
+
+  /**
+   * Soft near-document limit: clamp AABB translation (no size crop). Re-base
+   * the drag grab point whenever we clamp so pull-back keeps working.
+   */
+  function guardAnnotationNearDocument(
+    target?: FabricObject | null,
+    e?: Event,
+  ) {
+    if (isCropping()) return
+    const canvas = canvasRef.value
+    const obj = target || canvas?.getActiveObject()
+    if (!canvas || !obj || (obj as FabricObject & { ttMain?: boolean }).ttMain) return
+    const width = workspace.meta?.width ?? workspace.canvasWidth
+    const height = workspace.meta?.height ?? workspace.canvasHeight
+    if (width <= 0 || height <= 0) return
+    const br = obj.getBoundingRect()
+    const next = clampSceneRectNearDocument(
+      { left: br.left, top: br.top, width: br.width, height: br.height },
+      width,
+      height,
+    )
+    const dx = next.left - br.left
+    const dy = next.top - br.top
+    if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return
+    obj.set({
+      left: (obj.left || 0) + dx,
+      top: (obj.top || 0) + dy,
+    })
+    obj.setCoords()
+    rebaseAnnotationDragOffset(obj, e)
+    canvas.requestRenderAll()
+  }
+
+  /**
+   * Only auto-scroll while the bled host actually overflows the viewport.
+   * When the host still fits, scrolling fights place-items:center (image looks
+   * off-center).
+   */
+  function scrollActiveAnnotationIntoView(target?: FabricObject | null) {
+    if (isCropping()) return
+    const canvas = canvasRef.value
+    const vp = editViewportEl()
+    const host = vp?.querySelector('.canvas-host') as HTMLElement | null
+    const obj = target || canvas?.getActiveObject()
+    if (!canvas || !vp || !host || !obj || (obj as FabricObject & { ttMain?: boolean }).ttMain) {
+      return
+    }
+    if (
+      !editHostOverflowsViewport({
+        hostWidth: host.clientWidth,
+        hostHeight: host.clientHeight,
+        viewportWidth: vp.clientWidth,
+        viewportHeight: vp.clientHeight,
+      })
+    ) {
+      return
+    }
+    const br = obj.getBoundingRect()
+    const pad = SELECTION_CONTROL_PADDING
+    const z = Math.max(1e-9, workspace.zoom)
+    const bleed = workspace.shapeBleed
+    const hostR = host.getBoundingClientRect()
+    const vpR = vp.getBoundingClientRect()
+    const screen = {
+      left: hostR.left + (br.left - pad + bleed) * z,
+      top: hostR.top + (br.top - pad + bleed) * z,
+      right: hostR.left + (br.left + br.width + pad + bleed) * z,
+      bottom: hostR.top + (br.top + br.height + pad + bleed) * z,
+    }
+    const margin = 24
+    let dx = 0
+    let dy = 0
+    if (screen.left < vpR.left + margin) dx = screen.left - (vpR.left + margin)
+    else if (screen.right > vpR.right - margin) dx = screen.right - (vpR.right - margin)
+    if (screen.top < vpR.top + margin) dy = screen.top - (vpR.top + margin)
+    else if (screen.bottom > vpR.bottom - margin) dy = screen.bottom - (vpR.bottom - margin)
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      vp.scrollLeft += dx
+      vp.scrollTop += dy
+    }
+  }
+
+  /** After annotation gestures, re-center the document card in the viewport. */
+  function settleEditViewportAfterAnnotation() {
+    if (isCropping()) return
+    workspace.bumpFitLayout()
   }
 
   function mount(el: HTMLCanvasElement) {
@@ -1521,6 +1743,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       backgroundColor: 'transparent',
       // Keep CSS px == document px so crop chrome (scaled with the frame) aligns.
       enableRetinaScaling: false,
+      // Draw selection controls after any clip/overlay so edge handles stay visible.
+      controlsAboveOverlay: true,
       // Document canvas starts tiny; loadFromUrl sets real image size.
       width: 1,
       height: 1,
@@ -1538,22 +1762,47 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         afterCropImageTransform({ scale: false, snap: true })
         return
       }
+      if (!isCropping()) {
+        guardAnnotationNearDocument(opt.target, opt.e)
+        refreshShapeBleed({ allowShrink: true })
+        settleEditViewportAfterAnnotation()
+      }
       history.push()
       workspace.markDirty()
     })
     canvas.on('object:moving', (opt) => {
-      if (!isCropping() || !opt.target) return
-      if ((opt.target as FabricObject & { ttMain?: boolean }).ttMain) {
-        afterCropImageTransform({ scale: false, snap: false })
+      if (isCropping()) {
+        if (!opt.target) return
+        if ((opt.target as FabricObject & { ttMain?: boolean }).ttMain) {
+          afterCropImageTransform({ scale: false, snap: false })
+        }
+        return
       }
+      // Soft near-document clamp + drag re-base, then optional overflow follow.
+      guardAnnotationNearDocument(opt.target, opt.e)
+      refreshShapeBleed({ allowShrink: false })
+      scrollActiveAnnotationIntoView(opt.target)
     })
     canvas.on('object:scaling', (opt) => {
-      if (!isCropping() || !opt.target) return
-      if ((opt.target as FabricObject & { ttMain?: boolean }).ttMain) {
-        afterCropImageTransform({ scale: true, snap: false })
+      if (isCropping()) {
+        if (!opt.target) return
+        if ((opt.target as FabricObject & { ttMain?: boolean }).ttMain) {
+          afterCropImageTransform({ scale: true, snap: false })
+        }
+        return
       }
+      guardAnnotationNearDocument(opt.target, opt.e)
+      refreshShapeBleed({ allowShrink: false })
+      scrollActiveAnnotationIntoView(opt.target)
+    })
+    canvas.on('object:rotating', (opt) => {
+      if (isCropping()) return
+      guardAnnotationNearDocument(opt.target, opt.e)
+      refreshShapeBleed({ allowShrink: false })
+      scrollActiveAnnotationIntoView(opt.target)
     })
     canvas.on('path:created', () => {
+      if (!isCropping()) refreshShapeBleed({ allowShrink: false })
       history.push()
       workspace.markDirty()
     })
@@ -1591,24 +1840,66 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     scheduleFitToView()
   }
 
+  /**
+   * Drop the edit-time margin and identity viewport before crop reads canvas
+   * size. Crop pasteboard coordinates are canvas pixels.
+   */
+  function exitShapeBleed() {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    const layout = editCanvasBleedLayout({
+      width: workspace.canvasWidth,
+      height: workspace.canvasHeight,
+      zoom: 1,
+      cropping: true,
+    })
+    const vpt = canvas.viewportTransform
+    const needsResize =
+      canvas.getWidth() !== layout.fabricWidth || canvas.getHeight() !== layout.fabricHeight
+    const needsIdentity = vpt?.[4] !== 0 || vpt?.[5] !== 0
+    if (!needsResize && !needsIdentity) return
+    canvas.setViewportTransform([1, 0, 0, 1, 0, 0])
+    if (needsResize) {
+      canvas.setDimensions({ width: layout.fabricWidth, height: layout.fabricHeight })
+    }
+    // Crop host uses scale(zoom); CSS must match the backstore 1:1.
+    syncFabricDisplaySize()
+    canvas.requestRenderAll()
+  }
+
   function syncDocumentSize(width: number, height: number) {
     const canvas = canvasRef.value
     if (!canvas) return
     // Handle/pan freeze the on-screen pasteboard; resizing the Fabric buffer
     // mid-gesture clears the bitmap and flashes even if we repaint immediately.
     if (cropHandleSnap || cropImagePan) return
-    const w = Math.max(0, Math.round(width))
-    const h = Math.max(0, Math.round(height))
+    const layout = editCanvasBleedLayout({
+      width,
+      height,
+      zoom: 1,
+      cropping: isCropping(),
+      bleed: isCropping() ? 0 : workspace.shapeBleed,
+    })
+    const vpt = canvas.viewportTransform
+    const sizeMatches =
+      canvas.getWidth() === layout.fabricWidth && canvas.getHeight() === layout.fabricHeight
+    const vptMatches = vpt?.[4] === layout.viewportX && vpt?.[5] === layout.viewportY
     // Fabric setDimensions is expensive — skip when the board already matches.
-    if (canvas.getWidth() === w && canvas.getHeight() === h) {
-      workspace.setCanvasSize(w, h)
+    if (sizeMatches && vptMatches) {
+      workspace.setCanvasSize(layout.exportCrop.width, layout.exportCrop.height)
+      syncFabricDisplaySize()
       return
     }
-    // setDimensions clears the bitmap; paint immediately so Vue's scaler resize
-    // never shows a blank frame (the main source of drag/rotate flicker).
-    canvas.setDimensions({ width: w, height: h })
+    if (!sizeMatches) {
+      // setDimensions clears the bitmap; paint immediately so Vue's scaler resize
+      // never shows a blank frame (the main source of drag/rotate flicker).
+      canvas.setDimensions({ width: layout.fabricWidth, height: layout.fabricHeight })
+    }
+    // Scene (0,0) stays the image origin; the margin is only canvas pixels.
+    canvas.setViewportTransform([1, 0, 0, 1, layout.viewportX, layout.viewportY])
+    syncFabricDisplaySize()
     canvas.requestRenderAll()
-    workspace.setCanvasSize(w, h)
+    workspace.setCanvasSize(layout.exportCrop.width, layout.exportCrop.height)
   }
 
   /**
@@ -1938,6 +2229,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     cropSession = null
     straightenSession = null
     workspace.setCropping(false)
+    workspace.setShapeBleed(SHAPE_CANVAS_BLEED)
     canvas.clipPath = undefined
     canvas.setViewportTransform([1, 0, 0, 1, 0, 0])
     const img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
@@ -1977,6 +2269,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       workspace.canvasHeight ||
       canvasRef.value?.getHeight() ||
       0
+    // Fit the document card only — control bleed overhangs outside the card.
     if (!box || !width || !height) return
     const pad = 72
     const availW = Math.max(120, box.clientWidth - pad)
@@ -1997,6 +2290,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (cropping) {
       ensureCropPasteboardCoverage()
       syncCropFrameToWorkspace()
+    } else {
+      syncFabricDisplaySize()
     }
     canvasRef.value?.requestRenderAll()
   }
@@ -2080,6 +2375,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
     const z = Math.min(8, Math.max(0.05, zoom))
     workspace.setZoom(z, 'viewport')
+    // Edit frame is screen-sized; keep Fabric CSS in lockstep with zoom.
+    syncFabricDisplaySize()
     canvasRef.value?.requestRenderAll()
   }
 
@@ -2127,12 +2424,33 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       void applyCrop()
     }
     if (isViewOnlyTool(tool)) {
+      canvas.defaultCursor = 'default'
+      canvas.hoverCursor = 'move'
       lockCanvasInteraction()
       return
     }
     if (workspace.mode === 'edit' && !isCropping()) {
       setInteractive(true)
     }
+    if (isDragDrawLayout()) {
+      canvas.selection = false
+      canvas.defaultCursor = 'crosshair'
+      canvas.hoverCursor = 'move'
+    } else {
+      canvas.defaultCursor = 'default'
+      canvas.hoverCursor = 'move'
+    }
+  }
+
+  /** Rect / circle / triangle / line: drag on the canvas creates the object. */
+  function isDragDrawLayout() {
+    return (
+      editor.activeTool === 'annotate' &&
+      (editor.annotateLayout === 'rect' ||
+        editor.annotateLayout === 'circle' ||
+        editor.annotateLayout === 'triangle' ||
+        editor.annotateLayout === 'line')
+    )
   }
 
   afterHistoryRestore = rebindMainImageAfterHistory
@@ -2517,6 +2835,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     const wasCropping = Boolean(cropSession?.active)
     if (!cropSession?.active) {
+      exitShapeBleed()
       cropSession = {
         active: true,
         sourceW: Math.max(1, Math.round(canvas.getWidth())),
@@ -3376,6 +3695,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
     canvas.add(text)
     canvas.setActiveObject(text)
+    refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
     workspace.markDirty()
@@ -3417,6 +3737,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
     canvas.add(shape)
     canvas.setActiveObject(shape)
+    refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
     workspace.markDirty()
@@ -3496,6 +3817,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
     canvas.add(obj)
     canvas.setActiveObject(obj)
+    refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
     workspace.markDirty()
@@ -3522,6 +3844,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (
       type !== 'rect' &&
       type !== 'circle' &&
+      type !== 'ellipse' &&
       type !== 'triangle' &&
       type !== 'polygon' &&
       type !== 'path' &&
@@ -3660,6 +3983,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.remove(obj)
     })
     canvas.discardActiveObject()
+    refreshShapeBleed({ allowShrink: true })
     canvas.requestRenderAll()
     history.push()
     workspace.markDirty()
@@ -3680,8 +4004,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       return convertImageBlob(pngBlob, mime, quality)
     }
 
-    const width = Math.max(1, Math.round(workspace.meta?.width || canvas.getWidth()))
-    const height = Math.max(1, Math.round(workspace.meta?.height || canvas.getHeight()))
+    const crop = exportCropFromCanvasSize(
+      canvas.getWidth(),
+      canvas.getHeight(),
+      workspace.meta?.width || workspace.canvasWidth || 1,
+      workspace.meta?.height || workspace.canvasHeight || 1,
+    )
     const nativeFormat =
       mime === 'image/png'
         ? 'png'
@@ -3696,10 +4024,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         format: nativeFormat,
         quality,
         multiplier: 1,
-        left: 0,
-        top: 0,
-        width,
-        height,
+        left: crop.left,
+        top: crop.top,
+        width: crop.width,
+        height: crop.height,
         enableRetinaScaling: false,
       })
       const res = await fetch(dataUrl)
@@ -3710,10 +4038,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       format: 'png',
       quality: 1,
       multiplier: 1,
-      left: 0,
-      top: 0,
-      width,
-      height,
+      left: crop.left,
+      top: crop.top,
+      width: crop.width,
+      height: crop.height,
       enableRetinaScaling: false,
     })
     const pngBlob = await (await fetch(pngUrl)).blob()
@@ -3735,6 +4063,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   watch(containerRef, () => observeStageSize(), { immediate: true })
+
+  watch(
+    () => workspace.zoom,
+    () => {
+      if (!canvasRef.value || isCropping()) return
+      syncFabricDisplaySize()
+    },
+  )
 
   watch(
     () => editor.activeTool,
@@ -3763,13 +4099,20 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.off('mouse:down')
       canvas.off('mouse:move')
       canvas.off('mouse:up')
-      if (tool === 'annotate' && layout === 'line') {
+      canvas.defaultCursor = 'default'
+      canvas.hoverCursor = 'move'
+      if (tool !== 'annotate') return
+
+      const dashFor = (style: 'solid' | 'dashed' | 'dotted', width: number) => {
+        if (style === 'dashed') return [Math.max(8, width * 3), Math.max(4, width * 2)]
+        if (style === 'dotted') return [Math.max(1, width), Math.max(4, width * 2)]
+        return undefined
+      }
+
+      if (layout === 'line') {
+        canvas.selection = false
+        canvas.defaultCursor = 'crosshair'
         let line: Line | null = null
-        const dashFor = (style: 'solid' | 'dashed' | 'dotted', width: number) => {
-          if (style === 'dashed') return [Math.max(8, width * 3), Math.max(4, width * 2)]
-          if (style === 'dotted') return [Math.max(1, width), Math.max(4, width * 2)]
-          return undefined
-        }
         canvas.on('mouse:down', (opt) => {
           const p = canvas.getScenePoint(opt.e)
           line = new Line([p.x, p.y, p.x, p.y], {
@@ -3777,7 +4120,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             strokeWidth: editor.brushWidth,
             strokeDashArray: dashFor(editor.brushStrokeStyle, editor.brushWidth),
             opacity: editor.brushOpacity,
-            selectable: true,
+            selectable: false,
+            evented: false,
           })
           canvas.add(line)
         })
@@ -3788,13 +4132,113 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           canvas.requestRenderAll()
         })
         canvas.on('mouse:up', () => {
-          if (line) {
-            history.push()
-            workspace.markDirty()
-          }
+          if (!line) return
+          const drawn = line
           line = null
+          const x1 = drawn.x1 ?? 0
+          const y1 = drawn.y1 ?? 0
+          const x2 = drawn.x2 ?? 0
+          const y2 = drawn.y2 ?? 0
+          if (Math.hypot(x2 - x1, y2 - y1) < 2) {
+            canvas.remove(drawn)
+            canvas.requestRenderAll()
+            return
+          }
+          drawn.set({ selectable: true, evented: true })
+          canvas.setActiveObject(drawn)
+          refreshShapeBleed({ allowShrink: false })
+          canvas.requestRenderAll()
+          history.push()
+          workspace.markDirty()
         })
+        return
       }
+
+      if (layout !== 'rect' && layout !== 'circle' && layout !== 'triangle') return
+
+      canvas.selection = false
+      canvas.defaultCursor = 'crosshair'
+      let shape: FabricObject | null = null
+      let originX = 0
+      let originY = 0
+
+      const placeShape = (x1: number, y1: number) => {
+        const common = {
+          left: x1,
+          top: y1,
+          originX: 'left' as const,
+          originY: 'top' as const,
+          fill: editor.shapeFill,
+          stroke: editor.shapeStroke,
+          strokeWidth: editor.shapeStrokeWidth,
+          strokeUniform: true,
+          strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, editor.shapeStrokeWidth),
+          opacity: editor.shapeOpacity,
+          selectable: false,
+          evented: false,
+        }
+        if (layout === 'circle') {
+          return new Ellipse({ ...common, rx: 0.5, ry: 0.5 })
+        }
+        if (layout === 'triangle') {
+          return new Triangle({ ...common, width: 1, height: 1 })
+        }
+        const radius = Math.max(0, editor.shapeCornerRadius)
+        return new Rect({ ...common, width: 1, height: 1, rx: radius, ry: radius })
+      }
+
+      const resizeShape = (obj: FabricObject, x1: number, y1: number) => {
+        const left = Math.min(originX, x1)
+        const top = Math.min(originY, y1)
+        const width = Math.max(1, Math.abs(x1 - originX))
+        const height = Math.max(1, Math.abs(y1 - originY))
+        if (obj instanceof Ellipse) {
+          obj.set({ left, top, rx: width / 2, ry: height / 2 })
+        } else {
+          obj.set({ left, top, width, height })
+        }
+        obj.setCoords()
+      }
+
+      canvas.on('mouse:down', (opt) => {
+        const target = opt.target as (FabricObject & { ttMain?: boolean }) | undefined
+        // Existing shapes stay selectable; drag on empty canvas (or the photo) draws.
+        if (target && !target.ttMain) return
+        const p = canvas.getScenePoint(opt.e)
+        originX = p.x
+        originY = p.y
+        shape = placeShape(p.x, p.y)
+        canvas.discardActiveObject()
+        canvas.add(shape)
+        canvas.requestRenderAll()
+      })
+      canvas.on('mouse:move', (opt) => {
+        if (!shape) return
+        const p = canvas.getScenePoint(opt.e)
+        resizeShape(shape, p.x, p.y)
+        refreshShapeBleed({ allowShrink: false })
+        canvas.requestRenderAll()
+      })
+      canvas.on('mouse:up', () => {
+        if (!shape) return
+        const drawn = shape
+        shape = null
+        const dragW = drawn instanceof Ellipse ? drawn.rx * 2 : (drawn.width ?? 0)
+        const dragH = drawn instanceof Ellipse ? drawn.ry * 2 : (drawn.height ?? 0)
+        if (dragW < 3 && dragH < 3) {
+          canvas.remove(drawn)
+          refreshShapeBleed({ allowShrink: true })
+          canvas.requestRenderAll()
+          return
+        }
+        drawn.set({ selectable: true, evented: true })
+        drawn.setCoords()
+        canvas.setActiveObject(drawn)
+        refreshShapeBleed({ allowShrink: true })
+        canvas.requestRenderAll()
+        history.push()
+        workspace.markDirty()
+      })
     },
   )
 

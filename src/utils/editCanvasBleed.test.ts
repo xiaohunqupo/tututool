@@ -1,0 +1,544 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import {
+  ANNOTATION_MAX_DETACH,
+  SELECTION_CONTROL_PADDING,
+  SHAPE_CANVAS_BLEED,
+  clampSceneRectNearDocument,
+  controlBleedScreenPx,
+  cssTransformForcesOverflowClip,
+  documentCardOverflowsViewport,
+  editCanvasBleedLayout,
+  editHostOverflowsViewport,
+  exportCropFromCanvasSize,
+  fabricBitmapCoversSceneControls,
+  frameCoversControlBleed,
+  frameOverhangsHostStartEdge,
+  hostIncludesControlBleed,
+  initialEditChromeState,
+  navigatorScrollTarget,
+  requiredShapeBleedForRects,
+  sceneRectDetachDistance,
+  sceneRectNearDocument,
+  screenOffsetToScene,
+  scrollCompensationForBleedDelta,
+  scrollDeltaToCenterCard,
+  scrollDeltaToRevealSceneRect,
+} from './editCanvasBleed.ts'
+
+describe('editCanvasBleedLayout', () => {
+  it('keeps the document card sized to the image (no bleed gutter in the card)', () => {
+    const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom: 0.5 })
+    assert.equal(layout.scaler.width, 400)
+    assert.equal(layout.scaler.height, 300)
+    assert.ok(layout.host.width > layout.scaler.width)
+  })
+
+  it('locks scene (0,0) to the document-card origin at every zoom', () => {
+    for (const zoom of [0.25, 0.5, 1, 1.5, 2, 3.2]) {
+      const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom })
+      const scene = screenOffsetToScene(0, 0, layout)
+      assert.ok(Math.abs(scene.x) < 1e-6, `x at zoom=${zoom}: ${scene.x}`)
+      assert.ok(Math.abs(scene.y) < 1e-6, `y at zoom=${zoom}: ${scene.y}`)
+    }
+  })
+
+  it('places the card inside the host with control bleed around it', () => {
+    const zoom = 1
+    const layout = editCanvasBleedLayout({ width: 200, height: 100, zoom })
+    assert.equal(layout.card.left, SHAPE_CANVAS_BLEED)
+    assert.equal(layout.card.top, SHAPE_CANVAS_BLEED)
+    assert.equal(layout.frame.left, 0)
+    assert.equal(layout.frame.top, 0)
+    const outside = screenOffsetToScene(-SHAPE_CANVAS_BLEED, -SHAPE_CANVAS_BLEED, layout)
+    assert.ok(Math.abs(outside.x + SHAPE_CANVAS_BLEED) < 1e-6)
+    assert.ok(Math.abs(outside.y + SHAPE_CANVAS_BLEED) < 1e-6)
+  })
+
+  it('keeps the document bottom-right on the card bottom-right', () => {
+    const zoom = 1.25
+    const width = 640
+    const height = 480
+    const layout = editCanvasBleedLayout({ width, height, zoom })
+    const scene = screenOffsetToScene(width * zoom, height * zoom, layout)
+    assert.ok(Math.abs(scene.x - width) < 1e-6)
+    assert.ok(Math.abs(scene.y - height) < 1e-6)
+  })
+
+  it('forces bleed 0 while cropping', () => {
+    const layout = editCanvasBleedLayout({
+      width: 1200,
+      height: 900,
+      zoom: 0.6,
+      cropping: true,
+    })
+    assert.equal(layout.bleed, 0)
+    assert.equal(layout.fabricWidth, 1200)
+    assert.equal(layout.frame.left, 0)
+    assert.equal(layout.frame.top, 0)
+    assert.deepEqual(layout.exportCrop, { left: 0, top: 0, width: 1200, height: 900 })
+  })
+
+  it('sizes the edit host/frame in screen px without CSS transform', () => {
+    const zoom = 1.5
+    const layout = editCanvasBleedLayout({ width: 400, height: 300, zoom })
+    assert.equal(layout.frame.transform, 'none')
+    assert.equal(cssTransformForcesOverflowClip(layout.frame.transform), false)
+    assert.equal(layout.host.width, Math.round((400 + SHAPE_CANVAS_BLEED * 2) * zoom))
+    assert.equal(layout.host.height, Math.round((300 + SHAPE_CANVAS_BLEED * 2) * zoom))
+    assert.equal(layout.frame.width, layout.host.width)
+    assert.equal(layout.frame.height, layout.host.height)
+    assert.equal(layout.card.left, Math.round(SHAPE_CANVAS_BLEED * zoom))
+  })
+
+  it('keeps crop frame on the legacy scale(zoom) path', () => {
+    const layout = editCanvasBleedLayout({
+      width: 400,
+      height: 300,
+      zoom: 1.5,
+      cropping: true,
+    })
+    assert.equal(layout.frame.transform, 'scale(1.5)')
+    assert.equal(layout.frame.width, 400)
+    assert.equal(layout.frame.height, 300)
+  })
+})
+
+describe('selection control bleed coverage', () => {
+  it('flags CSS transform as forced overflow clip', () => {
+    assert.equal(cssTransformForcesOverflowClip('none'), false)
+    assert.equal(cssTransformForcesOverflowClip('scale(1)'), true)
+    assert.equal(cssTransformForcesOverflowClip('scale(1.5)'), true)
+  })
+
+  it('does not overhang the host start edge (centered scrollport clip)', () => {
+    // Regression: absolute frame at left/top < 0 is clipped on the start edge
+    // of a place-items:center overflow:auto viewport — top handles look cut off.
+    for (const zoom of [0.5, 1, 1.25, 2]) {
+      const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom })
+      assert.equal(frameOverhangsHostStartEdge(layout), false)
+      assert.equal(layout.frame.left, 0)
+      assert.equal(layout.frame.top, 0)
+      assert.equal(hostIncludesControlBleed(layout), true)
+    }
+  })
+
+  it('covers controls for a shape sitting on the document top edge', () => {
+    const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom: 1 })
+    // User screenshot: shape flush with image top — handles stick into top bleed.
+    assert.equal(
+      fabricBitmapCoversSceneControls(layout, {
+        left: 100,
+        top: 0,
+        width: 140,
+        height: 80,
+      }),
+      true,
+    )
+  })
+
+  it('covers controls for a shape sitting on the document bottom edge', () => {
+    const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom: 1 })
+    assert.equal(
+      fabricBitmapCoversSceneControls(layout, {
+        left: 100,
+        top: 600 - 80,
+        width: 140,
+        height: 80,
+      }),
+      true,
+    )
+  })
+
+  it('covers controls for a shape overhanging past every document edge', () => {
+    const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom: 1 })
+    assert.equal(
+      fabricBitmapCoversSceneControls(layout, {
+        left: -20,
+        top: 560,
+        width: 200,
+        height: 100,
+      }),
+      true,
+    )
+    assert.equal(
+      fabricBitmapCoversSceneControls(layout, {
+        left: 750,
+        top: -30,
+        width: 80,
+        height: 80,
+      }),
+      true,
+    )
+  })
+
+  it('does not claim coverage when padding exceeds the bleed', () => {
+    const layout = editCanvasBleedLayout({
+      width: 200,
+      height: 100,
+      zoom: 1,
+      bleed: 10,
+    })
+    assert.ok(SELECTION_CONTROL_PADDING > 10)
+    assert.equal(
+      fabricBitmapCoversSceneControls(layout, {
+        left: 0,
+        top: 0,
+        width: 50,
+        height: 50,
+      }),
+      false,
+    )
+  })
+
+  it('default bleed cannot cover a tall annotation far above the image', () => {
+    // Still intersecting the document; needs more than the default bleed.
+    const fixtureLeftHeight = 251
+    const tall = {
+      left: 420,
+      top: -280,
+      width: 160,
+      height: fixtureLeftHeight * 2,
+    }
+    assert.equal(sceneRectNearDocument(tall, 800, 600), true)
+    const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom: 1 })
+    assert.equal(layout.bleed, SHAPE_CANVAS_BLEED)
+    assert.equal(fabricBitmapCoversSceneControls(layout, tall), false)
+  })
+
+  it('grows bleed for an overhang that still touches the document', () => {
+    const fixtureLeftHeight = 251
+    const tall = {
+      left: 420,
+      top: -280,
+      width: 160,
+      height: fixtureLeftHeight * 2,
+    }
+    const bleed = requiredShapeBleedForRects(800, 600, [tall])
+    assert.ok(bleed > SHAPE_CANVAS_BLEED)
+    const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom: 1, bleed })
+    assert.equal(fabricBitmapCoversSceneControls(layout, tall), true)
+  })
+
+  it('allows leaving the document but clamps farther than max detach', () => {
+    const mild = { left: -(ANNOTATION_MAX_DETACH + 80), top: 100, width: 160, height: 80 }
+    // right = -40 → gap 40 ≤ 120
+    assert.equal(sceneRectNearDocument(mild, 800, 600), true)
+    assert.equal(sceneRectDetachDistance(mild, 800, 600), 40)
+
+    const far = { left: -400, top: 100, width: 160, height: 80 }
+    // right = -240 → gap 240 > 120 — live drag clamps to the soft edge + re-bases grab.
+    assert.equal(sceneRectNearDocument(far, 800, 600), false)
+    const atLimit = clampSceneRectNearDocument(far, 800, 600)
+    assert.equal(sceneRectNearDocument(atLimit, 800, 600), true)
+    assert.equal(atLimit.width, 160)
+    assert.equal(sceneRectDetachDistance(atLimit, 800, 600), ANNOTATION_MAX_DETACH)
+  })
+
+  it('requiredShapeBleedForRects stays at the default when shapes are on-document', () => {
+    assert.equal(
+      requiredShapeBleedForRects(800, 600, [{ left: 100, top: 0, width: 140, height: 80 }]),
+      SHAPE_CANVAS_BLEED,
+    )
+  })
+
+  it('host includes bleed and frame fills the host', () => {
+    for (const zoom of [0.5, 1, 1.25, 2]) {
+      const layout = editCanvasBleedLayout({ width: 640, height: 360, zoom })
+      assert.equal(layout.frame.transform, 'none')
+      assert.equal(hostIncludesControlBleed(layout), true)
+      assert.equal(frameCoversControlBleed(layout), true)
+    }
+  })
+})
+
+describe('exportCropFromCanvasSize', () => {
+  it('crops the centered document out of a bled Fabric canvas', () => {
+    assert.deepEqual(exportCropFromCanvasSize(340, 280, 100, 80), {
+      left: 120,
+      top: 100,
+      width: 100,
+      height: 80,
+    })
+  })
+
+  it('returns a zero origin crop when canvas equals the document', () => {
+    assert.deepEqual(exportCropFromCanvasSize(200, 150, 200, 150), {
+      left: 0,
+      top: 0,
+      width: 200,
+      height: 150,
+    })
+  })
+})
+
+describe('navigatorScrollTarget', () => {
+  it('scrolls so the clicked document point moves to the viewport origin', () => {
+    const next = navigatorScrollTarget({
+      viewX: 0.25,
+      viewY: 0.5,
+      docLeft: 100,
+      docTop: 50,
+      docWidth: 400,
+      docHeight: 200,
+      viewportLeft: 0,
+      viewportTop: 0,
+      scrollLeft: 10,
+      scrollTop: 20,
+    })
+    assert.equal(next.scrollLeft, 10 + 200)
+    assert.equal(next.scrollTop, 20 + 150)
+  })
+
+  it('does not use the bled Fabric box — only the document card rect', () => {
+    const doc = navigatorScrollTarget({
+      viewX: 0,
+      viewY: 0,
+      docLeft: 40,
+      docTop: 40,
+      docWidth: 200,
+      docHeight: 100,
+      viewportLeft: 0,
+      viewportTop: 0,
+      scrollLeft: 0,
+      scrollTop: 0,
+    })
+    assert.equal(doc.scrollLeft, 40)
+    assert.equal(doc.scrollTop, 40)
+  })
+})
+
+describe('scrollCompensationForBleedDelta', () => {
+  it('shifts scroll by bleed growth so the document card stays screen-fixed', () => {
+    assert.deepEqual(scrollCompensationForBleedDelta(120, 220, 1), { dx: 100, dy: 100 })
+    assert.deepEqual(scrollCompensationForBleedDelta(120, 220, 0.5), { dx: 50, dy: 50 })
+  })
+
+  it('is zero when bleed is unchanged', () => {
+    assert.deepEqual(scrollCompensationForBleedDelta(160, 160, 1), { dx: 0, dy: 0 })
+  })
+})
+
+describe('scrollDeltaToRevealSceneRect', () => {
+  it('scrolls right when the annotation crosses the right viewport edge', () => {
+    const delta = scrollDeltaToRevealSceneRect({
+      sceneLeft: 700,
+      sceneTop: 100,
+      sceneRight: 860,
+      sceneBottom: 200,
+      bleed: 120,
+      zoom: 1,
+      scrollLeft: 0,
+      scrollTop: 0,
+      viewportWidth: 800,
+      viewportHeight: 600,
+      margin: 24,
+    })
+    // host x of right edge = 860+120 = 980; view right = 800-24 = 776 → need +204
+    assert.equal(delta.dx, 204)
+    assert.equal(delta.dy, 0)
+  })
+
+  it('scrolls left when the annotation crosses the left viewport edge', () => {
+    const delta = scrollDeltaToRevealSceneRect({
+      sceneLeft: -40,
+      sceneTop: 100,
+      sceneRight: 80,
+      sceneBottom: 200,
+      bleed: 120,
+      zoom: 1,
+      scrollLeft: 100,
+      scrollTop: 0,
+      viewportWidth: 800,
+      viewportHeight: 600,
+      margin: 24,
+    })
+    // host x of left = -40+120 = 80; view left = 100+24 = 124 → need -44
+    assert.equal(delta.dx, -44)
+    assert.equal(delta.dy, 0)
+  })
+})
+
+describe('editHostOverflowsViewport', () => {
+  it('detects host overflow while the document card still fits (tall overhang)', () => {
+    const tall = {
+      left: 420,
+      top: -280,
+      width: 160,
+      height: 502,
+    }
+    const bleed = requiredShapeBleedForRects(800, 600, [tall])
+    const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom: 1, bleed })
+    const viewport = { width: 1100, height: 900 }
+    assert.equal(
+      documentCardOverflowsViewport({
+        cardWidth: layout.scaler.width,
+        cardHeight: layout.scaler.height,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+      }),
+      false,
+    )
+    assert.equal(
+      editHostOverflowsViewport({
+        hostWidth: layout.host.width,
+        hostHeight: layout.host.height,
+        viewportWidth: viewport.width,
+        viewportHeight: viewport.height,
+      }),
+      true,
+    )
+  })
+})
+
+describe('documentCardOverflowsViewport', () => {
+  it('is false when the card fits at 100% (even if scrollWidth would include bleed)', () => {
+    assert.equal(
+      documentCardOverflowsViewport({
+        cardWidth: 1184,
+        cardHeight: 529,
+        viewportWidth: 1400,
+        viewportHeight: 800,
+      }),
+      false,
+    )
+  })
+
+  it('is true when the card is larger than the viewport', () => {
+    assert.equal(
+      documentCardOverflowsViewport({
+        cardWidth: 1600,
+        cardHeight: 900,
+        viewportWidth: 1200,
+        viewportHeight: 800,
+      }),
+      true,
+    )
+  })
+
+  it('ignores inflated scroll metrics from control bleed overhang', () => {
+    const cardFits = documentCardOverflowsViewport({
+      cardWidth: 800,
+      cardHeight: 600,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+    })
+    const scrollWouldOverflow = 800 + SHAPE_CANVAS_BLEED * 2 > 1000
+    assert.equal(cardFits, false)
+    assert.equal(scrollWouldOverflow, true)
+  })
+})
+
+describe('scrollDeltaToCenterCard', () => {
+  it('centers a left-shifted card', () => {
+    const delta = scrollDeltaToCenterCard({
+      cardLeft: 40,
+      cardTop: 100,
+      cardWidth: 800,
+      cardHeight: 400,
+      viewportLeft: 0,
+      viewportTop: 0,
+      viewportWidth: 1200,
+      viewportHeight: 800,
+    })
+    assert.equal(delta.dx, -160)
+    assert.equal(delta.dy, -100)
+  })
+
+  it('is zero when the card is already centered', () => {
+    const delta = scrollDeltaToCenterCard({
+      cardLeft: 200,
+      cardTop: 200,
+      cardWidth: 800,
+      cardHeight: 400,
+      viewportLeft: 0,
+      viewportTop: 0,
+      viewportWidth: 1200,
+      viewportHeight: 800,
+    })
+    assert.equal(delta.dx, 0)
+    assert.equal(delta.dy, 0)
+  })
+})
+
+describe('document card centering', () => {
+  it('scroll delta centers an off-center card even when host bleed overflows', () => {
+    // Host is larger than a tight viewport, but the document card still fits —
+    // centering must target the card, not pin scroll to 0 (top-left).
+    const layout = editCanvasBleedLayout({ width: 800, height: 600, zoom: 1 })
+    assert.ok(layout.host.width > 1000)
+    const delta = scrollDeltaToCenterCard({
+      cardLeft: 40,
+      cardTop: 40,
+      cardWidth: layout.scaler.width,
+      cardHeight: layout.scaler.height,
+      viewportLeft: 0,
+      viewportTop: 0,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+    })
+    assert.ok(Math.abs(delta.dx - (40 - (1000 - 800) / 2)) < 1e-6)
+    assert.ok(Math.abs(delta.dy - (40 - (800 - 600) / 2)) < 1e-6)
+  })
+})
+
+describe('initialEditChromeState (start editing regression)', () => {
+  it('hides the navigator at 100% when the card fits (user report)', () => {
+    const state = initialEditChromeState({
+      docWidth: 1184,
+      docHeight: 529,
+      zoom: 1,
+      viewportWidth: 1400,
+      viewportHeight: 800,
+    })
+    assert.equal(state.showNavigator, false)
+    assert.equal(state.cardFits, true)
+  })
+
+  it('still shows the navigator when zoomed past the viewport', () => {
+    const state = initialEditChromeState({
+      docWidth: 1184,
+      docHeight: 529,
+      zoom: 2,
+      viewportWidth: 1400,
+      viewportHeight: 800,
+    })
+    assert.equal(state.showNavigator, true)
+    assert.equal(state.cardFits, false)
+  })
+
+  it('flags overflow:hidden as excess clip when bleed exceeds remaining margin', () => {
+    const state = initialEditChromeState({
+      docWidth: 1184,
+      docHeight: 529,
+      zoom: 1,
+      viewportWidth: 1400,
+      viewportHeight: 800,
+    })
+    assert.equal(state.controlBleedScreen, SHAPE_CANVAS_BLEED)
+    assert.ok(state.marginX < state.controlBleedScreen)
+    assert.equal(state.overflowHiddenWouldClipControls, true)
+  })
+
+  it('requires host-contained bleed so top handles are not start-edge clipped', () => {
+    const state = initialEditChromeState({
+      docWidth: 1184,
+      docHeight: 529,
+      zoom: 1,
+      viewportWidth: 1400,
+      viewportHeight: 800,
+    })
+    assert.equal(state.frameTransformWouldClipControls, false)
+    assert.equal(state.startEdgeOverhangWouldClipControls, false)
+    assert.equal(state.hostIncludesBleed, true)
+    assert.equal(state.frameCoversBleed, true)
+  })
+
+  it('keeps control bleed outside the card for handle hit-testing', () => {
+    assert.equal(controlBleedScreenPx(1), SHAPE_CANVAS_BLEED)
+    assert.equal(controlBleedScreenPx(0.5), SHAPE_CANVAS_BLEED * 0.5)
+    const layout = editCanvasBleedLayout({ width: 400, height: 300, zoom: 1 })
+    assert.ok(layout.fabricWidth - 400 === SHAPE_CANVAS_BLEED * 2)
+    assert.ok(layout.card.left > 0)
+  })
+})
