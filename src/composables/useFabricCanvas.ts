@@ -274,6 +274,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   /** Bumped when a new crop session starts so an in-flight apply abandons teardown. */
   let cropApplyGeneration = 0
   let applyCropInflight: Promise<void> | null = null
+  /**
+   * While transforming an annotation, pin `.viewport` scroll. Overflow:auto
+   * otherwise edge-autoscrolls under a pressed mouse, which looks like the
+   * document card "moved" (often stuck top-left after dragging outward).
+   */
+  let annotationViewportScrollLock: {
+    vp: HTMLElement
+    left: number
+    top: number
+    onScroll: () => void
+  } | null = null
 
   function isCropping() {
     return Boolean(cropSession?.active)
@@ -1680,6 +1691,37 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return containerRef.value?.querySelector('.viewport') as HTMLElement | null
   }
 
+  function lockEditViewportScrollForAnnotationDrag() {
+    if (annotationViewportScrollLock) return
+    const vp = editViewportEl()
+    if (!vp) return
+    const onScroll = () => {
+      const lock = annotationViewportScrollLock
+      if (!lock) return
+      if (lock.vp.scrollLeft !== lock.left) lock.vp.scrollLeft = lock.left
+      if (lock.vp.scrollTop !== lock.top) lock.vp.scrollTop = lock.top
+    }
+    annotationViewportScrollLock = {
+      vp,
+      left: vp.scrollLeft,
+      top: vp.scrollTop,
+      onScroll,
+    }
+    vp.dataset.ttAnnotationDrag = '1'
+    // Capture so we undo browser edge-autoscroll before other scroll handlers.
+    vp.addEventListener('scroll', onScroll, true)
+  }
+
+  function unlockEditViewportScrollForAnnotationDrag() {
+    const lock = annotationViewportScrollLock
+    if (!lock) return
+    lock.vp.removeEventListener('scroll', lock.onScroll, true)
+    lock.vp.scrollLeft = lock.left
+    lock.vp.scrollTop = lock.top
+    delete lock.vp.dataset.ttAnnotationDrag
+    annotationViewportScrollLock = null
+  }
+
   /**
    * After clamping at the soft limit, re-base Fabric's pointer offset so the
    * next move is relative to the clamped pose (can drag back without mouseup).
@@ -1737,61 +1779,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.requestRenderAll()
   }
 
-  /**
-   * Only auto-scroll while the bled host actually overflows the viewport.
-   * When the host still fits, scrolling fights place-items:center (image looks
-   * off-center).
-   */
-  function scrollActiveAnnotationIntoView(target?: FabricObject | null) {
-    if (isCropping()) return
-    const canvas = canvasRef.value
-    const vp = editViewportEl()
-    const host = vp?.querySelector('.canvas-host') as HTMLElement | null
-    const obj = target || canvas?.getActiveObject()
-    if (!canvas || !vp || !host || !obj || (obj as FabricObject & { ttMain?: boolean }).ttMain) {
-      return
-    }
-    if (
-      !editHostOverflowsViewport({
-        hostWidth: host.clientWidth,
-        hostHeight: host.clientHeight,
-        viewportWidth: vp.clientWidth,
-        viewportHeight: vp.clientHeight,
-      })
-    ) {
-      return
-    }
-    const br = obj.getBoundingRect()
-    const z = Math.max(1e-9, workspace.zoom)
-    const pad = selectionControlPaddingDoc(z)
-    const bleed = workspace.shapeBleed
-    const hostR = host.getBoundingClientRect()
-    const vpR = vp.getBoundingClientRect()
-    const screen = {
-      left: hostR.left + (br.left - pad + bleed) * z,
-      top: hostR.top + (br.top - pad + bleed) * z,
-      right: hostR.left + (br.left + br.width + pad + bleed) * z,
-      bottom: hostR.top + (br.top + br.height + pad + bleed) * z,
-    }
-    const margin = 24
-    let dx = 0
-    let dy = 0
-    if (screen.left < vpR.left + margin) dx = screen.left - (vpR.left + margin)
-    else if (screen.right > vpR.right - margin) dx = screen.right - (vpR.right - margin)
-    if (screen.top < vpR.top + margin) dy = screen.top - (vpR.top + margin)
-    else if (screen.bottom > vpR.bottom - margin) dy = screen.bottom - (vpR.bottom - margin)
-    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-      vp.scrollLeft += dx
-      vp.scrollTop += dy
-    }
-  }
-
-  /** After annotation gestures, re-center the document card in the viewport. */
-  function settleEditViewportAfterAnnotation() {
-    if (isCropping()) return
-    workspace.bumpFitLayout()
-  }
-
   function mount(el: HTMLCanvasElement) {
     dispose()
     const canvas = new Canvas(el, {
@@ -1820,9 +1807,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         return
       }
       if (!isCropping()) {
+        // Move/scale/rotate end: clamp only — never refreshShapeBleed here (that
+        // mutates scroll when bleed changes). Unlock viewport scroll pin.
         guardAnnotationNearDocument(opt.target, opt.e)
-        refreshShapeBleed({ allowShrink: true })
-        settleEditViewportAfterAnnotation()
+        unlockEditViewportScrollForAnnotationDrag()
       }
       history.push()
       workspace.markDirty()
@@ -1835,10 +1823,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         }
         return
       }
-      // Soft near-document clamp + drag re-base, then optional overflow follow.
+      // Drag = move the annotation only. Pin viewport scroll so overflow:auto
+      // edge-autoscroll cannot pan the document under the cursor.
+      lockEditViewportScrollForAnnotationDrag()
       guardAnnotationNearDocument(opt.target, opt.e)
-      refreshShapeBleed({ allowShrink: false })
-      scrollActiveAnnotationIntoView(opt.target)
     })
     canvas.on('object:scaling', (opt) => {
       if (isCropping()) {
@@ -1848,15 +1836,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         }
         return
       }
+      lockEditViewportScrollForAnnotationDrag()
       guardAnnotationNearDocument(opt.target, opt.e)
-      refreshShapeBleed({ allowShrink: false })
-      scrollActiveAnnotationIntoView(opt.target)
     })
     canvas.on('object:rotating', (opt) => {
       if (isCropping()) return
+      lockEditViewportScrollForAnnotationDrag()
       guardAnnotationNearDocument(opt.target, opt.e)
-      refreshShapeBleed({ allowShrink: false })
-      scrollActiveAnnotationIntoView(opt.target)
+    })
+    canvas.on('mouse:up', () => {
+      // Safety if object:modified did not run (click without transform, etc.).
+      unlockEditViewportScrollForAnnotationDrag()
     })
     canvas.on('path:created', () => {
       if (!isCropping()) refreshShapeBleed({ allowShrink: false })
@@ -4109,6 +4099,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function dispose() {
+    unlockEditViewportScrollForAnnotationDrag()
     window.removeEventListener('resize', onViewportResize)
     stageResizeObserver?.disconnect()
     stageResizeObserver = null

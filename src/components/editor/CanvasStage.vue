@@ -586,6 +586,11 @@ function onViewportScroll() {
   // Snap only when the whole host fits. Initial/fit centering always targets
   // the document card (see centerContentInViewport); do not pin scroll to 0.
   if (centeringScroll) return
+  // Annotation transform pins scroll in useFabricCanvas — do not fight it.
+  if (viewportRef.value?.dataset.ttAnnotationDrag === '1') {
+    syncNavigator()
+    return
+  }
   if (editHostFits.value && !workspace.cropping) {
     const vp = viewportRef.value
     const scaler = scalerRef.value
