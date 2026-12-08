@@ -12,8 +12,99 @@
  */
 export const SHAPE_CANVAS_BLEED = 120
 
-/** Corner handle ~8px + rotatingPointOffset 40 + slack. */
+/**
+ * Fabric selection chrome targets in *screen* pixels.
+ * Edit zoom stretches the Fabric CSS box, so these are divided by zoom when
+ * written into Fabric (document/backstore px) to keep on-screen size stable.
+ */
+export const SELECTION_CORNER_SIZE_SCREEN = 13
+export const SELECTION_TOUCH_CORNER_SIZE_SCREEN = 24
+export const SELECTION_BORDER_SCALE_SCREEN = 1
+/** Rotation stem length (Fabric mtr.offsetY), screen px. */
+export const SELECTION_MTR_OFFSET_Y_SCREEN = -40
+
+/** Corner handle + rotation stem + slack, in screen px. */
 export const SELECTION_CONTROL_PADDING = 48
+
+/**
+ * Keep Fabric bitmap under common browser canvas side limits (~16k). Past this,
+ * CSS/backstore sizing breaks getScenePoint and edit bleed can runaway.
+ */
+export const FABRIC_BITMAP_SIDE_LIMIT = 16384
+
+/** Document-space padding that yields ~SELECTION_CONTROL_PADDING screen px. */
+export function selectionControlPaddingDoc(
+  zoom: number,
+  screenPad = SELECTION_CONTROL_PADDING,
+) {
+  return screenPad / Math.max(1e-9, zoom)
+}
+
+/** Max symmetric edit bleed that still fits a safe Fabric bitmap. */
+export function maxSafeShapeBleed(docWidth: number, docHeight: number) {
+  const maxDoc = Math.max(1, Math.ceil(docWidth), Math.ceil(docHeight))
+  return Math.max(SHAPE_CANVAS_BLEED, Math.floor((FABRIC_BITMAP_SIDE_LIMIT - maxDoc) / 2))
+}
+
+/**
+ * Span beyond which an annotation AABB is treated as corrupt runaway geometry
+ * (e.g. getScenePoint blow-up after an oversized Fabric CSS box).
+ */
+export function annotationRunawaySpan(docWidth: number, docHeight: number) {
+  return Math.max(docWidth, docHeight, 0) * 20 + 4000
+}
+
+export function isRunawayAnnotationRect(
+  rect: { left: number; top: number; width: number; height: number },
+  docWidth: number,
+  docHeight: number,
+) {
+  if (
+    !Number.isFinite(rect.left) ||
+    !Number.isFinite(rect.top) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height)
+  ) {
+    return true
+  }
+  const maxSpan = annotationRunawaySpan(docWidth, docHeight)
+  return (
+    Math.abs(rect.width) > maxSpan ||
+    Math.abs(rect.height) > maxSpan ||
+    Math.abs(rect.left) > maxSpan ||
+    Math.abs(rect.top) > maxSpan
+  )
+}
+
+/**
+ * Keep drag-create pointer samples near the document so a bad getScenePoint
+ * cannot create multi-million-px annotations.
+ */
+export function clampDrawScenePoint(
+  p: { x: number; y: number },
+  docWidth: number,
+  docHeight: number,
+  maxDetach = ANNOTATION_MAX_DETACH,
+) {
+  const w = Math.max(0, docWidth)
+  const h = Math.max(0, docHeight)
+  const margin = Math.max(0, maxDetach) + Math.max(w, h, 1)
+  return {
+    x: Math.min(w + margin, Math.max(-margin, p.x)),
+    y: Math.min(h + margin, Math.max(-margin, p.y)),
+  }
+}
+
+/** Fabric control style values in document px for the current CSS zoom. */
+export function selectionControlStyleForZoom(zoom: number) {
+  const z = Math.max(1e-9, zoom)
+  return {
+    cornerSize: SELECTION_CORNER_SIZE_SCREEN / z,
+    touchCornerSize: SELECTION_TOUCH_CORNER_SIZE_SCREEN / z,
+    borderScaleFactor: SELECTION_BORDER_SCALE_SCREEN / z,
+    mtrOffsetY: SELECTION_MTR_OFFSET_Y_SCREEN / z,
+  }
+}
 
 /**
  * How far an annotation may fully leave the document (gap past the nearest
@@ -146,8 +237,11 @@ export function requiredShapeBleedForRects(
 ) {
   const w = Math.max(0, docWidth)
   const h = Math.max(0, docHeight)
+  const cap = maxSafeShapeBleed(w, h)
   let need = Math.max(0, Math.round(minBleed))
   for (const rect of rects) {
+    // Skip corrupt runaway AABBs (e.g. mid-drag coordinate blow-ups).
+    if (isRunawayAnnotationRect(rect, w, h)) continue
     const b = sceneRectControlBounds(rect, padding)
     need = Math.max(
       need,
@@ -157,7 +251,7 @@ export function requiredShapeBleedForRects(
       Math.ceil(b.bottom - h),
     )
   }
-  return need
+  return Math.min(need, cap)
 }
 
 /**

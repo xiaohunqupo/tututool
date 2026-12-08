@@ -3,6 +3,16 @@ import { describe, it } from 'node:test'
 import {
   ANNOTATION_MAX_DETACH,
   SELECTION_CONTROL_PADDING,
+  SELECTION_CORNER_SIZE_SCREEN,
+  SELECTION_TOUCH_CORNER_SIZE_SCREEN,
+  SELECTION_MTR_OFFSET_Y_SCREEN,
+  selectionControlPaddingDoc,
+  selectionControlStyleForZoom,
+  maxSafeShapeBleed,
+  FABRIC_BITMAP_SIDE_LIMIT,
+  annotationRunawaySpan,
+  isRunawayAnnotationRect,
+  clampDrawScenePoint,
   SHAPE_CANVAS_BLEED,
   clampSceneRectNearDocument,
   controlBleedScreenPx,
@@ -101,6 +111,150 @@ describe('editCanvasBleedLayout', () => {
     assert.equal(layout.frame.transform, 'scale(1.5)')
     assert.equal(layout.frame.width, 400)
     assert.equal(layout.frame.height, 300)
+  })
+})
+
+describe('selection control screen sizing', () => {
+  it('keeps Fabric control metrics inverse to CSS zoom', () => {
+    for (const zoom of [0.5, 1, 1.25, 2, 4]) {
+      const style = selectionControlStyleForZoom(zoom)
+      assert.ok(Math.abs(style.cornerSize * zoom - SELECTION_CORNER_SIZE_SCREEN) < 1e-9)
+      assert.ok(Math.abs(style.touchCornerSize * zoom - SELECTION_TOUCH_CORNER_SIZE_SCREEN) < 1e-9)
+      assert.ok(Math.abs(style.mtrOffsetY * zoom - SELECTION_MTR_OFFSET_Y_SCREEN) < 1e-9)
+      assert.ok(Math.abs(style.borderScaleFactor * zoom - 1) < 1e-9)
+      assert.ok(
+        Math.abs(selectionControlPaddingDoc(zoom) * zoom - SELECTION_CONTROL_PADDING) < 1e-9,
+      )
+    }
+  })
+
+  it('floors near-zero zoom so control sizes stay finite', () => {
+    const style = selectionControlStyleForZoom(0)
+    assert.ok(Number.isFinite(style.cornerSize))
+    assert.ok(Number.isFinite(style.mtrOffsetY))
+    assert.ok(style.cornerSize > SELECTION_CORNER_SIZE_SCREEN)
+    assert.ok(
+      Number.isFinite(selectionControlPaddingDoc(0)) && selectionControlPaddingDoc(0) > 0,
+    )
+  })
+
+  it('shrinks document-space controls when zoomed in', () => {
+    const at1 = selectionControlStyleForZoom(1)
+    const at2 = selectionControlStyleForZoom(2)
+    assert.ok(at2.cornerSize < at1.cornerSize)
+    assert.ok(Math.abs(at2.mtrOffsetY) < Math.abs(at1.mtrOffsetY))
+    assert.ok(selectionControlPaddingDoc(2) < selectionControlPaddingDoc(1))
+  })
+})
+
+describe('shape bleed safety', () => {
+  it('caps bleed so the Fabric bitmap stays under the side limit', () => {
+    const cap = maxSafeShapeBleed(1184, 529)
+    assert.ok(cap >= SHAPE_CANVAS_BLEED)
+    assert.ok(1184 + cap * 2 <= FABRIC_BITMAP_SIDE_LIMIT)
+    // Large but finite overhang (still passes the runaway AABB filter).
+    const need = requiredShapeBleedForRects(
+      1184,
+      529,
+      [{ left: -8000, top: 0, width: 100, height: 100 }],
+    )
+    assert.equal(need, cap)
+  })
+
+  it('keeps host layout finite after a capped bleed', () => {
+    const docW = 1184
+    const docH = 529
+    const zoom = 2
+    const bleed = requiredShapeBleedForRects(
+      docW,
+      docH,
+      [{ left: -8000, top: -8000, width: 100, height: 100 }],
+    )
+    const layout = editCanvasBleedLayout({ width: docW, height: docH, zoom, bleed })
+    assert.ok(layout.host.width < 1e7)
+    assert.ok(layout.host.height < 1e7)
+    assert.ok(Number.isFinite(layout.host.width))
+    assert.ok(Number.isFinite(layout.card.left))
+  })
+
+  it('ignores runaway annotation AABBs when computing bleed', () => {
+    const need = requiredShapeBleedForRects(
+      1184,
+      529,
+      [{ left: -1e10, top: -1e10, width: 2e10, height: 2e10 }],
+    )
+    assert.equal(need, SHAPE_CANVAS_BLEED)
+  })
+
+  it('ignores non-finite annotation rects when computing bleed', () => {
+    const need = requiredShapeBleedForRects(800, 600, [
+      { left: Number.NaN, top: 0, width: 10, height: 10 },
+      { left: 0, top: Number.POSITIVE_INFINITY, width: 10, height: 10 },
+      { left: 0, top: 0, width: 10, height: 10 },
+    ])
+    assert.equal(need, SHAPE_CANVAS_BLEED)
+  })
+
+  it('still grows bleed for valid overhangs mixed with runaway rects', () => {
+    const need = requiredShapeBleedForRects(800, 600, [
+      { left: -1e10, top: -1e10, width: 2e10, height: 2e10 },
+      { left: -200, top: 0, width: 80, height: 40 },
+    ])
+    assert.ok(need >= 200)
+    assert.ok(need <= maxSafeShapeBleed(800, 600))
+  })
+
+  it('classifies the observed multi-million line AABB as runaway', () => {
+    const docW = 1184
+    const docH = 529
+    const bad = {
+      left: -16990818086,
+      top: -16990807527,
+      width: 16990818924,
+      height: 16990807880,
+    }
+    assert.equal(isRunawayAnnotationRect(bad, docW, docH), true)
+    assert.ok(annotationRunawaySpan(docW, docH) < Math.abs(bad.width))
+  })
+})
+
+describe('clampDrawScenePoint', () => {
+  it('leaves normal document points unchanged', () => {
+    assert.deepEqual(clampDrawScenePoint({ x: 100, y: 50 }, 800, 600), {
+      x: 100,
+      y: 50,
+    })
+    assert.deepEqual(clampDrawScenePoint({ x: 0, y: 0 }, 800, 600), { x: 0, y: 0 })
+    assert.deepEqual(clampDrawScenePoint({ x: 800, y: 600 }, 800, 600), {
+      x: 800,
+      y: 600,
+    })
+  })
+
+  it('allows a modest detach past the document edge', () => {
+    const p = clampDrawScenePoint({ x: 800 + ANNOTATION_MAX_DETACH, y: -10 }, 800, 600)
+    assert.equal(p.x, 800 + ANNOTATION_MAX_DETACH)
+    assert.equal(p.y, -10)
+  })
+
+  it('clamps the multi-million getScenePoint blow-up back near the document', () => {
+    const p = clampDrawScenePoint(
+      { x: -16990818084, y: -16990807525 },
+      1184,
+      529,
+    )
+    const margin = ANNOTATION_MAX_DETACH + Math.max(1184, 529)
+    assert.equal(p.x, -margin)
+    assert.equal(p.y, -margin)
+    assert.ok(Math.abs(p.x) < 5000)
+    assert.ok(Math.abs(p.y) < 5000)
+  })
+
+  it('clamps far positive coordinates as well', () => {
+    const p = clampDrawScenePoint({ x: 1e9, y: 1e9 }, 1184, 529)
+    const margin = ANNOTATION_MAX_DETACH + Math.max(1184, 529)
+    assert.equal(p.x, 1184 + margin)
+    assert.equal(p.y, 529 + margin)
   })
 })
 

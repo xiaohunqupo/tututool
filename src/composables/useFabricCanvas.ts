@@ -23,14 +23,20 @@ import { getOptimizePreset } from '@/utils/optimizePresets'
 import { convertImageBlob } from '@/composables/useImageIO'
 import {
   SHAPE_CANVAS_BLEED,
-  SELECTION_CONTROL_PADDING,
   clampSceneRectNearDocument,
   editCanvasBleedLayout,
   editHostOverflowsViewport,
   exportCropFromCanvasSize,
   requiredShapeBleedForRects,
   scrollCompensationForBleedDelta,
+  selectionControlPaddingDoc,
+  selectionControlStyleForZoom,
+  clampDrawScenePoint,
 } from '@/utils/editCanvasBleed'
+import {
+  patchAnnotationFillClipToDocument,
+  patchCanvasAnnotationFillClips,
+} from '@/utils/annotationDocFillClip'
 
 export { SHAPE_CANVAS_BLEED }
 
@@ -1518,11 +1524,32 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return null
   }
 
+  function documentSizeForAnnotationClip() {
+    const width = workspace.meta?.width ?? workspace.canvasWidth
+    const height = workspace.meta?.height ?? workspace.canvasHeight
+    if (width <= 0 || height <= 0) return null
+    return { width, height }
+  }
+
+  function clampPointerToDocument(p: { x: number; y: number }) {
+    const width = workspace.meta?.width ?? workspace.canvasWidth
+    const height = workspace.meta?.height ?? workspace.canvasHeight
+    return clampDrawScenePoint(p, width, height)
+  }
+
+  function patchAnnotationObjectsFillClip(objects?: FabricObject[]) {
+    const canvas = canvasRef.value
+    const list = objects ?? canvas?.getObjects() ?? []
+    patchCanvasAnnotationFillClips(list, documentSizeForAnnotationClip)
+  }
+
   function rebindMainImageAfterHistory() {
     const canvas = canvasRef.value
     if (!canvas) return
     const img = getMainImage()
     if (img) lockMainImage(img)
+    // loadFromJSON rebuilds objects; re-apply fill→document clip.
+    patchAnnotationObjectsFillClip()
     if (!isCropping()) {
       refreshShapeBleed({ allowShrink: true })
     }
@@ -1535,6 +1562,34 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
    * follow zoom so the bitmap fills the host (no parent CSS transform clip).
    * Crop: parent uses scale(zoom); CSS stays 1:1 with the backstore.
    */
+  /**
+   * Keep selection box / handles / rotation stem at fixed screen pixels under
+   * CSS zoom (Fabric paints them in document px; the canvas CSS box scales).
+   */
+  function applySelectionControlScreenSize(obj: FabricObject, zoom = workspace.zoom) {
+    if ((obj as FabricObject & { ttMain?: boolean }).ttMain) return
+    const style = selectionControlStyleForZoom(zoom)
+    obj.set({
+      cornerSize: style.cornerSize,
+      touchCornerSize: style.touchCornerSize,
+      borderScaleFactor: style.borderScaleFactor,
+    })
+    const mtr = obj.controls?.mtr
+    if (mtr) mtr.offsetY = style.mtrOffsetY
+    obj.setCoords()
+  }
+
+  function syncSelectionControlScreenSize() {
+    const canvas = canvasRef.value
+    if (!canvas || isCropping()) return
+    const z = workspace.zoom
+    for (const obj of canvas.getObjects()) {
+      applySelectionControlScreenSize(obj, z)
+    }
+    const active = canvas.getActiveObject()
+    if (active) applySelectionControlScreenSize(active, z)
+  }
+
   function syncFabricDisplaySize() {
     const canvas = canvasRef.value
     if (!canvas) return
@@ -1552,6 +1607,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       },
       { cssOnly: true },
     )
+    syncSelectionControlScreenSize()
   }
 
   /**
@@ -1586,7 +1642,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const height = workspace.meta?.height ?? workspace.canvasHeight
     if (width <= 0 || height <= 0) return
     const prevBleed = workspace.shapeBleed
-    let bleed = requiredShapeBleedForRects(width, height, annotationSceneRects())
+    const pad = selectionControlPaddingDoc(workspace.zoom)
+    let bleed = requiredShapeBleedForRects(width, height, annotationSceneRects(), pad)
     if (!opts?.allowShrink) bleed = Math.max(prevBleed, bleed)
     workspace.setShapeBleed(bleed)
     syncDocumentSize(width, height)
@@ -1705,8 +1762,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       return
     }
     const br = obj.getBoundingRect()
-    const pad = SELECTION_CONTROL_PADDING
     const z = Math.max(1e-9, workspace.zoom)
+    const pad = selectionControlPaddingDoc(z)
     const bleed = workspace.shapeBleed
     const hostR = host.getBoundingClientRect()
     const vpR = vp.getBoundingClientRect()
@@ -1805,6 +1862,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       if (!isCropping()) refreshShapeBleed({ allowShrink: false })
       history.push()
       workspace.markDirty()
+    })
+    canvas.on('object:added', (opt) => {
+      const obj = opt.target
+      if (!obj) return
+      patchAnnotationFillClipToDocument(obj, documentSizeForAnnotationClip)
+      applySelectionControlScreenSize(obj)
     })
 
     window.addEventListener('resize', onViewportResize)
@@ -4069,6 +4132,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     () => {
       if (!canvasRef.value || isCropping()) return
       syncFabricDisplaySize()
+      // Control chrome is screen-sized → doc-space padding changes with zoom.
+      refreshShapeBleed({ allowShrink: true })
     },
   )
 
@@ -4114,7 +4179,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         canvas.defaultCursor = 'crosshair'
         let line: Line | null = null
         canvas.on('mouse:down', (opt) => {
-          const p = canvas.getScenePoint(opt.e)
+          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
           line = new Line([p.x, p.y, p.x, p.y], {
             stroke: editor.brushColor,
             strokeWidth: editor.brushWidth,
@@ -4127,7 +4192,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         })
         canvas.on('mouse:move', (opt) => {
           if (!line) return
-          const p = canvas.getScenePoint(opt.e)
+          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
           line.set({ x2: p.x, y2: p.y })
           canvas.requestRenderAll()
         })
@@ -4204,7 +4269,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         const target = opt.target as (FabricObject & { ttMain?: boolean }) | undefined
         // Existing shapes stay selectable; drag on empty canvas (or the photo) draws.
         if (target && !target.ttMain) return
-        const p = canvas.getScenePoint(opt.e)
+        const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
         originX = p.x
         originY = p.y
         shape = placeShape(p.x, p.y)
@@ -4214,9 +4279,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       })
       canvas.on('mouse:move', (opt) => {
         if (!shape) return
-        const p = canvas.getScenePoint(opt.e)
+        const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
         resizeShape(shape, p.x, p.y)
-        refreshShapeBleed({ allowShrink: false })
+        // Do not refresh bleed mid-drag: resizing the Fabric CSS box while
+        // drawing corrupts getScenePoint and can runaway-expand the host.
         canvas.requestRenderAll()
       })
       canvas.on('mouse:up', () => {
