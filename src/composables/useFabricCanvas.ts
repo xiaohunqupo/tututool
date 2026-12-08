@@ -1,5 +1,6 @@
 import { nextTick, onBeforeUnmount, shallowRef, watch, type Ref } from 'vue'
 import {
+  ActiveSelection,
   Canvas,
   FabricImage,
   PencilBrush,
@@ -179,6 +180,16 @@ export interface FabricCanvasApi {
   commitFilters: () => void
   clearFilters: () => void
   deleteActive: () => void
+  /** True when annotate tool has a selected annotation (not while editing text). */
+  hasCopyableAnnotations: () => boolean
+  /** True when an in-app annotation clipboard is ready to paste. */
+  hasAnnotationClipboard: () => boolean
+  /** True while Fabric IText/Textbox is in edit mode. */
+  isEditingAnnotationText: () => boolean
+  /** Copy selected annotations (annotate tool). Returns false if nothing copied. */
+  copyActiveAnnotations: () => Promise<boolean>
+  /** Paste near source with a fixed screen-pixel offset. */
+  pasteAnnotations: () => Promise<boolean>
   exportBlob: (mime: ExportFormat, quality?: number) => Promise<Blob>
   getMainImage: () => FabricImage | null
   dispose: () => void
@@ -190,6 +201,16 @@ let cropCornerRadius = 32
 
 /** Fabric bitmap hard cap — larger boards blank in Chromium after setDimensions. */
 const MAX_PASTEBOARD_EDGE = 8192
+
+/** Paste nudge in window pixels; converted to doc px via `/ zoom` (§E.2 screen px). */
+const ANNOTATION_PASTE_OFFSET_SCREEN_PX = 10
+
+type AnnotationClipboard = {
+  /** Clones parked at the positions captured by Ctrl+C. */
+  templates: FabricObject[]
+  /** Pastes since last copy; first paste uses 1× screen offset. */
+  pasteCount: number
+}
 
 /**
  * Last Fabric getRetinaScaling applied in edit (or 1 in crop).
@@ -294,6 +315,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     top: number
     onScroll: () => void
   } | null = null
+  /**
+   * Non-selected annotation under the pointer while a draw tool is armed.
+   * Painted as a border-only hover chrome (not Fabric selection).
+   */
+  let annotateHoverTarget: FabricObject | null = null
+  /** In-app clipboard for Ctrl+C / Ctrl+V while the annotate tool is active. */
+  let annotationClipboard: AnnotationClipboard | null = null
 
   function isCropping() {
     return Boolean(cropSession?.active)
@@ -367,6 +395,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.sendObjectToBack(next)
       workspace.updateMeta({ width: docW, height: docH })
       canvas.requestRenderAll()
+      // Overlays are pixels now — in-app annotation clipboard is stale.
+      annotationClipboard = null
 
       if (opts?.history !== false) {
         history.push()
@@ -1984,6 +2014,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       patchAnnotationFillClipToDocument(obj, documentSizeForAnnotationClip)
       applySelectionControlScreenSize(obj)
     })
+    canvas.on('after:render', ({ ctx }) => {
+      paintAnnotateHoverHighlight(ctx)
+    })
+    canvas.on('selection:created', () => clearAnnotateHoverHighlight())
+    canvas.on('selection:updated', () => clearAnnotateHoverHighlight())
 
     window.addEventListener('resize', onViewportResize)
   }
@@ -2422,6 +2457,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     if (!canvas) return
     canvas.clear()
+    annotationClipboard = null
     clearAllCropSnapState()
     cropSession = null
     straightenSession = null
@@ -2636,8 +2672,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (isDragDrawLayout()) {
       canvas.selection = false
       canvas.defaultCursor = 'crosshair'
+      // Over existing annotations → move, empty canvas → crosshair.
+      canvas.hoverCursor = 'move'
+    } else if (isFreeDrawLayout()) {
+      canvas.defaultCursor = 'crosshair'
+      canvas.freeDrawingCursor = 'crosshair'
       canvas.hoverCursor = 'move'
     } else {
+      clearAnnotateHoverHighlight()
       canvas.defaultCursor = 'default'
       canvas.hoverCursor = 'move'
     }
@@ -2652,6 +2694,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         editor.annotateLayout === 'triangle' ||
         editor.annotateLayout === 'line')
     )
+  }
+
+  function isFreeDrawLayout() {
+    return editor.activeTool === 'annotate' && editor.annotateLayout === 'free'
+  }
+
+  /** Draw tools that keep crosshair until the pointer hits an existing annotation. */
+  function isAnnotateDrawLayout() {
+    return isDragDrawLayout() || isFreeDrawLayout()
   }
 
   /**
@@ -2674,6 +2725,69 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       | undefined
     if (!active || active.ttMain) return false
     return Boolean(active.findControl(canvas.getViewportPoint(e)))
+  }
+
+  function isAnnotationTarget(obj: FabricObject | null | undefined) {
+    return Boolean(obj && !(obj as FabricObject & { ttMain?: boolean }).ttMain)
+  }
+
+  function clearAnnotateHoverHighlight() {
+    if (!annotateHoverTarget) return
+    annotateHoverTarget = null
+    canvasRef.value?.requestRenderAll()
+  }
+
+  /**
+   * While a draw tool is active: hover an unselected annotation → move cursor +
+   * highlight box so select/drag is obvious vs crosshair draw.
+   */
+  function syncAnnotateHoverHighlight(
+    canvas: Canvas,
+    target: FabricObject | null | undefined,
+    opts?: { drawing?: boolean },
+  ) {
+    if (opts?.drawing || !isAnnotateDrawLayout()) {
+      clearAnnotateHoverHighlight()
+      return
+    }
+    const active = canvas.getActiveObject()
+    const next =
+      isAnnotationTarget(target) && target !== active ? (target as FabricObject) : null
+    if (next === annotateHoverTarget) return
+    annotateHoverTarget = next
+    canvas.requestRenderAll()
+  }
+
+  function paintAnnotateHoverHighlight(ctx: CanvasRenderingContext2D) {
+    const hover = annotateHoverTarget
+    const canvas = canvasRef.value
+    if (!hover || !canvas || !isAnnotateDrawLayout()) return
+    if (hover === canvas.getActiveObject()) return
+    applySelectionControlScreenSize(hover)
+    const z = Math.max(1e-9, workspace.zoom)
+    // Border-only chrome; dashed so it reads as hover, not selection handles.
+    hover._renderControls(ctx, {
+      hasControls: false,
+      hasBorders: true,
+      borderColor: 'rgba(71, 135, 240, 0.95)',
+      borderDashArray: [6 / z, 4 / z],
+    })
+  }
+
+  /** Free-draw mode skips Fabric over/out; refresh hover chrome from mouse:move. */
+  function trackAnnotateDrawHover(canvas: Canvas, e: Event, drawing: boolean) {
+    if (drawing) {
+      syncAnnotateHoverHighlight(canvas, null, { drawing: true })
+      return
+    }
+    const { target } = canvas.findTarget(e)
+    if (pointerOnAnnotation(canvas, e, target)) {
+      // Override freeDrawingCursor / default crosshair for this frame.
+      canvas.setCursor('move')
+      syncAnnotateHoverHighlight(canvas, target)
+      return
+    }
+    syncAnnotateHoverHighlight(canvas, null)
   }
 
   afterHistoryRestore = rebindMainImageAfterHistory
@@ -4214,6 +4328,79 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.markDirty()
   }
 
+  function isAnnotationObject(obj: FabricObject) {
+    return !(obj as FabricObject & { ttMain?: boolean }).ttMain
+  }
+
+  function isEditingAnnotationText() {
+    const active = canvasRef.value?.getActiveObject() as
+      | (FabricObject & { isEditing?: boolean })
+      | undefined
+      | null
+    return Boolean(active && active.isEditing)
+  }
+
+  function hasCopyableAnnotations() {
+    const canvas = canvasRef.value
+    if (!canvas || isCropping() || editor.activeTool !== 'annotate') return false
+    if (isEditingAnnotationText()) return false
+    return canvas.getActiveObjects().some(isAnnotationObject)
+  }
+
+  function hasAnnotationClipboard() {
+    return Boolean(annotationClipboard?.templates.length)
+  }
+
+  async function copyActiveAnnotations() {
+    const canvas = canvasRef.value
+    if (!canvas || isCropping() || editor.activeTool !== 'annotate') return false
+    if (isEditingAnnotationText()) return false
+    const targets = canvas.getActiveObjects().filter(isAnnotationObject)
+    if (targets.length === 0) return false
+    const templates = await Promise.all(targets.map((obj) => obj.clone()))
+    annotationClipboard = { templates, pasteCount: 0 }
+    return true
+  }
+
+  async function pasteAnnotations() {
+    const canvas = canvasRef.value
+    if (!canvas || !annotationClipboard?.templates.length) return false
+    if (isCropping() || editor.activeTool !== 'annotate') return false
+    if (isEditingAnnotationText()) return false
+
+    annotationClipboard.pasteCount += 1
+    const z = Math.max(workspace.zoom, 0.05)
+    const dx =
+      (ANNOTATION_PASTE_OFFSET_SCREEN_PX * annotationClipboard.pasteCount) / z
+    const dy =
+      (ANNOTATION_PASTE_OFFSET_SCREEN_PX * annotationClipboard.pasteCount) / z
+
+    const clones: FabricObject[] = []
+    for (const tmpl of annotationClipboard.templates) {
+      const clone = await tmpl.clone()
+      clone.set({
+        left: (tmpl.left ?? 0) + dx,
+        top: (tmpl.top ?? 0) + dy,
+        evented: true,
+        selectable: true,
+      })
+      clone.setCoords()
+      canvas.add(clone)
+      clones.push(clone)
+    }
+
+    if (clones.length === 1) {
+      canvas.setActiveObject(clones[0])
+    } else {
+      canvas.setActiveObject(new ActiveSelection(clones, { canvas }))
+    }
+    refreshShapeBleed({ allowShrink: false })
+    canvas.requestRenderAll()
+    history.push()
+    workspace.markDirty()
+    return true
+  }
+
   async function exportBlob(mime: ExportFormat, quality = 0.92) {
     const canvas = canvasRef.value
     if (!canvas) throw new Error('画布未就绪')
@@ -4275,6 +4462,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   function dispose() {
     unlockEditViewportScrollForAnnotationDrag()
+    annotateHoverTarget = null
+    annotationClipboard = null
     window.removeEventListener('resize', onViewportResize)
     stageResizeObserver?.disconnect()
     stageResizeObserver = null
@@ -4329,6 +4518,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.off('mouse:down:before')
       canvas.off('mouse:move')
       canvas.off('mouse:up')
+      clearAnnotateHoverHighlight()
       canvas.defaultCursor = 'default'
       canvas.hoverCursor = 'move'
       if (tool !== 'annotate') return
@@ -4341,11 +4531,21 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
       // Brush: yield to transform handles / existing paths for this gesture.
       if (layout === 'free') {
+        canvas.defaultCursor = 'crosshair'
+        canvas.freeDrawingCursor = 'crosshair'
+        canvas.hoverCursor = 'move'
         canvas.on('mouse:down:before', (opt) => {
           if (!canvas.isDrawingMode) return
           const { target } = canvas.findTarget(opt.e)
           if (!pointerOnAnnotation(canvas, opt.e, target)) return
+          clearAnnotateHoverHighlight()
           canvas.isDrawingMode = false
+        })
+        canvas.on('mouse:move', (opt) => {
+          const drawing = Boolean(
+            (canvas as Canvas & { _isCurrentlyDrawing?: boolean })._isCurrentlyDrawing,
+          )
+          trackAnnotateDrawHover(canvas, opt.e, drawing)
         })
         canvas.on('mouse:up', () => {
           if (editor.activeTool === 'annotate' && editor.annotateLayout === 'free') {
@@ -4358,10 +4558,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       if (layout === 'line') {
         canvas.selection = false
         canvas.defaultCursor = 'crosshair'
+        canvas.hoverCursor = 'move'
         let line: Line | null = null
         canvas.on('mouse:down', (opt) => {
           // Handles / existing annotations: transform only — do not start a new line.
-          if (pointerOnAnnotation(canvas, opt.e, opt.target)) return
+          if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
+            clearAnnotateHoverHighlight()
+            return
+          }
+          clearAnnotateHoverHighlight()
           const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
           line = new Line([p.x, p.y, p.x, p.y], {
             stroke: editor.brushColor,
@@ -4374,10 +4579,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           canvas.add(line)
         })
         canvas.on('mouse:move', (opt) => {
-          if (!line) return
-          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
-          line.set({ x2: p.x, y2: p.y })
-          canvas.requestRenderAll()
+          if (line) {
+            syncAnnotateHoverHighlight(canvas, null, { drawing: true })
+            const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+            line.set({ x2: p.x, y2: p.y })
+            canvas.requestRenderAll()
+            return
+          }
+          trackAnnotateDrawHover(canvas, opt.e, false)
         })
         canvas.on('mouse:up', () => {
           if (!line) return
@@ -4406,6 +4615,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
       canvas.selection = false
       canvas.defaultCursor = 'crosshair'
+      canvas.hoverCursor = 'move'
       let shape: FabricObject | null = null
       let originX = 0
       let originY = 0
@@ -4449,7 +4659,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
       canvas.on('mouse:down', (opt) => {
         // Existing shapes / handles stay interactive; empty canvas draws.
-        if (pointerOnAnnotation(canvas, opt.e, opt.target)) return
+        if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
+          clearAnnotateHoverHighlight()
+          return
+        }
+        clearAnnotateHoverHighlight()
         const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
         originX = p.x
         originY = p.y
@@ -4459,12 +4673,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         canvas.requestRenderAll()
       })
       canvas.on('mouse:move', (opt) => {
-        if (!shape) return
-        const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
-        resizeShape(shape, p.x, p.y)
-        // Do not refresh bleed mid-drag: resizing the Fabric CSS box while
-        // drawing corrupts getScenePoint and can runaway-expand the host.
-        canvas.requestRenderAll()
+        if (shape) {
+          syncAnnotateHoverHighlight(canvas, null, { drawing: true })
+          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+          resizeShape(shape, p.x, p.y)
+          // Do not refresh bleed mid-drag: resizing the Fabric CSS box while
+          // drawing corrupts getScenePoint and can runaway-expand the host.
+          canvas.requestRenderAll()
+          return
+        }
+        trackAnnotateDrawHover(canvas, opt.e, false)
       })
       canvas.on('mouse:up', () => {
         if (!shape) return
@@ -4530,6 +4748,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     commitFilters,
     clearFilters,
     deleteActive,
+    hasCopyableAnnotations,
+    hasAnnotationClipboard,
+    isEditingAnnotationText,
+    copyActiveAnnotations,
+    pasteAnnotations,
     exportBlob,
     getMainImage,
     dispose,

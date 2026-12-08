@@ -275,17 +275,36 @@ function toggleFullscreen() {
   else document.exitFullscreen?.()
 }
 
+function isFormFieldTarget(target: EventTarget | null) {
+  const el = target as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return Boolean(el.isContentEditable)
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (workspace.mode !== 'edit') return
   const meta = e.ctrlKey || e.metaKey
-  if (meta && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+  const key = e.key.toLowerCase()
+  if (meta && key === 'z' && !e.shiftKey) {
     e.preventDefault()
     api.history.undo()
-  } else if (meta && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) {
+  } else if (meta && (key === 'y' || (key === 'z' && e.shiftKey))) {
     e.preventDefault()
     api.history.redo()
+  } else if (meta && key === 'c' && !e.shiftKey) {
+    if (isFormFieldTarget(e.target) || api.isEditingAnnotationText()) return
+    if (!api.hasCopyableAnnotations()) return
+    e.preventDefault()
+    void api.copyActiveAnnotations()
+  } else if (meta && key === 'v' && !e.shiftKey) {
+    if (isFormFieldTarget(e.target) || api.isEditingAnnotationText()) return
+    if (!api.hasAnnotationClipboard()) return
+    e.preventDefault()
+    void api.pasteAnnotations()
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
-    if ((e.target as HTMLElement)?.tagName === 'INPUT') return
+    if (isFormFieldTarget(e.target) || api.isEditingAnnotationText()) return
     api.deleteActive()
   }
 }
