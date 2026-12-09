@@ -272,7 +272,6 @@ function setTextStrokeWidth(value: number) {
 
       <div v-if="isText" class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
-        <p class="hint">{{ t('annotate.placeStamp') }}</p>
 
         <div class="text-toolbar" role="toolbar" :aria-label="detailTitle">
           <div class="text-toolbar-row font-row">
@@ -487,7 +486,6 @@ function setTextStrokeWidth(value: number) {
 
       <div v-else-if="isShapeToolbar" class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
-        <p class="hint">{{ t('annotate.drawShape') }}</p>
 
         <div class="prop-list" role="group" :aria-label="detailTitle">
           <div class="prop-row">
@@ -634,7 +632,6 @@ function setTextStrokeWidth(value: number) {
 
       <div v-else-if="isStrokeToolbar" class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
-        <p class="hint">{{ isArrow ? t('annotate.placeStamp') : t('annotate.drawShape') }}</p>
 
         <div class="prop-list" role="group" :aria-label="detailTitle">
           <div class="prop-row">
@@ -727,7 +724,6 @@ function setTextStrokeWidth(value: number) {
 
       <div v-else-if="isFree" class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
-        <p class="hint">{{ t('annotate.drawShape') }}</p>
         <div class="prop-list" role="group" :aria-label="detailTitle">
           <MarkRailSlider
             :model-value="editor.brushWidth"
@@ -786,7 +782,6 @@ function setTextStrokeWidth(value: number) {
 
       <div v-else-if="isIcon" class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
-        <p class="hint">{{ t('annotate.placeStamp') }}</p>
         <div class="prop-list" role="group" :aria-label="detailTitle">
           <div class="prop-row">
             <span class="prop-label with-icon">
@@ -1079,11 +1074,6 @@ function setTextStrokeWidth(value: number) {
 .popup-item.active {
   color: var(--tt-brand);
   background: color-mix(in srgb, var(--tt-brand) 12%, transparent);
-}
-.hint {
-  margin: 0;
-  font: var(--td-font-body-small);
-  color: var(--td-text-color-secondary);
 }
 .tool-chip {
   display: inline-flex;
