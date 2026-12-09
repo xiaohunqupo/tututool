@@ -10,7 +10,8 @@ export type EditorTool =
   | 'mask'
   | 'tone'
   | 'filter'
-  | 'optimize'
+  | 'common'
+  | 'matting'
   | null
 
 /** Sub-layouts inside the unified annotate tool. */

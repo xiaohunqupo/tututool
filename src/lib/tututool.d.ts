@@ -9,7 +9,8 @@ export type EditorTool =
   | 'mask'
   | 'tone'
   | 'filter'
-  | 'optimize'
+  | 'common'
+  | 'matting'
   | null
 
 export type AnnotateLayout =

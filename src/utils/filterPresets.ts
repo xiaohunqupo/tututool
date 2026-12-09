@@ -25,7 +25,9 @@ export type FilterOp =
 export type FilterCategory =
   | 'basic'
   | 'film'
+  | 'text'
   | 'portrait'
+  | 'drawing'
   | 'landscape'
   | 'food'
   | 'creative'
@@ -41,14 +43,22 @@ export type FilterPreset = {
   comingSoon?: boolean
 }
 
+/** Sharpen kernel for drawing line enhancement. */
+const SHARPEN_MATRIX = [0, -1, 0, -1, 5, -1, 0, -1, 0]
+
 export const FILTER_CATEGORIES: { id: FilterCategory; labelKey: string }[] = [
   { id: 'basic', labelKey: 'filter.cat.basic' },
   { id: 'film', labelKey: 'filter.cat.film' },
+  { id: 'text', labelKey: 'filter.cat.text' },
   { id: 'portrait', labelKey: 'filter.cat.portrait' },
+  { id: 'drawing', labelKey: 'filter.cat.drawing' },
   { id: 'landscape', labelKey: 'filter.cat.landscape' },
   { id: 'food', labelKey: 'filter.cat.food' },
   { id: 'creative', labelKey: 'filter.cat.creative' },
 ]
+
+/** Shortcuts shown under 常用 → 滤镜. */
+export const COMMON_FILTER_SHORTCUT_IDS = ['textBw', 'portraitBeauty'] as const
 
 export const FILTER_PRESETS: FilterPreset[] = [
   // —— 基础 ——
@@ -243,7 +253,83 @@ export const FILTER_PRESETS: FilterPreset[] = [
     cssPreview: 'sepia(0.35) brightness(1.08) contrast(0.85) saturate(0.75)',
   },
 
+  // —— 文本（自常用迁入）——
+  {
+    id: 'textSoft',
+    labelKey: 'filter.preset.textSoft',
+    category: 'text',
+    ops: [
+      { type: 'Blur', value: 0.12 },
+      { type: 'Brightness', value: 0.04 },
+    ],
+    cssPreview: 'blur(0.6px) brightness(1.04)',
+  },
+  {
+    id: 'textBright',
+    labelKey: 'filter.preset.textBright',
+    category: 'text',
+    ops: [{ type: 'Brightness', value: 0.22 }],
+    cssPreview: 'brightness(1.28)',
+  },
+  {
+    id: 'textBw',
+    labelKey: 'filter.preset.textBw',
+    category: 'text',
+    ops: [
+      { type: 'Grayscale' },
+      { type: 'Contrast', value: 0.45 },
+      { type: 'Brightness', value: 0.06 },
+    ],
+    cssPreview: 'grayscale(1) contrast(1.55) brightness(1.06)',
+  },
+  {
+    id: 'textGray',
+    labelKey: 'filter.preset.textGray',
+    category: 'text',
+    ops: [
+      { type: 'Grayscale' },
+      { type: 'Brightness', value: 0.08 },
+      { type: 'Contrast', value: 0.12 },
+    ],
+    cssPreview: 'grayscale(1) brightness(1.1) contrast(1.12)',
+  },
+
   // —— 人像 ——
+  {
+    id: 'portraitBeauty',
+    labelKey: 'filter.preset.portraitBeauty',
+    category: 'portrait',
+    ops: [
+      { type: 'Brightness', value: 0.1 },
+      { type: 'Contrast', value: -0.08 },
+      { type: 'Saturation', value: 0.08 },
+      { type: 'Blur', value: 0.1 },
+    ],
+    cssPreview: 'brightness(1.1) contrast(0.92) saturate(1.1) blur(0.45px)',
+  },
+  {
+    id: 'portraitSkin',
+    labelKey: 'filter.preset.portraitSkin',
+    category: 'portrait',
+    ops: [],
+    cssPreview: 'sepia(0.12) saturate(1.08) brightness(1.04)',
+    comingSoon: true,
+  },
+  {
+    id: 'portraitColorize',
+    labelKey: 'filter.preset.portraitColorize',
+    category: 'portrait',
+    ops: [],
+    cssPreview: 'sepia(0.35) saturate(1.2) contrast(1.05)',
+    comingSoon: true,
+  },
+  {
+    id: 'portraitBright',
+    labelKey: 'filter.preset.portraitBright',
+    category: 'portrait',
+    ops: [{ type: 'Brightness', value: 0.2 }],
+    cssPreview: 'brightness(1.25)',
+  },
   {
     id: 'softSkin',
     labelKey: 'filter.preset.softSkin',
@@ -312,6 +398,44 @@ export const FILTER_PRESETS: FilterPreset[] = [
       { type: 'Brightness', value: -0.04 },
     ],
     cssPreview: 'contrast(1.3) saturate(0.9) brightness(0.96)',
+  },
+
+  // —— 图纸（自常用迁入）——
+  {
+    id: 'drawingLine',
+    labelKey: 'filter.preset.drawingLine',
+    category: 'drawing',
+    ops: [
+      { type: 'Convolute', matrix: SHARPEN_MATRIX },
+      { type: 'Contrast', value: 0.12 },
+    ],
+    cssPreview: 'contrast(1.2) brightness(1.02)',
+  },
+  {
+    id: 'drawingColor',
+    labelKey: 'filter.preset.drawingColor',
+    category: 'drawing',
+    ops: [
+      { type: 'Saturation', value: 0.28 },
+      { type: 'Vibrance', value: 0.22 },
+    ],
+    cssPreview: 'saturate(1.4) contrast(1.05)',
+  },
+  {
+    id: 'drawingMoire',
+    labelKey: 'filter.preset.drawingMoire',
+    category: 'drawing',
+    ops: [],
+    cssPreview: 'contrast(1.05) blur(0.35px)',
+    comingSoon: true,
+  },
+  {
+    id: 'drawingDenoise',
+    labelKey: 'filter.preset.drawingDenoise',
+    category: 'drawing',
+    ops: [],
+    cssPreview: 'contrast(0.95) brightness(1.02)',
+    comingSoon: true,
   },
 
   // —— 风景 ——
@@ -659,6 +783,13 @@ export function presetsByCategory(category: FilterCategory) {
 
 export function getFilterPreset(id: string): FilterPreset | undefined {
   return FILTER_PRESETS.find((p) => p.id === id)
+}
+
+/** 常用 panel filter shortcuts (文本强化 / 人像美颜). */
+export function commonFilterShortcuts(): FilterPreset[] {
+  return COMMON_FILTER_SHORTCUT_IDS.map((id) => getFilterPreset(id)).filter(
+    (p): p is FilterPreset => Boolean(p),
+  )
 }
 
 /** Presets with real ops can expose intensity in the detail section. */

@@ -11,8 +11,8 @@ const props = withDefaults(
 )
 
 const def = computed(() => toolIcons[props.name])
-const component = computed(() => def.value.component)
-const isLucide = computed(() => def.value.source === 'lucide')
+const component = computed(() => def.value?.component)
+const isLucide = computed(() => def.value?.source === 'lucide')
 </script>
 
 <template>
@@ -22,6 +22,7 @@ const isLucide = computed(() => def.value.source === 'lucide')
     aria-hidden="true"
   >
     <component
+      v-if="component"
       :is="component"
       :size="isLucide ? size : `${size}px`"
       :stroke-width="isLucide ? 1.75 : undefined"

@@ -489,10 +489,10 @@ function setTextStrokeWidth(value: number) {
             class="layout-btn"
             :class="{ active: layout === item.key }"
             :title="t(item.labelKey)"
-            :aria-label="t(item.labelKey)"
             @click="pickLayout(item.key)"
           >
             <SvgIcon :name="item.icon" :size="22" />
+            <span>{{ t(item.labelKey) }}</span>
           </button>
         </div>
       </div>
@@ -507,10 +507,10 @@ function setTextStrokeWidth(value: number) {
             class="layout-btn"
             :class="{ active: layout === item.key }"
             :title="t(item.labelKey)"
-            :aria-label="t(item.labelKey)"
             @click="pickLayout(item.key)"
           >
             <SvgIcon :name="item.icon" :size="22" />
+            <span>{{ t(item.labelKey) }}</span>
           </button>
         </div>
       </div>
@@ -525,10 +525,10 @@ function setTextStrokeWidth(value: number) {
             class="layout-btn"
             :class="{ active: layout === item.key }"
             :title="t(item.labelKey)"
-            :aria-label="t(item.labelKey)"
             @click="pickLayout(item.key)"
           >
             <SvgIcon :name="item.icon" :size="22" />
+            <span>{{ t(item.labelKey) }}</span>
           </button>
         </div>
       </div>
@@ -540,10 +540,10 @@ function setTextStrokeWidth(value: number) {
             type="button"
             class="layout-btn"
             :title="t('annotate.addSticker')"
-            :aria-label="t('annotate.addSticker')"
             @click="pickStickerFile"
           >
             <SvgIcon name="sticker" :size="22" />
+            <span>{{ t('annotate.addSticker') }}</span>
           </button>
           <button
             v-for="item in editor.stickerPalette"
@@ -1224,14 +1224,18 @@ function setTextStrokeWidth(value: number) {
 }
 .layout-btn {
   display: inline-flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  aspect-ratio: 1;
+  gap: 4px;
   min-height: var(--td-comp-size-xxl);
+  padding: 8px 4px;
   border: 1px solid transparent;
   border-radius: var(--td-radius-large);
   background: var(--td-bg-color-container);
   color: var(--tt-text-secondary);
+  font: var(--td-font-body-small);
+  line-height: 1.2;
   cursor: pointer;
   overflow: hidden;
   transition:
@@ -1240,8 +1244,9 @@ function setTextStrokeWidth(value: number) {
     border-color 0.15s ease;
 }
 .layout-btn:hover {
-  color: var(--tt-text);
-  background: var(--td-bg-color-container-hover);
+  color: var(--tt-brand);
+  border-color: color-mix(in srgb, var(--tt-brand) 40%, transparent);
+  background: color-mix(in srgb, var(--tt-brand) 10%, var(--tt-panel-bg));
 }
 .layout-btn.active {
   color: var(--tt-brand);
@@ -1249,6 +1254,7 @@ function setTextStrokeWidth(value: number) {
   background: color-mix(in srgb, var(--tt-brand) 12%, var(--tt-panel-bg));
 }
 .sticker-thumb {
+  aspect-ratio: 1;
   padding: 4px;
 }
 .sticker-thumb img {

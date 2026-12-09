@@ -11,7 +11,7 @@ export const useEditorStore = defineStore('editor', () => {
    */
   const selectedDetailLayout = ref<AnnotateLayout | null>(null)
   const activeFilterPreset = ref('original')
-  const activeOptimizePreset = ref('')
+  const activeCommonPreset = ref('')
   const brushColor = ref('#e34d59')
   const brushWidth = ref(4)
   const brushStrokeStyle = ref<'solid' | 'dashed' | 'dotted'>('solid')
@@ -96,8 +96,13 @@ export const useEditorStore = defineStore('editor', () => {
       stickerEditing.value = false
       return
     }
+    const prev = activeTool.value
     activeTool.value = activeTool.value === tool ? null : tool
     if (activeTool.value !== 'annotate') stickerEditing.value = false
+    // 常用 reuses annotateLayout for quick-add; enter disarmed so annotate leftovers don't stick.
+    if (activeTool.value === 'common' && prev !== 'common') {
+      setAnnotateLayout('select')
+    }
   }
 
   return {
@@ -105,7 +110,7 @@ export const useEditorStore = defineStore('editor', () => {
     annotateLayout,
     selectedDetailLayout,
     activeFilterPreset,
-    activeOptimizePreset,
+    activeCommonPreset,
     brushColor,
     brushWidth,
     brushStrokeStyle,

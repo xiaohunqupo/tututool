@@ -207,7 +207,7 @@ function applyLiveTone(def: ToneSliderDef, raw: number, enableSnap: boolean) {
   if (sliding.value && tone[def.key] === next) return
   sliding.value = true
   editor.activeFilterPreset = ''
-  editor.activeOptimizePreset = ''
+  editor.activeCommonPreset = ''
   tone[def.key] = next
   api?.applyFilter(fabricName(def.key), uiToFabric(def.key, next), { history: false })
 }
@@ -295,7 +295,7 @@ function applyToneExact(key: ToneKey, ui: number, history: boolean) {
   const max = def?.max ?? 100
   const next = Math.max(min, Math.min(max, Math.round(ui)))
   editor.activeFilterPreset = ''
-  editor.activeOptimizePreset = ''
+  editor.activeCommonPreset = ''
   tone[key] = next
   api?.applyFilter(fabricName(key), uiToFabric(key, next), { history })
 }
@@ -319,7 +319,7 @@ function resetTone(key: ToneKey) {
 
 function clearAll() {
   editor.activeFilterPreset = 'original'
-  editor.activeOptimizePreset = ''
+  editor.activeCommonPreset = ''
   ;(Object.keys(tone) as ToneKey[]).forEach((key) => {
     tone[key] = 0
   })

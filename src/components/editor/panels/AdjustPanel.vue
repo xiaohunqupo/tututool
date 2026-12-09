@@ -829,15 +829,25 @@ watch(
       <div class="adjust-group">
         <div class="adjust-group-label">{{ t('adjust.flip') }}</div>
 
-        <div class="flip-row">
-          <t-button size="medium" variant="outline" @click="api?.flip('x')">
-            <template #icon><SvgIcon name="flipX" :size="18" /></template>
-            {{ t('adjust.flipX') }}
-          </t-button>
-          <t-button size="medium" variant="outline" @click="api?.flip('y')">
-            <template #icon><SvgIcon name="flipY" :size="18" /></template>
-            {{ t('adjust.flipY') }}
-          </t-button>
+        <div class="flip-grid">
+          <button
+            type="button"
+            class="layout-btn"
+            :title="t('adjust.flipX')"
+            @click="api?.flip('x')"
+          >
+            <SvgIcon name="flipX" :size="22" />
+            <span>{{ t('adjust.flipX') }}</span>
+          </button>
+          <button
+            type="button"
+            class="layout-btn"
+            :title="t('adjust.flipY')"
+            @click="api?.flip('y')"
+          >
+            <SvgIcon name="flipY" :size="22" />
+            <span>{{ t('adjust.flipY') }}</span>
+          </button>
         </div>
       </div>
     </section>
@@ -1060,8 +1070,7 @@ watch(
   background: var(--td-brand-color-light);
 }
 .size-row,
-.nudge-row,
-.flip-row {
+.nudge-row {
   display: flex;
   align-items: center;
   gap: var(--td-comp-margin-s);
@@ -1069,9 +1078,36 @@ watch(
   min-width: 0;
   flex-wrap: wrap;
 }
-.flip-row {
+.flip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--td-comp-margin-s);
+}
+.layout-btn {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  gap: var(--td-comp-margin-m);
+  gap: 4px;
+  min-height: var(--td-comp-size-xxl);
+  padding: 8px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--td-radius-large);
+  background: var(--td-bg-color-container);
+  color: var(--tt-text-secondary);
+  font: var(--td-font-body-small);
+  line-height: 1.2;
+  cursor: pointer;
+  overflow: hidden;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.layout-btn:hover {
+  color: var(--tt-brand);
+  border-color: color-mix(in srgb, var(--tt-brand) 40%, transparent);
+  background: color-mix(in srgb, var(--tt-brand) 10%, var(--tt-panel-bg));
 }
 .nudge-row {
   justify-content: space-between;

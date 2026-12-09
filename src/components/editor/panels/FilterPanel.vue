@@ -70,7 +70,7 @@ function applyActive(history: boolean) {
 function pickPreset(preset: FilterPreset) {
   if (preset.comingSoon) return
   editor.activeFilterPreset = preset.id
-  editor.activeOptimizePreset = ''
+  editor.activeCommonPreset = ''
   intensity.value = 100
   sliding.value = false
   if (!preset.ops.length) {
@@ -250,7 +250,11 @@ watch(showDetails, (visible, wasVisible) => {
                 active: editor.activeFilterPreset === preset.id,
                 soon: preset.comingSoon,
               }"
-              :title="labelOf(preset.labelKey)"
+              :title="
+                preset.comingSoon
+                  ? `${labelOf(preset.labelKey)}（${t('common.comingSoon')}）`
+                  : labelOf(preset.labelKey)
+              "
               :disabled="preset.comingSoon"
               @click="pickPreset(preset)"
             >

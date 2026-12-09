@@ -20,8 +20,13 @@ import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { createHistory, type HistoryApi } from '@/composables/useHistory'
 import type { AnnotateLayout, ExportFormat, StickerShape } from '@/types'
-import type { FilterOp } from '@/utils/filterPresets'
-import { getOptimizePreset } from '@/utils/optimizePresets'
+import { getFilterPreset, type FilterOp } from '@/utils/filterPresets'
+import {
+  applyMattingAction,
+  imageDataToPngDataUrl,
+  imageSourceToImageData,
+  type MattingAction,
+} from '@/utils/imageMatting'
 import { convertImageBlob } from '@/composables/useImageIO'
 import {
   SHAPE_CANVAS_BLEED,
@@ -40,6 +45,7 @@ import {
   patchAnnotationFillClipToDocument,
   patchCanvasAnnotationFillClips,
 } from '@/utils/annotationDocFillClip'
+import { isCommonAnnotateLayout } from '@/utils/commonAnnotateActions'
 
 export { SHAPE_CANVAS_BLEED }
 
@@ -190,7 +196,11 @@ export interface FabricCanvasApi {
     opts?: { history?: boolean },
   ) => void
   applyFilterPreset: (ops: FilterOp[], opts?: { history?: boolean }) => void
-  applyOptimizePreset: (id: string) => void
+  applyCommonPreset: (id: string) => void
+  /** Bake a 抠图 action into the main image (PNG). */
+  applyMatting: (action: MattingAction) => Promise<boolean>
+  /** Bake overlay annotations into the main image (no-op when none). */
+  bakeAnnotations: () => Promise<boolean>
   commitFilters: () => void
   clearFilters: () => void
   deleteActive: () => void
@@ -470,15 +480,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function onAnnotateCreateContextMenu(e: Event) {
-    if (editor.activeTool !== 'annotate') return
-    if (editor.annotateLayout === 'select') return
+    if (!isAnnotateCreateArmed()) return
     e.preventDefault()
     returnToAnnotateSelect()
   }
 
   function onAnnotateCreateKeydown(e: KeyboardEvent) {
-    if (editor.activeTool !== 'annotate') return
-    if (editor.annotateLayout === 'select') return
+    if (!isAnnotateCreateArmed()) return
     if (e.key !== 'Escape') return
     e.preventDefault()
     returnToAnnotateSelect()
@@ -2830,9 +2838,31 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvasRef.value?.requestRenderAll()
   }
 
-  /** Filter / tone / optimize: view-only — no object drag or transform handles. */
+  /** 常用 panel may arm text/line/rect/circle without opening the annotate rail. */
+  function isCommonQuickAnnotate() {
+    return (
+      editor.activeTool === 'common' && isCommonAnnotateLayout(editor.annotateLayout)
+    )
+  }
+
+  /** Create tools live: full annotate rail, or 常用 quick-add shortcuts. */
+  function isAnnotateToolActive() {
+    return editor.activeTool === 'annotate' || isCommonQuickAnnotate()
+  }
+
+  /** Keep overlays unbaked while browsing 常用 (filter / adjust / matting shortcuts). */
+  function isAnnotateOverlaySession() {
+    return editor.activeTool === 'annotate' || editor.activeTool === 'common'
+  }
+
+  function isAnnotateCreateArmed() {
+    return isAnnotateToolActive() && editor.annotateLayout !== 'select'
+  }
+
+  /** Filter / tone / common / matting: view-only — no object drag or transform handles. */
   function isViewOnlyTool(tool: typeof editor.activeTool) {
-    return tool === 'filter' || tool === 'tone' || tool === 'optimize'
+    if (isCommonQuickAnnotate()) return false
+    return tool === 'filter' || tool === 'tone' || tool === 'common' || tool === 'matting'
   }
 
   function lockCanvasInteraction() {
@@ -2872,9 +2902,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (tool !== 'adjust' && isCropping()) {
       void applyCrop()
     }
-    // Leaving Add bakes overlays into the main image (§0). startCrop awaits the
-    // same inflight promise so annotate → adjust cannot race a half-baked board.
-    if (tool !== 'annotate' && !isCropping() && annotationObjects().length > 0) {
+    // Leaving Add / 常用 bakes overlays into the main image (§0). startCrop awaits
+    // the same inflight promise so annotate → adjust cannot race a half-baked board.
+    if (!isAnnotateOverlaySession() && !isCropping() && annotationObjects().length > 0) {
       void flattenAnnotationsIntoMain()
     }
     if (isViewOnlyTool(tool)) {
@@ -2910,9 +2940,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   /**
    * Two-point drag layouts: press–drag diagonal (or line endpoints) to size.
    * Shape-group tools all use this; stickers stay click/stamp.
+   * 常用 quick-add only arms text/line/rect/circle (see isCommonQuickAnnotate).
    */
   function isDragDrawLayout() {
-    if (editor.activeTool !== 'annotate') return false
+    if (!isAnnotateToolActive()) return false
     const layout = editor.annotateLayout
     return (
       layout === 'rect' ||
@@ -4914,10 +4945,55 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.markDirty()
   }
 
-  function applyOptimizePreset(id: string) {
-    const preset = getOptimizePreset(id)
-    if (!preset || preset.disabled) return
+  function applyCommonPreset(id: string) {
+    const preset = getFilterPreset(id)
+    if (!preset || preset.comingSoon) return
     applyFilterPreset(preset.ops)
+  }
+
+  async function applyMatting(action: MattingAction) {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    if (!canvas || !img) return false
+
+    // Bake live Fabric filters into a bitmap (no object transform).
+    const filteredEl = img.toCanvasElement({
+      multiplier: 1,
+      enableRetinaScaling: false,
+      withoutTransform: true,
+    })
+    const srcW = Math.max(1, filteredEl.width)
+    const srcH = Math.max(1, filteredEl.height)
+
+    // Yield so the loading toast can paint before the CPU-heavy pass.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+    const input = imageSourceToImageData(filteredEl, srcW, srcH)
+    const output = applyMattingAction(input, action)
+    const pngUrl = imageDataToPngDataUrl(output)
+    const next = await FabricImage.fromURL(pngUrl)
+    lockMainImage(next)
+    next.set({
+      originX: 'left',
+      originY: 'top',
+      left: 0,
+      top: 0,
+      scaleX: 1,
+      scaleY: 1,
+    })
+
+    const docW = Math.max(1, Math.round(next.width || srcW))
+    const docH = Math.max(1, Math.round(next.height || srcH))
+    canvas.remove(img)
+    syncDocumentSize(docW, docH)
+    canvas.add(next)
+    canvas.sendObjectToBack(next)
+    fitToView()
+    history.push()
+    workspace.markDirty()
+    workspace.updateMeta({ width: docW, height: docH })
+    canvas.requestRenderAll()
+    return true
   }
 
   function commitFilters() {
@@ -5141,6 +5217,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     ([tool, layout]) => {
       const canvas = canvasRef.value
       if (!canvas) return
+      const annotateLike =
+        tool === 'annotate' ||
+        (tool === 'common' && isCommonAnnotateLayout(layout))
       canvas.off('mouse:down')
       canvas.off('mouse:down:before')
       canvas.off('mouse:move')
@@ -5152,7 +5231,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       window.removeEventListener('keydown', onAnnotateCreateKeydown)
       clearAnnotateHoverHighlight()
       if (layout !== 'sticker') clearStickerGhost()
-      if (layout === 'select' || tool !== 'annotate') {
+      if (layout === 'select' || !annotateLike) {
         if (draftAnnotateObject) {
           canvas.remove(draftAnnotateObject)
           draftAnnotateObject = null
@@ -5160,7 +5239,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       }
       canvas.defaultCursor = 'default'
       canvas.hoverCursor = 'move'
-      if (tool !== 'annotate') {
+      if (!annotateLike) {
         clearStickerGhost()
         return
       }
@@ -5595,7 +5674,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     styleActiveShape,
     applyFilter,
     applyFilterPreset,
-    applyOptimizePreset,
+    applyCommonPreset,
+    applyMatting,
+    bakeAnnotations: flattenAnnotationsIntoMain,
     commitFilters,
     clearFilters,
     deleteActive,

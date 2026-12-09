@@ -144,7 +144,7 @@ async function enterEdit() {
     editBaseline.value = null
   }
   workspace.setMode('edit')
-  editor.activeTool = null
+  editor.activeTool = 'common'
   api.setInteractive(true)
 }
 
