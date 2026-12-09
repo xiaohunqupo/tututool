@@ -165,7 +165,8 @@ export interface FabricCanvasApi {
    * Does not soft-snap geometry (A.6.3).
    */
   snapCropImageToFrame: () => void
-  addText: () => void
+  /** Place text; omit `at` to center on the canvas (toolbar / add button). */
+  addText: (at?: { x: number; y: number }) => void
   addShape: () => void
   addIcon: (kind?: 'star' | 'heart' | 'location' | 'arrow' | 'polygon') => Promise<void>
   styleActiveText: (patch: Record<string, unknown>) => void
@@ -2727,6 +2728,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.defaultCursor = 'crosshair'
       canvas.freeDrawingCursor = 'crosshair'
       canvas.hoverCursor = 'move'
+    } else if (editor.activeTool === 'annotate' && editor.annotateLayout === 'text') {
+      clearAnnotateHoverHighlight()
+      // Empty canvas → place text; over existing annotations → move/select.
+      canvas.defaultCursor = 'text'
+      canvas.hoverCursor = 'move'
     } else {
       clearAnnotateHoverHighlight()
       canvas.defaultCursor = 'default'
@@ -4099,9 +4105,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     syncCropSnapEdges()
   }
 
-  function addText() {
+  function addText(at?: { x: number; y: number }) {
     const canvas = canvasRef.value
     if (!canvas) return
+    const left = at?.x ?? canvas.getWidth() / 2
+    const top = at?.y ?? canvas.getHeight() / 2
     const text = new IText('双击编辑文字', {
       fill: editor.textColor,
       fontSize: editor.textSize,
@@ -4114,8 +4122,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       textBackgroundColor: editor.textBackground || undefined,
       stroke: editor.textStrokeWidth > 0 ? editor.textStroke : undefined,
       strokeWidth: editor.textStrokeWidth,
-      left: canvas.getWidth() / 2,
-      top: canvas.getHeight() / 2,
+      left,
+      top,
       originX: 'center',
       originY: 'center',
     })
@@ -4125,6 +4133,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.requestRenderAll()
     history.push()
     workspace.markDirty()
+    // Click-to-place: enter edit after this mouse gesture finishes so the same
+    // click does not immediately dismiss the textbox caret.
+    if (at) {
+      window.setTimeout(() => {
+        if (canvas.getActiveObject() !== text) return
+        text.enterEditing()
+        text.selectAll()
+        canvas.requestRenderAll()
+      }, 0)
+    }
   }
 
   function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
@@ -4612,6 +4630,19 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         if (style === 'dashed') return [Math.max(8, width * 3), Math.max(4, width * 2)]
         if (style === 'dotted') return [Math.max(1, width), Math.max(4, width * 2)]
         return undefined
+      }
+
+      // Text: click empty canvas to place (same stamp idea as shapes/icons).
+      if (layout === 'text') {
+        canvas.defaultCursor = 'text'
+        canvas.hoverCursor = 'move'
+        canvas.on('mouse:down', (opt) => {
+          if (pointerOnAnnotation(canvas, opt.e, opt.target)) return
+          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+          canvas.discardActiveObject()
+          addText(p)
+        })
+        return
       }
 
       // Brush: yield to transform handles / existing paths for this gesture.

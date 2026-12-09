@@ -18,8 +18,8 @@ const props = withDefaults(
   }>(),
   {
     markStep: 5,
-    // Match tone-rail feel on short 0..40 rails (step 5 → catch ±2).
-    snapThreshold: 2,
+    // Match tone/filter feel: ±2 on step 10 → ±1 on step 5 (leave free integers).
+    snapThreshold: 1,
   },
 )
 

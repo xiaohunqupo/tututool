@@ -9,13 +9,21 @@ import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
 
-/** Shared width rail: marks every 5; snap ±2 so thumb seats on ticks. */
+/** Shared width rail: marks every 5; snap ±1 (tone/filter use ±2 on step 10). */
 const WIDTH_MARK_STEP = 5
-const WIDTH_SNAP = 2
+const WIDTH_SNAP = 1
 const STROKE_WIDTH_MIN = 0
 const STROKE_WIDTH_MAX = 40
 const BRUSH_WIDTH_MIN = 1
 const BRUSH_WIDTH_MAX = 40
+/**
+ * Annotate corner-radius UI ceiling (Fabric rx/ry). Not geometric —
+ * crop round-rect uses half the short edge; here shapes vary, so a fixed cap.
+ */
+const CORNER_RADIUS_MIN = 0
+const CORNER_RADIUS_MAX = 80
+const CORNER_RADIUS_MARK_STEP = WIDTH_MARK_STEP
+const CORNER_RADIUS_SNAP = WIDTH_SNAP
 
 const editor = useEditorStore()
 const api = inject(fabricApiKey)
@@ -153,7 +161,10 @@ function setShapeStroke(value: string) {
 }
 
 function setShapeCornerRadius(value: number) {
-  const next = Math.max(0, Math.min(80, Number(value) || 0))
+  const next = Math.max(
+    CORNER_RADIUS_MIN,
+    Math.min(CORNER_RADIUS_MAX, Math.round(Number(value) || 0)),
+  )
   editor.shapeCornerRadius = next
   applyShape({ rx: next, ry: next })
 }
@@ -274,100 +285,93 @@ function setTextStrokeWidth(value: number) {
             {{ t('annotate.addText') }}
           </t-button>
         </div>
+        <p class="hint">{{ t('annotate.placeText') }}</p>
 
         <div class="text-toolbar" role="toolbar" :aria-label="t('annotate.props.text')">
-        <div class="tool-group">
-          <t-select
-            :model-value="editor.textFontFamily"
-            class="font-select"
-            size="small"
-            :options="fontOptions"
-            :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
-            @change="(v: string) => setFontFamily(v)"
-          />
-          <t-select
-            :model-value="editor.textSize"
-            class="size-select"
-            size="small"
-            :options="sizeOptions"
-            :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
-            @change="(v: number) => setFontSize(v)"
-          />
-        </div>
+          <div class="text-toolbar-row font-row">
+            <t-select
+              :model-value="editor.textFontFamily"
+              class="font-select"
+              size="small"
+              :options="fontOptions"
+              :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
+              @change="(v: string) => setFontFamily(v)"
+            />
+            <t-select
+              :model-value="editor.textSize"
+              class="size-select"
+              size="small"
+              :options="sizeOptions"
+              :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
+              @change="(v: number) => setFontSize(v)"
+            />
+          </div>
 
-        <span class="tool-sep" aria-hidden="true" />
+          <div class="text-toolbar-row style-row">
+            <div class="tool-group" role="group" :aria-label="t('annotate.style')">
+              <button
+                type="button"
+                class="tool-btn"
+                :class="{ active: editor.textBold }"
+                :title="t('annotate.bold')"
+                @click="toggleBold"
+              >
+                <SvgIcon name="bold" :size="18" />
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                :class="{ active: editor.textItalic }"
+                :title="t('annotate.italic')"
+                @click="toggleItalic"
+              >
+                <SvgIcon name="italic" :size="18" />
+              </button>
+              <button
+                type="button"
+                class="tool-btn"
+                :class="{ active: editor.textUnderline }"
+                :title="t('annotate.underline')"
+                @click="toggleUnderline"
+              >
+                <SvgIcon name="underline" :size="18" />
+              </button>
+            </div>
 
-        <div class="tool-group">
-          <button
-            type="button"
-            class="tool-btn"
-            :class="{ active: editor.textBold }"
-            :title="t('annotate.bold')"
-            @click="toggleBold"
-          >
-            <SvgIcon name="bold" :size="18" />
-          </button>
-          <button
-            type="button"
-            class="tool-btn"
-            :class="{ active: editor.textItalic }"
-            :title="t('annotate.italic')"
-            @click="toggleItalic"
-          >
-            <SvgIcon name="italic" :size="18" />
-          </button>
-          <button
-            type="button"
-            class="tool-btn"
-            :class="{ active: editor.textUnderline }"
-            :title="t('annotate.underline')"
-            @click="toggleUnderline"
-          >
-            <SvgIcon name="underline" :size="18" />
-          </button>
+            <div class="tool-group" role="group" :aria-label="t('annotate.align')">
+              <button
+                v-for="item in alignOptions"
+                :key="item.value"
+                type="button"
+                class="tool-btn"
+                :class="{ active: editor.textAlign === item.value }"
+                :title="t(item.labelKey)"
+                @click="setAlign(item.value)"
+              >
+                <SvgIcon :name="item.icon" :size="18" />
+              </button>
+            </div>
 
-          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
-            <button type="button" class="tool-btn" :title="t('annotate.align')">
-              <SvgIcon name="align" :size="18" />
-            </button>
-            <template #content>
-              <div class="popup-row">
-                <button
-                  v-for="item in alignOptions"
-                  :key="item.value"
-                  type="button"
-                  class="tool-btn"
-                  :class="{ active: editor.textAlign === item.value }"
-                  :title="t(item.labelKey)"
-                  @click="setAlign(item.value)"
-                >
-                  <SvgIcon :name="item.icon" :size="18" />
-                </button>
-              </div>
-            </template>
-          </t-popup>
-
-          <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '8px 10px' }">
-            <button type="button" class="tool-btn" :title="t('annotate.lineHeight')">
-              <SvgIcon name="lineHeight" :size="18" />
-            </button>
-            <template #content>
-              <div class="popup-col">
-                <button
-                  v-for="item in lineHeightOptions"
-                  :key="item.value"
-                  type="button"
-                  class="popup-item"
-                  :class="{ active: editor.textLineHeight === item.value }"
-                  @click="setLineHeight(item.value)"
-                >
-                  {{ item.label }}
-                </button>
-              </div>
-            </template>
-          </t-popup>
-        </div>
-
+            <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '8px 10px' }">
+              <button type="button" class="tool-btn" :title="t('annotate.lineHeight')">
+                <SvgIcon name="lineHeight" :size="18" />
+              </button>
+              <template #content>
+                <div class="popup-col">
+                  <button
+                    v-for="item in lineHeightOptions"
+                    :key="item.value"
+                    type="button"
+                    class="popup-item"
+                    :class="{ active: editor.textLineHeight === item.value }"
+                    @click="setLineHeight(item.value)"
+                  >
+                    {{ item.label }}
+                  </button>
+                </div>
+              </template>
+            </t-popup>
+          </div>
         </div>
 
         <div class="prop-list">
@@ -585,21 +589,21 @@ function setTextStrokeWidth(value: number) {
             </t-popup>
           </div>
 
-          <div v-if="isRect" class="tt-range-block">
-            <div class="tt-range-head">
-              <span class="prop-label with-icon">
-                <SvgIcon name="cornerRadius" :size="15" />
-                {{ t('annotate.cornerRadius') }}
-              </span>
-              <strong>{{ editor.shapeCornerRadius }}</strong>
-            </div>
-            <t-slider
-              :model-value="editor.shapeCornerRadius"
-              :min="0"
-              :max="80"
-              @change="(v: number) => setShapeCornerRadius(v)"
-            />
-          </div>
+          <MarkRailSlider
+            v-if="isRect"
+            :model-value="editor.shapeCornerRadius"
+            :min="CORNER_RADIUS_MIN"
+            :max="CORNER_RADIUS_MAX"
+            :mark-step="CORNER_RADIUS_MARK_STEP"
+            :snap-threshold="CORNER_RADIUS_SNAP"
+            :aria-label="t('annotate.cornerRadius')"
+            @change="setShapeCornerRadius"
+          >
+            <template #label>
+              <SvgIcon name="cornerRadius" :size="15" />
+              {{ t('annotate.cornerRadius') }}
+            </template>
+          </MarkRailSlider>
         </div>
       </div>
 
@@ -863,9 +867,20 @@ function setTextStrokeWidth(value: number) {
 }
 .text-toolbar {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  gap: 8px;
+}
+.text-toolbar-row {
+  display: flex;
   align-items: center;
-  gap: 6px 8px;
+  gap: 8px;
+  min-width: 0;
+}
+.text-toolbar-row.font-row {
+  gap: 6px;
+}
+.text-toolbar-row.style-row {
+  justify-content: space-between;
 }
 .prop-list {
   display: flex;
@@ -960,17 +975,14 @@ function setTextStrokeWidth(value: number) {
   align-items: center;
   gap: 4px;
   min-width: 0;
-}
-.tool-sep {
-  width: 1px;
-  height: 22px;
-  background: var(--td-component-border);
   flex: 0 0 auto;
 }
 .font-select {
-  width: 108px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .size-select {
+  flex: 0 0 84px;
   width: 84px;
 }
 .tool-btn {
