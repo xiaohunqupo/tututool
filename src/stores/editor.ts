@@ -5,6 +5,11 @@ import type { AnnotateLayout, AnnotateSticker, EditorTool, StickerShape } from '
 export const useEditorStore = defineStore('editor', () => {
   const activeTool = ref<EditorTool>(null)
   const annotateLayout = ref<AnnotateLayout>('select')
+  /**
+   * Detail toolbar follows the selected annotation when set.
+   * `null` → fall back to armed layout (or hide when layout is `select`).
+   */
+  const selectedDetailLayout = ref<AnnotateLayout | null>(null)
   const activeFilterPreset = ref('original')
   const activeOptimizePreset = ref('')
   const brushColor = ref('#e34d59')
@@ -43,6 +48,8 @@ export const useEditorStore = defineStore('editor', () => {
 
   function setAnnotateLayout(layout: AnnotateLayout) {
     annotateLayout.value = layout
+    // Arming a tool clears selection-driven details; canvas selection is discarded by the panel.
+    selectedDetailLayout.value = null
     // Leaving stamp mode must clear palette highlight (select tool alone is not enough).
     if (layout !== 'sticker') {
       activeStickerId.value = null
@@ -96,6 +103,7 @@ export const useEditorStore = defineStore('editor', () => {
   return {
     activeTool,
     annotateLayout,
+    selectedDetailLayout,
     activeFilterPreset,
     activeOptimizePreset,
     brushColor,

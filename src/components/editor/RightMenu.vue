@@ -33,7 +33,7 @@ const tools = computed(() =>
 <template>
   <aside class="right">
     <div v-if="editor.activeTool" class="panel">
-      <div class="panel-body">
+      <div class="panel-body" @contextmenu.prevent>
         <AdjustPanel v-if="editor.activeTool === 'adjust'" />
         <AnnotatePanel v-else-if="editor.activeTool === 'annotate'" />
         <MaskPanel v-else-if="editor.activeTool === 'mask'" />

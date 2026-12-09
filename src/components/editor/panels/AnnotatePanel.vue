@@ -113,23 +113,29 @@ const strokeStyleOptions = [
 ]
 
 const layout = computed(() => editor.annotateLayout)
-const isText = computed(() => layout.value === 'text')
-const isRect = computed(() => layout.value === 'rect')
+/** Detail toolbar: selected annotation wins; select+empty → none; else armed tool. */
+const detailLayout = computed<AnnotateLayout | null>(() => {
+  if (editor.selectedDetailLayout) return editor.selectedDetailLayout
+  if (layout.value === 'select') return null
+  return layout.value
+})
+const isText = computed(() => detailLayout.value === 'text')
+const isRect = computed(() => detailLayout.value === 'rect')
 const isShapeToolbar = computed(
   () =>
-    layout.value === 'rect' ||
-    layout.value === 'circle' ||
-    layout.value === 'triangle' ||
-    layout.value === 'star' ||
-    layout.value === 'heart' ||
-    layout.value === 'location' ||
-    layout.value === 'polygon',
+    detailLayout.value === 'rect' ||
+    detailLayout.value === 'circle' ||
+    detailLayout.value === 'triangle' ||
+    detailLayout.value === 'star' ||
+    detailLayout.value === 'heart' ||
+    detailLayout.value === 'location' ||
+    detailLayout.value === 'polygon',
 )
-const isLine = computed(() => layout.value === 'line')
-const isArrow = computed(() => layout.value === 'arrow')
+const isLine = computed(() => detailLayout.value === 'line')
+const isArrow = computed(() => detailLayout.value === 'arrow')
 const isStrokeToolbar = computed(() => isLine.value || isArrow.value)
-const isFree = computed(() => layout.value === 'free')
-const isSticker = computed(() => layout.value === 'sticker')
+const isFree = computed(() => detailLayout.value === 'free')
+const isSticker = computed(() => detailLayout.value === 'sticker')
 const stickerEditing = computed(() => editor.stickerEditing)
 const detailTitle = computed(() => t('annotate.props.detail'))
 
@@ -140,6 +146,7 @@ function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
 }
 
 function pickLayout(next: AnnotateLayout) {
+  api?.clearAnnotateSelection()
   editor.setAnnotateLayout(next)
 }
 
@@ -148,6 +155,7 @@ function pickStickerFile() {
 }
 
 function pickSticker(id: string) {
+  api?.clearAnnotateSelection()
   editor.setActiveSticker(id)
 }
 
@@ -160,6 +168,7 @@ async function onStickerFile(e: Event) {
     const url = URL.createObjectURL(decoded.blob)
     const id = `sticker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
     // Enter follow-mouse stamp mode; click places, Esc/right-click cancels.
+    api?.clearAnnotateSelection()
     editor.addStickerToPalette({ id, name: file.name || id, url })
   } catch {
     MessagePlugin.error(t('annotate.stickerLoadFailed'))

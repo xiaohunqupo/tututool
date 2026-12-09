@@ -4,7 +4,16 @@ import { useEditorStore } from '@/stores/editor'
 const MAX = 40
 
 /** Custom object flags that must survive undo / redo. */
-const HISTORY_PROPS = ['ttMain']
+const HISTORY_PROPS = [
+  'ttMain',
+  'ttAnnotateKind',
+  'ttSticker',
+  'ttStickerRemovedBg',
+  'ttStickerBgColor',
+  'ttStickerShape',
+  'ttStickerCornerRadius',
+  'ttStickerFill',
+]
 
 export function createHistory(
   getCanvas: () => Canvas | null,

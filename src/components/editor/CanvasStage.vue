@@ -995,6 +995,7 @@ watch(
       }"
       @pointerdown.capture="onViewportPointerDown"
       @auxclick.capture="onViewportAuxClick"
+      @contextmenu.prevent
     >
       <div
         class="canvas-host"
