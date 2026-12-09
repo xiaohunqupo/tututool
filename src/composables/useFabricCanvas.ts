@@ -449,6 +449,26 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     editor.setAnnotateLayout('select')
   }
 
+  /**
+   * Clicking an existing annotation while a create tool is armed: switch to
+   * select so the detail panel clearly edits that object (not “next create”).
+   * Keeps Fabric’s pending/current selection.
+   */
+  function yieldCreateToolToSelect() {
+    const canvas = canvasRef.value
+    clearStickerGhost()
+    clearAnnotateHoverHighlight()
+    editor.endStickerEdit()
+    if (draftAnnotateObject && canvas) {
+      canvas.remove(draftAnnotateObject)
+      draftAnnotateObject = null
+    }
+    if (canvas) canvas.isDrawingMode = false
+    editor.setAnnotateLayout('select')
+    // Selection may finalize after this handler; sync once the stack clears.
+    queueMicrotask(() => syncSelectionDetail())
+  }
+
   function onAnnotateCreateContextMenu(e: Event) {
     if (editor.activeTool !== 'annotate') return
     if (editor.annotateLayout === 'select') return
@@ -2189,9 +2209,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.on('path:created', (opt) => {
       const path = (opt as { path?: FabricObject }).path
       if (path) tagAnnotateKind(path, 'free')
+      // Create tools leave objects unselected so detail = next-stroke defaults.
+      canvas.discardActiveObject()
       if (!isCropping()) refreshShapeBleed({ allowShrink: false })
       history.push()
       workspace.markDirty()
+      canvas.requestRenderAll()
     })
     canvas.on('object:added', (opt) => {
       const obj = opt.target
@@ -4291,21 +4314,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
     tagAnnotateKind(text, 'text')
     canvas.add(text)
-    canvas.setActiveObject(text)
+    canvas.discardActiveObject()
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
     workspace.markDirty()
-    // Click-to-place: enter edit after this mouse gesture finishes so the same
-    // click does not immediately dismiss the textbox caret.
-    if (at) {
-      window.setTimeout(() => {
-        if (canvas.getActiveObject() !== text) return
-        text.enterEditing()
-        text.selectAll()
-        canvas.requestRenderAll()
-      }, 0)
-    }
   }
 
   function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
@@ -4347,7 +4360,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
     tagAnnotateKind(shape, kind)
     canvas.add(shape)
-    canvas.setActiveObject(shape)
+    canvas.discardActiveObject()
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
@@ -4434,7 +4447,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
     tagAnnotateKind(obj, kind)
     canvas.add(obj)
-    canvas.setActiveObject(obj)
+    canvas.discardActiveObject()
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
@@ -4737,7 +4750,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     img.ttSticker = true
     applyStickerAppearance(img)
     canvas.add(img)
-    canvas.setActiveObject(img)
+    canvas.discardActiveObject()
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
@@ -5206,8 +5219,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             return
           }
           if ((opt.e as MouseEvent).button !== 0) return
-          // Hit existing annotation: yield so select / transform can run (E.4 / E.5).
-          if (pointerOnAnnotation(canvas, opt.e, opt.target)) return
+          // Hit existing annotation → switch to select (detail = this object).
+          if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
+            yieldCreateToolToSelect()
+            return
+          }
           const active = editor.stickerPalette.find((s) => s.id === editor.activeStickerId)
           if (!active) return
           const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
@@ -5239,6 +5255,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           if (!pointerOnAnnotation(canvas, opt.e, target)) return
           clearAnnotateHoverHighlight()
           canvas.isDrawingMode = false
+          yieldCreateToolToSelect()
         })
         canvas.on('mouse:move', (opt) => {
           const drawing = Boolean(
@@ -5268,6 +5285,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           }
           if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
             clearAnnotateHoverHighlight()
+            yieldCreateToolToSelect()
             return
           }
           clearAnnotateHoverHighlight()
@@ -5310,7 +5328,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             return
           }
           drawn.set({ selectable: true, evented: true })
-          canvas.setActiveObject(drawn)
+          canvas.discardActiveObject()
           refreshShapeBleed({ allowShrink: false })
           canvas.requestRenderAll()
           history.push()
@@ -5487,6 +5505,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         }
         if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
           clearAnnotateHoverHighlight()
+          yieldCreateToolToSelect()
           return
         }
         clearAnnotateHoverHighlight()
@@ -5525,19 +5544,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         }
         drawn.set({ selectable: true, evented: true })
         drawn.setCoords()
-        canvas.setActiveObject(drawn)
+        // Leave unselected: create-tool detail = next defaults; click to select.
+        canvas.discardActiveObject()
         refreshShapeBleed({ allowShrink: true })
         canvas.requestRenderAll()
         history.push()
         workspace.markDirty()
-        if (drawn instanceof Textbox) {
-          window.setTimeout(() => {
-            if (canvas.getActiveObject() !== drawn) return
-            drawn.enterEditing()
-            drawn.selectAll()
-            canvas.requestRenderAll()
-          }, 0)
-        }
       })
     },
   )
