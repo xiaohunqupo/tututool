@@ -8,6 +8,7 @@ import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
+import { normalizeColor } from '@/utils/colorFormat'
 
 /** Shared width rail: marks every 5; snap ±1 (tone/filter use ±2 on step 10). */
 const WIDTH_MARK_STEP = 5
@@ -151,13 +152,15 @@ function setShapeStrokeWidth(value: number) {
 }
 
 function setShapeFill(value: string) {
-  editor.shapeFill = value
-  applyShape({ fill: value })
+  const next = value ? normalizeColor(value) : ''
+  editor.shapeFill = next
+  applyShape({ fill: next })
 }
 
 function setShapeStroke(value: string) {
-  editor.shapeStroke = value
-  applyShape({ stroke: value })
+  const next = value ? normalizeColor(value) : ''
+  editor.shapeStroke = next
+  applyShape({ stroke: next })
 }
 
 function setShapeCornerRadius(value: number) {
@@ -186,8 +189,9 @@ function setBrushWidth(value: number) {
 }
 
 function setBrushColor(value: string) {
-  editor.brushColor = value
-  applyShape({ stroke: value })
+  const next = normalizeColor(value)
+  editor.brushColor = next
+  applyShape({ stroke: next })
 }
 
 function setFontFamily(value: string) {
@@ -226,19 +230,22 @@ function setLineHeight(value: number) {
 }
 
 function setTextColor(value: string) {
-  editor.textColor = value
-  applyText({ fill: value })
+  const next = normalizeColor(value)
+  editor.textColor = next
+  applyText({ fill: next })
 }
 
 function setTextBackground(value: string) {
-  editor.textBackground = value
-  applyText({ textBackgroundColor: value || undefined })
+  const next = value ? normalizeColor(value) : ''
+  editor.textBackground = next
+  applyText({ textBackgroundColor: next || undefined })
 }
 
 function setTextStroke(value: string) {
-  editor.textStroke = value
+  const next = normalizeColor(value)
+  editor.textStroke = next
   if (editor.textStrokeWidth <= 0) editor.textStrokeWidth = 1
-  applyText({ stroke: value, strokeWidth: editor.textStrokeWidth })
+  applyText({ stroke: next, strokeWidth: editor.textStrokeWidth })
 }
 
 function setTextStrokeWidth(value: number) {
@@ -279,13 +286,7 @@ function setTextStrokeWidth(value: number) {
       </div>
 
       <div v-if="isText" class="annotate-group">
-        <div class="annotate-group-label">
-          {{ t('annotate.props.text') }}
-          <t-button size="small" variant="outline" class="add-btn" @click="api?.addText()">
-            {{ t('annotate.addText') }}
-          </t-button>
-        </div>
-        <p class="hint">{{ t('annotate.placeText') }}</p>
+        <div class="annotate-group-label">{{ t('annotate.props.text') }}</div>
 
         <div class="text-toolbar" role="toolbar" :aria-label="t('annotate.props.text')">
           <div class="text-toolbar-row font-row">
@@ -380,22 +381,24 @@ function setTextStrokeWidth(value: number) {
               <SvgIcon name="textColor" :size="15" />
               {{ t('annotate.textColor') }}
             </span>
-            <t-popup trigger="click" placement="bottom">
-              <button type="button" class="color-trigger" :title="t('annotate.textColor')">
-                <i class="color-swatch" :style="{ '--swatch-color': editor.textColor }" />
-                <span class="color-value">{{ editor.textColor }}</span>
-              </button>
-              <template #content>
-                <t-color-picker-panel
-                  :model-value="editor.textColor"
-                  format="CSS"
-                  enable-alpha
-                  :color-modes="['monochrome']"
-                  :recent-colors="null"
-                  @change="(v: string) => setTextColor(v)"
-                />
-              </template>
-            </t-popup>
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.textColor')">
+                  <i class="color-swatch" :style="{ '--swatch-color': editor.textColor }" />
+                  <span class="color-value">{{ editor.textColor }}</span>
+                </button>
+                <template #content>
+                  <t-color-picker-panel
+                    :model-value="editor.textColor"
+                    format="HEX"
+                    enable-alpha
+                    :color-modes="['monochrome']"
+                    :recent-colors="null"
+                    @change="(v: string) => setTextColor(v)"
+                  />
+                </template>
+              </t-popup>
+            </div>
           </div>
 
           <div class="prop-row">
@@ -403,31 +406,37 @@ function setTextStrokeWidth(value: number) {
               <SvgIcon name="textFill" :size="15" />
               {{ t('annotate.textFill') }}
             </span>
-            <t-popup trigger="click" placement="bottom">
-              <button type="button" class="color-trigger" :title="t('annotate.textFill')">
-                <i
-                  class="color-swatch"
-                  :class="{ 'is-empty': !editor.textBackground }"
-                  :style="{ '--swatch-color': editor.textBackground || 'transparent' }"
-                />
-                <span class="color-value">{{ editor.textBackground || t('annotate.clearFill') }}</span>
-              </button>
-              <template #content>
-                <div class="color-panel">
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.textFill')">
+                  <i
+                    class="color-swatch"
+                    :class="{ 'is-empty': !editor.textBackground }"
+                    :style="{ '--swatch-color': editor.textBackground || 'transparent' }"
+                  />
+                  <span class="color-value">{{ editor.textBackground }}</span>
+                </button>
+                <template #content>
                   <t-color-picker-panel
                     :model-value="editor.textBackground || '#000000'"
-                    format="CSS"
+                    format="HEX"
                     enable-alpha
                     :color-modes="['monochrome']"
                     :recent-colors="null"
                     @change="(v: string) => setTextBackground(v)"
                   />
-                  <t-button size="small" variant="outline" block @click="setTextBackground('')">
-                    {{ t('annotate.clearFill') }}
-                  </t-button>
-                </div>
-              </template>
-            </t-popup>
+                </template>
+              </t-popup>
+              <button
+                type="button"
+                class="tool-btn color-clear"
+                :disabled="!editor.textBackground"
+                :title="t('annotate.clearFill')"
+                @click="setTextBackground('')"
+              >
+                <SvgIcon name="cancel" :size="16" />
+              </button>
+            </div>
           </div>
 
           <div class="prop-row">
@@ -435,40 +444,42 @@ function setTextStrokeWidth(value: number) {
               <SvgIcon name="textStroke" :size="15" />
               {{ t('annotate.textStroke') }}
             </span>
-            <t-popup trigger="click" placement="bottom">
-              <button type="button" class="color-trigger" :title="t('annotate.textStroke')">
-                <i
-                  class="color-swatch"
-                  :class="{ 'is-empty': editor.textStrokeWidth <= 0 }"
-                  :style="{
-                    '--swatch-color': editor.textStrokeWidth > 0 ? editor.textStroke : 'transparent',
-                  }"
-                />
-                <span class="color-value">
-                  {{ editor.textStrokeWidth > 0 ? editor.textStroke : t('annotate.clearStroke') }}
-                </span>
-              </button>
-              <template #content>
-                <div class="color-panel">
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.textStroke')">
+                  <i
+                    class="color-swatch"
+                    :class="{ 'is-empty': editor.textStrokeWidth <= 0 }"
+                    :style="{
+                      '--swatch-color':
+                        editor.textStrokeWidth > 0 ? editor.textStroke : 'transparent',
+                    }"
+                  />
+                  <span class="color-value">
+                    {{ editor.textStrokeWidth > 0 ? editor.textStroke : '' }}
+                  </span>
+                </button>
+                <template #content>
                   <t-color-picker-panel
                     :model-value="editor.textStroke"
-                    format="CSS"
+                    format="HEX"
                     enable-alpha
                     :color-modes="['monochrome']"
                     :recent-colors="null"
                     @change="(v: string) => setTextStroke(v)"
                   />
-                  <t-button
-                    size="small"
-                    variant="outline"
-                    block
-                    @click="setTextStrokeWidth(0)"
-                  >
-                    {{ t('annotate.clearStroke') }}
-                  </t-button>
-                </div>
-              </template>
-            </t-popup>
+                </template>
+              </t-popup>
+              <button
+                type="button"
+                class="tool-btn color-clear"
+                :disabled="editor.textStrokeWidth <= 0"
+                :title="t('annotate.clearStroke')"
+                @click="setTextStrokeWidth(0)"
+              >
+                <SvgIcon name="cancel" :size="16" />
+              </button>
+            </div>
           </div>
 
           <MarkRailSlider
@@ -548,22 +559,37 @@ function setTextStrokeWidth(value: number) {
               <SvgIcon name="fill" :size="15" />
               {{ t('annotate.fill') }}
             </span>
-            <t-popup trigger="click" placement="bottom">
-              <button type="button" class="color-trigger" :title="t('annotate.fill')">
-                <i class="color-swatch" :style="{ '--swatch-color': editor.shapeFill }" />
-                <span class="color-value">{{ editor.shapeFill }}</span>
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.fill')">
+                  <i
+                    class="color-swatch"
+                    :class="{ 'is-empty': !editor.shapeFill }"
+                    :style="{ '--swatch-color': editor.shapeFill || 'transparent' }"
+                  />
+                  <span class="color-value">{{ editor.shapeFill }}</span>
+                </button>
+                <template #content>
+                  <t-color-picker-panel
+                    :model-value="editor.shapeFill || '#000000'"
+                    format="HEX"
+                    enable-alpha
+                    :color-modes="['monochrome']"
+                    :recent-colors="null"
+                    @change="(v: string) => setShapeFill(v)"
+                  />
+                </template>
+              </t-popup>
+              <button
+                type="button"
+                class="tool-btn color-clear"
+                :disabled="!editor.shapeFill"
+                :title="t('annotate.clearShapeFill')"
+                @click="setShapeFill('')"
+              >
+                <SvgIcon name="cancel" :size="16" />
               </button>
-              <template #content>
-                <t-color-picker-panel
-                  :model-value="editor.shapeFill"
-                  format="CSS"
-                  enable-alpha
-                  :color-modes="['monochrome']"
-                  :recent-colors="null"
-                  @change="(v: string) => setShapeFill(v)"
-                />
-              </template>
-            </t-popup>
+            </div>
           </div>
 
           <div class="prop-row">
@@ -571,22 +597,37 @@ function setTextStrokeWidth(value: number) {
               <SvgIcon name="stroke" :size="15" />
               {{ t('annotate.stroke') }}
             </span>
-            <t-popup trigger="click" placement="bottom">
-              <button type="button" class="color-trigger" :title="t('annotate.stroke')">
-                <i class="color-swatch" :style="{ '--swatch-color': editor.shapeStroke }" />
-                <span class="color-value">{{ editor.shapeStroke }}</span>
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.stroke')">
+                  <i
+                    class="color-swatch"
+                    :class="{ 'is-empty': !editor.shapeStroke }"
+                    :style="{ '--swatch-color': editor.shapeStroke || 'transparent' }"
+                  />
+                  <span class="color-value">{{ editor.shapeStroke }}</span>
+                </button>
+                <template #content>
+                  <t-color-picker-panel
+                    :model-value="editor.shapeStroke || '#000000'"
+                    format="HEX"
+                    enable-alpha
+                    :color-modes="['monochrome']"
+                    :recent-colors="null"
+                    @change="(v: string) => setShapeStroke(v)"
+                  />
+                </template>
+              </t-popup>
+              <button
+                type="button"
+                class="tool-btn color-clear"
+                :disabled="!editor.shapeStroke"
+                :title="t('annotate.clearStroke')"
+                @click="setShapeStroke('')"
+              >
+                <SvgIcon name="cancel" :size="16" />
               </button>
-              <template #content>
-                <t-color-picker-panel
-                  :model-value="editor.shapeStroke"
-                  format="CSS"
-                  enable-alpha
-                  :color-modes="['monochrome']"
-                  :recent-colors="null"
-                  @change="(v: string) => setShapeStroke(v)"
-                />
-              </template>
-            </t-popup>
+            </div>
           </div>
 
           <MarkRailSlider
@@ -618,44 +659,74 @@ function setTextStrokeWidth(value: number) {
               <SvgIcon name="fill" :size="15" />
               {{ t('annotate.fill') }}
             </span>
-            <t-popup trigger="click" placement="bottom">
-              <button type="button" class="color-trigger" :title="t('annotate.fill')">
-                <i class="color-swatch" :style="{ '--swatch-color': editor.shapeFill }" />
-                <span class="color-value">{{ editor.shapeFill }}</span>
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.fill')">
+                  <i
+                    class="color-swatch"
+                    :class="{ 'is-empty': !editor.shapeFill }"
+                    :style="{ '--swatch-color': editor.shapeFill || 'transparent' }"
+                  />
+                  <span class="color-value">{{ editor.shapeFill }}</span>
+                </button>
+                <template #content>
+                  <t-color-picker-panel
+                    :model-value="editor.shapeFill || '#000000'"
+                    format="HEX"
+                    enable-alpha
+                    :color-modes="['monochrome']"
+                    :recent-colors="null"
+                    @change="(v: string) => setShapeFill(v)"
+                  />
+                </template>
+              </t-popup>
+              <button
+                type="button"
+                class="tool-btn color-clear"
+                :disabled="!editor.shapeFill"
+                :title="t('annotate.clearShapeFill')"
+                @click="setShapeFill('')"
+              >
+                <SvgIcon name="cancel" :size="16" />
               </button>
-              <template #content>
-                <t-color-picker-panel
-                  :model-value="editor.shapeFill"
-                  format="CSS"
-                  enable-alpha
-                  :color-modes="['monochrome']"
-                  :recent-colors="null"
-                  @change="(v: string) => setShapeFill(v)"
-                />
-              </template>
-            </t-popup>
+            </div>
           </div>
           <div class="prop-row">
             <span class="prop-label with-icon">
               <SvgIcon name="stroke" :size="15" />
               {{ t('annotate.stroke') }}
             </span>
-            <t-popup trigger="click" placement="bottom">
-              <button type="button" class="color-trigger" :title="t('annotate.stroke')">
-                <i class="color-swatch" :style="{ '--swatch-color': editor.shapeStroke }" />
-                <span class="color-value">{{ editor.shapeStroke }}</span>
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.stroke')">
+                  <i
+                    class="color-swatch"
+                    :class="{ 'is-empty': !editor.shapeStroke }"
+                    :style="{ '--swatch-color': editor.shapeStroke || 'transparent' }"
+                  />
+                  <span class="color-value">{{ editor.shapeStroke }}</span>
+                </button>
+                <template #content>
+                  <t-color-picker-panel
+                    :model-value="editor.shapeStroke || '#000000'"
+                    format="HEX"
+                    enable-alpha
+                    :color-modes="['monochrome']"
+                    :recent-colors="null"
+                    @change="(v: string) => setShapeStroke(v)"
+                  />
+                </template>
+              </t-popup>
+              <button
+                type="button"
+                class="tool-btn color-clear"
+                :disabled="!editor.shapeStroke"
+                :title="t('annotate.clearStroke')"
+                @click="setShapeStroke('')"
+              >
+                <SvgIcon name="cancel" :size="16" />
               </button>
-              <template #content>
-                <t-color-picker-panel
-                  :model-value="editor.shapeStroke"
-                  format="CSS"
-                  enable-alpha
-                  :color-modes="['monochrome']"
-                  :recent-colors="null"
-                  @change="(v: string) => setShapeStroke(v)"
-                />
-              </template>
-            </t-popup>
+            </div>
           </div>
           <MarkRailSlider
             :model-value="editor.shapeStrokeWidth"
@@ -750,7 +821,7 @@ function setTextStrokeWidth(value: number) {
               <template #content>
                 <t-color-picker-panel
                   :model-value="editor.brushColor"
-                  format="CSS"
+                  format="HEX"
                   enable-alpha
                   :color-modes="['monochrome']"
                   :recent-colors="null"
@@ -766,11 +837,12 @@ function setTextStrokeWidth(value: number) {
         <div class="annotate-group-label">{{ t('annotate.layout.free') }}</div>
         <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
         <t-color-picker
-          v-model="editor.brushColor"
-          format="CSS"
+          :model-value="editor.brushColor"
+          format="HEX"
           enable-alpha
           :color-modes="['monochrome']"
           :swatch-colors="['#e34d59', '#ed7b2f', '#00a870', '#0052d9', '#ffffff', '#000000']"
+          @change="(v: string) => setBrushColor(v)"
         />
         <MarkRailSlider
           :model-value="editor.brushWidth"
@@ -792,10 +864,11 @@ function setTextStrokeWidth(value: number) {
         <div class="annotate-group-label">{{ t('annotate.props.icon') }}</div>
         <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
         <t-color-picker
-          v-model="editor.shapeFill"
-          format="CSS"
+          :model-value="editor.shapeFill"
+          format="HEX"
           enable-alpha
           :color-modes="['monochrome']"
+          @change="(v: string) => setShapeFill(v)"
         />
         <p class="hint">{{ t('annotate.iconHint') }}</p>
       </div>
@@ -906,11 +979,14 @@ function setTextStrokeWidth(value: number) {
   white-space: nowrap;
 }
 .prop-controls {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
   flex: 1;
+}
+.prop-controls > :deep(.t-popup) {
+  flex: 0 0 auto;
 }
 .color-trigger {
   display: inline-flex;
@@ -926,6 +1002,9 @@ function setTextStrokeWidth(value: number) {
   background: var(--td-bg-color-container);
   color: var(--tt-text-secondary);
   cursor: pointer;
+}
+.color-clear {
+  flex: 0 0 auto;
 }
 .color-trigger:hover {
   color: var(--tt-text);
@@ -1003,6 +1082,11 @@ function setTextStrokeWidth(value: number) {
   color: var(--tt-text);
   background: var(--td-bg-color-container-hover);
 }
+.tool-btn:disabled {
+  color: var(--td-text-color-disabled);
+  background: transparent;
+  cursor: not-allowed;
+}
 .tool-btn.active {
   color: var(--tt-brand);
   background: color-mix(in srgb, var(--tt-brand) 12%, transparent);
@@ -1043,13 +1127,6 @@ function setTextStrokeWidth(value: number) {
 .popup-item.active {
   color: var(--tt-brand);
   background: color-mix(in srgb, var(--tt-brand) 12%, transparent);
-}
-.opacity-panel,
-.color-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 180px;
 }
 .hint {
   margin: 0;
