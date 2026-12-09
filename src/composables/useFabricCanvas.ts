@@ -165,10 +165,14 @@ export interface FabricCanvasApi {
    * Does not soft-snap geometry (A.6.3).
    */
   snapCropImageToFrame: () => void
-  /** Place text; omit `at` to center on the canvas (toolbar / add button). */
+  /** Place text; omit `at` to center on the canvas. Prefer click-to-place with `at`. */
   addText: (at?: { x: number; y: number }) => void
   addShape: () => void
-  addIcon: (kind?: 'star' | 'heart' | 'location' | 'arrow' | 'polygon') => Promise<void>
+  /** Place icon/arrow; omit `at` to center. Prefer click-to-place with `at`. */
+  addIcon: (
+    kind?: 'star' | 'heart' | 'location' | 'arrow' | 'polygon',
+    at?: { x: number; y: number },
+  ) => Promise<void>
   styleActiveText: (patch: Record<string, unknown>) => void
   styleActiveShape: (patch: Record<string, unknown>) => void
   applyFilter: (
@@ -2728,10 +2732,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.defaultCursor = 'crosshair'
       canvas.freeDrawingCursor = 'crosshair'
       canvas.hoverCursor = 'move'
-    } else if (editor.activeTool === 'annotate' && editor.annotateLayout === 'text') {
+    } else if (isStampLayout()) {
       clearAnnotateHoverHighlight()
-      // Empty canvas → place text; over existing annotations → move/select.
-      canvas.defaultCursor = 'text'
+      // Empty canvas → stamp; over existing annotations → move/select.
+      canvas.defaultCursor = editor.annotateLayout === 'text' ? 'text' : 'crosshair'
       canvas.hoverCursor = 'move'
     } else {
       clearAnnotateHoverHighlight()
@@ -2753,6 +2757,20 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   function isFreeDrawLayout() {
     return editor.activeTool === 'annotate' && editor.annotateLayout === 'free'
+  }
+
+  /** Text / arrow / icons: click empty canvas to place (no auto-add on layout pick). */
+  function isStampLayout() {
+    if (editor.activeTool !== 'annotate') return false
+    const layout = editor.annotateLayout
+    return (
+      layout === 'text' ||
+      layout === 'arrow' ||
+      layout === 'star' ||
+      layout === 'heart' ||
+      layout === 'location' ||
+      layout === 'polygon'
+    )
   }
 
   /** Draw tools that keep crosshair until the pointer hits an existing annotation. */
@@ -4186,13 +4204,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.markDirty()
   }
 
-  async function addIcon(kind: 'star' | 'heart' | 'location' | 'arrow' | 'polygon' = 'star') {
+  async function addIcon(
+    kind: 'star' | 'heart' | 'location' | 'arrow' | 'polygon' = 'star',
+    at?: { x: number; y: number },
+  ) {
     const canvas = canvasRef.value
     if (!canvas) return
     const common = {
       fill: editor.shapeFill,
-      left: canvas.getWidth() / 2,
-      top: canvas.getHeight() / 2,
+      left: at?.x ?? canvas.getWidth() / 2,
+      top: at?.y ?? canvas.getHeight() / 2,
       originX: 'center' as const,
       originY: 'center' as const,
       scaleX: 1.2,
@@ -4632,15 +4653,26 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         return undefined
       }
 
-      // Text: click empty canvas to place (same stamp idea as shapes/icons).
-      if (layout === 'text') {
-        canvas.defaultCursor = 'text'
+      // Text / arrow / icons: click empty canvas to place (never auto-add on layout pick).
+      if (
+        layout === 'text' ||
+        layout === 'arrow' ||
+        layout === 'star' ||
+        layout === 'heart' ||
+        layout === 'location' ||
+        layout === 'polygon'
+      ) {
+        canvas.defaultCursor = layout === 'text' ? 'text' : 'crosshair'
         canvas.hoverCursor = 'move'
         canvas.on('mouse:down', (opt) => {
           if (pointerOnAnnotation(canvas, opt.e, opt.target)) return
           const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
           canvas.discardActiveObject()
-          addText(p)
+          if (layout === 'text') {
+            addText(p)
+            return
+          }
+          void addIcon(layout, p)
         })
         return
       }

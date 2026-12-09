@@ -15,8 +15,6 @@ const WIDTH_MARK_STEP = 5
 const WIDTH_SNAP = 1
 const STROKE_WIDTH_MIN = 0
 const STROKE_WIDTH_MAX = 40
-const BRUSH_WIDTH_MIN = 1
-const BRUSH_WIDTH_MAX = 40
 /**
  * Annotate corner-radius UI ceiling (Fabric rx/ry). Not geometric —
  * crop round-rect uses half the short edge; here shapes vary, so a fixed cap.
@@ -88,19 +86,13 @@ const strokeStyleOptions = [
 const layout = computed(() => editor.annotateLayout)
 const isText = computed(() => layout.value === 'text')
 const isRect = computed(() => layout.value === 'rect')
-const isCircle = computed(() => layout.value === 'circle')
-const isShapeToolbar = computed(() => isRect.value || isCircle.value)
-const isTriangle = computed(() => layout.value === 'triangle')
+const isShapeToolbar = computed(
+  () => layout.value === 'rect' || layout.value === 'circle' || layout.value === 'triangle',
+)
 const isLine = computed(() => layout.value === 'line')
 const isArrow = computed(() => layout.value === 'arrow')
 const isStrokeToolbar = computed(() => isLine.value || isArrow.value)
 const isFree = computed(() => layout.value === 'free')
-const shapeSectionTitle = computed(() =>
-  isRect.value ? t('annotate.layout.rect') : t('annotate.layout.circle'),
-)
-const strokeSectionTitle = computed(() =>
-  isArrow.value ? t('annotate.layout.arrow') : t('annotate.layout.line'),
-)
 const isIcon = computed(
   () =>
     layout.value === 'star' ||
@@ -108,6 +100,7 @@ const isIcon = computed(
     layout.value === 'location' ||
     layout.value === 'polygon',
 )
+const detailTitle = computed(() => t('annotate.props.detail'))
 
 function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
   if (style === 'dashed') return [Math.max(8, width * 3), Math.max(4, width * 2)]
@@ -116,15 +109,7 @@ function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
 }
 
 function pickLayout(next: AnnotateLayout) {
-  const same = editor.annotateLayout === next
   editor.setAnnotateLayout(next)
-  if (next === 'star' || next === 'heart' || next === 'location' || next === 'polygon') {
-    void api?.addIcon(next)
-  } else if (next === 'arrow') {
-    void api?.addIcon('arrow')
-  } else if (next === 'text' && same) {
-    api?.addText()
-  }
 }
 
 function applyText(patch: Record<string, unknown>) {
@@ -180,7 +165,7 @@ function setBrushStrokeStyle(value: 'solid' | 'dashed' | 'dotted') {
 }
 
 function setBrushWidth(value: number) {
-  const next = Math.max(BRUSH_WIDTH_MIN, Math.min(BRUSH_WIDTH_MAX, Math.round(value)))
+  const next = Math.max(STROKE_WIDTH_MIN, Math.min(STROKE_WIDTH_MAX, Math.round(value)))
   editor.brushWidth = next
   applyShape({
     strokeWidth: next,
@@ -189,7 +174,7 @@ function setBrushWidth(value: number) {
 }
 
 function setBrushColor(value: string) {
-  const next = normalizeColor(value)
+  const next = value ? normalizeColor(value) : ''
   editor.brushColor = next
   applyShape({ stroke: next })
 }
@@ -286,9 +271,10 @@ function setTextStrokeWidth(value: number) {
       </div>
 
       <div v-if="isText" class="annotate-group">
-        <div class="annotate-group-label">{{ t('annotate.props.text') }}</div>
+        <div class="annotate-group-label">{{ detailTitle }}</div>
+        <p class="hint">{{ t('annotate.placeStamp') }}</p>
 
-        <div class="text-toolbar" role="toolbar" :aria-label="t('annotate.props.text')">
+        <div class="text-toolbar" role="toolbar" :aria-label="detailTitle">
           <div class="text-toolbar-row font-row">
             <t-select
               :model-value="editor.textFontFamily"
@@ -500,12 +486,10 @@ function setTextStrokeWidth(value: number) {
       </div>
 
       <div v-else-if="isShapeToolbar" class="annotate-group">
-        <div class="annotate-group-label">
-          {{ shapeSectionTitle }}
-        </div>
+        <div class="annotate-group-label">{{ detailTitle }}</div>
         <p class="hint">{{ t('annotate.drawShape') }}</p>
 
-        <div class="prop-list" role="group" :aria-label="shapeSectionTitle">
+        <div class="prop-list" role="group" :aria-label="detailTitle">
           <div class="prop-row">
             <span class="prop-label with-icon">
               <SvgIcon name="strokeStyle" :size="15" />
@@ -648,12 +632,162 @@ function setTextStrokeWidth(value: number) {
         </div>
       </div>
 
-      <div v-else-if="isTriangle" class="annotate-group">
-        <div class="annotate-group-label">
-          {{ t('annotate.layout.triangle') }}
+      <div v-else-if="isStrokeToolbar" class="annotate-group">
+        <div class="annotate-group-label">{{ detailTitle }}</div>
+        <p class="hint">{{ isArrow ? t('annotate.placeStamp') : t('annotate.drawShape') }}</p>
+
+        <div class="prop-list" role="group" :aria-label="detailTitle">
+          <div class="prop-row">
+            <span class="prop-label with-icon">
+              <SvgIcon name="strokeStyle" :size="15" />
+              {{ t('annotate.strokeStyle') }}
+            </span>
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
+                <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
+                  <span
+                    class="stroke-preview"
+                    :class="`is-${editor.brushStrokeStyle}`"
+                    :style="{ borderColor: editor.brushColor || 'transparent' }"
+                  />
+                </button>
+                <template #content>
+                  <div class="popup-col">
+                    <button
+                      v-for="item in strokeStyleOptions"
+                      :key="item.value"
+                      type="button"
+                      class="popup-item stroke-item"
+                      :class="{ active: editor.brushStrokeStyle === item.value }"
+                      @click="setBrushStrokeStyle(item.value)"
+                    >
+                      <span class="stroke-preview" :class="`is-${item.value}`" />
+                      {{ t(item.labelKey) }}
+                    </button>
+                  </div>
+                </template>
+              </t-popup>
+            </div>
+          </div>
+
+          <MarkRailSlider
+            :model-value="editor.brushWidth"
+            :min="STROKE_WIDTH_MIN"
+            :max="STROKE_WIDTH_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.strokeWidth')"
+            @change="setBrushWidth"
+          >
+            <template #label>
+              <SvgIcon name="strokeWidth" :size="15" />
+              {{ t('annotate.strokeWidth') }}
+            </template>
+          </MarkRailSlider>
+
+          <div class="prop-row">
+            <span class="prop-label with-icon">
+              <SvgIcon name="stroke" :size="15" />
+              {{ t('annotate.stroke') }}
+            </span>
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.stroke')">
+                  <i
+                    class="color-swatch"
+                    :class="{ 'is-empty': !editor.brushColor }"
+                    :style="{ '--swatch-color': editor.brushColor || 'transparent' }"
+                  />
+                  <span class="color-value">{{ editor.brushColor }}</span>
+                </button>
+                <template #content>
+                  <t-color-picker-panel
+                    :model-value="editor.brushColor || '#000000'"
+                    format="HEX"
+                    enable-alpha
+                    :color-modes="['monochrome']"
+                    :recent-colors="null"
+                    @change="(v: string) => setBrushColor(v)"
+                  />
+                </template>
+              </t-popup>
+              <button
+                type="button"
+                class="tool-btn color-clear"
+                :disabled="!editor.brushColor"
+                :title="t('annotate.clearStroke')"
+                @click="setBrushColor('')"
+              >
+                <SvgIcon name="cancel" :size="16" />
+              </button>
+            </div>
+          </div>
         </div>
+      </div>
+
+      <div v-else-if="isFree" class="annotate-group">
+        <div class="annotate-group-label">{{ detailTitle }}</div>
         <p class="hint">{{ t('annotate.drawShape') }}</p>
-        <div class="prop-list">
+        <div class="prop-list" role="group" :aria-label="detailTitle">
+          <MarkRailSlider
+            :model-value="editor.brushWidth"
+            :min="STROKE_WIDTH_MIN"
+            :max="STROKE_WIDTH_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.strokeWidth')"
+            @change="setBrushWidth"
+          >
+            <template #label>
+              <SvgIcon name="strokeWidth" :size="15" />
+              {{ t('annotate.strokeWidth') }}
+            </template>
+          </MarkRailSlider>
+
+          <div class="prop-row">
+            <span class="prop-label with-icon">
+              <SvgIcon name="stroke" :size="15" />
+              {{ t('annotate.stroke') }}
+            </span>
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.stroke')">
+                  <i
+                    class="color-swatch"
+                    :class="{ 'is-empty': !editor.brushColor }"
+                    :style="{ '--swatch-color': editor.brushColor || 'transparent' }"
+                  />
+                  <span class="color-value">{{ editor.brushColor }}</span>
+                </button>
+                <template #content>
+                  <t-color-picker-panel
+                    :model-value="editor.brushColor || '#000000'"
+                    format="HEX"
+                    enable-alpha
+                    :color-modes="['monochrome']"
+                    :recent-colors="null"
+                    @change="(v: string) => setBrushColor(v)"
+                  />
+                </template>
+              </t-popup>
+              <button
+                type="button"
+                class="tool-btn color-clear"
+                :disabled="!editor.brushColor"
+                :title="t('annotate.clearStroke')"
+                @click="setBrushColor('')"
+              >
+                <SvgIcon name="cancel" :size="16" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div v-else-if="isIcon" class="annotate-group">
+        <div class="annotate-group-label">{{ detailTitle }}</div>
+        <p class="hint">{{ t('annotate.placeStamp') }}</p>
+        <div class="prop-list" role="group" :aria-label="detailTitle">
           <div class="prop-row">
             <span class="prop-label with-icon">
               <SvgIcon name="fill" :size="15" />
@@ -691,186 +825,7 @@ function setTextStrokeWidth(value: number) {
               </button>
             </div>
           </div>
-          <div class="prop-row">
-            <span class="prop-label with-icon">
-              <SvgIcon name="stroke" :size="15" />
-              {{ t('annotate.stroke') }}
-            </span>
-            <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.stroke')">
-                  <i
-                    class="color-swatch"
-                    :class="{ 'is-empty': !editor.shapeStroke }"
-                    :style="{ '--swatch-color': editor.shapeStroke || 'transparent' }"
-                  />
-                  <span class="color-value">{{ editor.shapeStroke }}</span>
-                </button>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.shapeStroke || '#000000'"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setShapeStroke(v)"
-                  />
-                </template>
-              </t-popup>
-              <button
-                type="button"
-                class="tool-btn color-clear"
-                :disabled="!editor.shapeStroke"
-                :title="t('annotate.clearStroke')"
-                @click="setShapeStroke('')"
-              >
-                <SvgIcon name="cancel" :size="16" />
-              </button>
-            </div>
-          </div>
-          <MarkRailSlider
-            :model-value="editor.shapeStrokeWidth"
-            :min="STROKE_WIDTH_MIN"
-            :max="STROKE_WIDTH_MAX"
-            :mark-step="WIDTH_MARK_STEP"
-            :snap-threshold="WIDTH_SNAP"
-            :aria-label="t('annotate.strokeWidth')"
-            @change="setShapeStrokeWidth"
-          >
-            <template #label>
-              <SvgIcon name="strokeWidth" :size="15" />
-              {{ t('annotate.strokeWidth') }}
-            </template>
-          </MarkRailSlider>
         </div>
-      </div>
-
-      <div v-else-if="isStrokeToolbar" class="annotate-group">
-        <div class="annotate-group-label">
-          {{ strokeSectionTitle }}
-          <t-button
-            v-if="isArrow"
-            size="small"
-            variant="outline"
-            class="add-btn"
-            @click="api?.addIcon('arrow')"
-          >
-            {{ t('annotate.addArrow') }}
-          </t-button>
-        </div>
-
-        <div class="prop-list" role="group" :aria-label="strokeSectionTitle">
-          <div class="prop-row">
-            <span class="prop-label with-icon">
-              <SvgIcon name="strokeStyle" :size="15" />
-              {{ t('annotate.strokeStyle') }}
-            </span>
-            <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
-                <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
-                  <span
-                    class="stroke-preview"
-                    :class="`is-${editor.brushStrokeStyle}`"
-                    :style="{ borderColor: editor.brushColor }"
-                  />
-                </button>
-                <template #content>
-                  <div class="popup-col">
-                    <button
-                      v-for="item in strokeStyleOptions"
-                      :key="item.value"
-                      type="button"
-                      class="popup-item stroke-item"
-                      :class="{ active: editor.brushStrokeStyle === item.value }"
-                      @click="setBrushStrokeStyle(item.value)"
-                    >
-                      <span class="stroke-preview" :class="`is-${item.value}`" />
-                      {{ t(item.labelKey) }}
-                    </button>
-                  </div>
-                </template>
-              </t-popup>
-            </div>
-          </div>
-
-          <MarkRailSlider
-            :model-value="editor.brushWidth"
-            :min="BRUSH_WIDTH_MIN"
-            :max="BRUSH_WIDTH_MAX"
-            :mark-step="WIDTH_MARK_STEP"
-            :snap-threshold="WIDTH_SNAP"
-            :aria-label="t('annotate.brushWidth')"
-            @change="setBrushWidth"
-          >
-            <template #label>
-              <SvgIcon name="strokeWidth" :size="15" />
-              {{ t('annotate.brushWidth') }}
-            </template>
-          </MarkRailSlider>
-
-          <div class="prop-row">
-            <span class="prop-label with-icon">
-              <SvgIcon name="color" :size="15" />
-              {{ t('annotate.color') }}
-            </span>
-            <t-popup trigger="click" placement="bottom">
-              <button type="button" class="color-trigger" :title="t('annotate.color')">
-                <i class="color-swatch" :style="{ '--swatch-color': editor.brushColor }" />
-                <span class="color-value">{{ editor.brushColor }}</span>
-              </button>
-              <template #content>
-                <t-color-picker-panel
-                  :model-value="editor.brushColor"
-                  format="HEX"
-                  enable-alpha
-                  :color-modes="['monochrome']"
-                  :recent-colors="null"
-                  @change="(v: string) => setBrushColor(v)"
-                />
-              </template>
-            </t-popup>
-          </div>
-        </div>
-      </div>
-
-      <div v-else-if="isFree" class="annotate-group">
-        <div class="annotate-group-label">{{ t('annotate.layout.free') }}</div>
-        <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
-        <t-color-picker
-          :model-value="editor.brushColor"
-          format="HEX"
-          enable-alpha
-          :color-modes="['monochrome']"
-          :swatch-colors="['#e34d59', '#ed7b2f', '#00a870', '#0052d9', '#ffffff', '#000000']"
-          @change="(v: string) => setBrushColor(v)"
-        />
-        <MarkRailSlider
-          :model-value="editor.brushWidth"
-          :min="BRUSH_WIDTH_MIN"
-          :max="BRUSH_WIDTH_MAX"
-          :mark-step="WIDTH_MARK_STEP"
-          :snap-threshold="WIDTH_SNAP"
-          :aria-label="t('annotate.brushWidth')"
-          @change="setBrushWidth"
-        >
-          <template #label>
-            <SvgIcon name="strokeWidth" :size="15" />
-            {{ t('annotate.brushWidth') }}
-          </template>
-        </MarkRailSlider>
-      </div>
-
-      <div v-else-if="isIcon" class="annotate-group">
-        <div class="annotate-group-label">{{ t('annotate.props.icon') }}</div>
-        <div class="tt-submenu-label">{{ t('annotate.color') }}</div>
-        <t-color-picker
-          :model-value="editor.shapeFill"
-          format="HEX"
-          enable-alpha
-          :color-modes="['monochrome']"
-          @change="(v: string) => setShapeFill(v)"
-        />
-        <p class="hint">{{ t('annotate.iconHint') }}</p>
       </div>
     </section>
   </div>
@@ -904,9 +859,6 @@ function setTextStrokeWidth(value: number) {
   gap: var(--td-comp-margin-s);
   font: var(--td-font-body-medium);
   color: var(--td-text-color-secondary);
-}
-.add-btn {
-  margin-left: auto;
 }
 .layout-grid {
   display: grid;
