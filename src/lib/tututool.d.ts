@@ -13,6 +13,7 @@ export type EditorTool =
   | null
 
 export type AnnotateLayout =
+  | 'select'
   | 'text'
   | 'rect'
   | 'circle'
@@ -24,6 +25,7 @@ export type AnnotateLayout =
   | 'heart'
   | 'location'
   | 'polygon'
+  | 'sticker'
 export type ExportFormat =
   | 'image/jpeg'
   | 'image/png'

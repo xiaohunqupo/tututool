@@ -1,10 +1,10 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { AnnotateLayout, EditorTool } from '@/types'
+import type { AnnotateLayout, AnnotateSticker, EditorTool, StickerShape } from '@/types'
 
 export const useEditorStore = defineStore('editor', () => {
   const activeTool = ref<EditorTool>(null)
-  const annotateLayout = ref<AnnotateLayout>('text')
+  const annotateLayout = ref<AnnotateLayout>('select')
   const activeFilterPreset = ref('original')
   const activeOptimizePreset = ref('')
   const brushColor = ref('#e34d59')
@@ -28,11 +28,26 @@ export const useEditorStore = defineStore('editor', () => {
   const textBackground = ref('')
   const textStroke = ref('#e34d59')
   const textStrokeWidth = ref(0)
+  /** Imported sticker images for the annotate 贴图 strip (session). */
+  const stickerPalette = ref<AnnotateSticker[]>([])
+  const activeStickerId = ref<string | null>(null)
+  /** Defaults / tools for sticker appearance (detail toolbar). */
+  const stickerOpacity = ref(100)
+  const stickerFill = ref('')
+  const stickerShape = ref<StickerShape>('rect')
+  const stickerCornerRadius = ref(16)
+  /** Nested sticker edit layer (贴图编辑页). */
+  const stickerEditing = ref(false)
   const canUndo = ref(false)
   const canRedo = ref(false)
 
   function setAnnotateLayout(layout: AnnotateLayout) {
     annotateLayout.value = layout
+    // Leaving stamp mode must clear palette highlight (select tool alone is not enough).
+    if (layout !== 'sticker') {
+      activeStickerId.value = null
+      stickerEditing.value = false
+    }
     if (layout === 'free' || layout === 'line') {
       drawMode.value = layout
     } else if (layout === 'rect' || layout === 'circle' || layout === 'triangle') {
@@ -40,12 +55,42 @@ export const useEditorStore = defineStore('editor', () => {
     }
   }
 
+  function setActiveSticker(id: string | null) {
+    activeStickerId.value = id
+    if (id) annotateLayout.value = 'sticker'
+    else if (annotateLayout.value === 'sticker') annotateLayout.value = 'select'
+  }
+
+  /** Leave sticker stamp mode and return to select. */
+  function cancelStickerMode() {
+    activeStickerId.value = null
+    stickerEditing.value = false
+    annotateLayout.value = 'select'
+  }
+
+  function addStickerToPalette(sticker: AnnotateSticker) {
+    stickerPalette.value = [...stickerPalette.value, sticker]
+    activeStickerId.value = sticker.id
+    annotateLayout.value = 'sticker'
+  }
+
+  function beginStickerEdit() {
+    stickerEditing.value = true
+    annotateLayout.value = 'sticker'
+  }
+
+  function endStickerEdit() {
+    stickerEditing.value = false
+  }
+
   function setTool(tool: EditorTool) {
     if (tool === null) {
       activeTool.value = null
+      stickerEditing.value = false
       return
     }
     activeTool.value = activeTool.value === tool ? null : tool
+    if (activeTool.value !== 'annotate') stickerEditing.value = false
   }
 
   return {
@@ -74,9 +119,21 @@ export const useEditorStore = defineStore('editor', () => {
     textBackground,
     textStroke,
     textStrokeWidth,
+    stickerPalette,
+    activeStickerId,
+    stickerOpacity,
+    stickerFill,
+    stickerShape,
+    stickerCornerRadius,
+    stickerEditing,
     canUndo,
     canRedo,
     setAnnotateLayout,
+    setActiveSticker,
+    cancelStickerMode,
+    addStickerToPalette,
+    beginStickerEdit,
+    endStickerEdit,
     setTool,
   }
 })

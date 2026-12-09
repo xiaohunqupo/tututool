@@ -1,20 +1,30 @@
 <script setup lang="ts">
-import { computed, inject } from 'vue'
+import { computed, inject, ref } from 'vue'
+import { MessagePlugin } from 'tdesign-vue-next'
 import { useEditorStore } from '@/stores/editor'
 import { useI18n } from '@/composables/useI18n'
 import { fabricApiKey } from '@/composables/canvasContext'
-import type { AnnotateLayout } from '@/types'
+import { decodeToDisplayBlob, OPEN_ACCEPT } from '@/composables/useImageIO'
+import type { AnnotateLayout, StickerShape } from '@/types'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
 import { normalizeColor } from '@/utils/colorFormat'
 
+const STICKER_OPACITY_MIN = 0
+const STICKER_OPACITY_MAX = 100
+const STICKER_RADIUS_MIN = 0
+const STICKER_RADIUS_MAX = 80
+
 /** Shared width rail: marks every 5; snap ±1 (tone/filter use ±2 on step 10). */
 const WIDTH_MARK_STEP = 5
 const WIDTH_SNAP = 1
 const STROKE_WIDTH_MIN = 0
 const STROKE_WIDTH_MAX = 40
+/** Free brush width — never 0 (would paint nothing). */
+const BRUSH_WIDTH_MIN = 1
+const BRUSH_WIDTH_MAX = STROKE_WIDTH_MAX
 /**
  * Annotate corner-radius UI ceiling (Fabric rx/ry). Not geometric —
  * crop round-rect uses half the short edge; here shapes vary, so a fixed cap.
@@ -34,18 +44,37 @@ type LayoutItem = {
   labelKey: MessageKey
 }
 
-const layouts: LayoutItem[] = [
+const selectLayouts: LayoutItem[] = [
+  { key: 'select', icon: 'select', labelKey: 'annotate.layout.select' },
+]
+
+const brushLayouts: LayoutItem[] = [
+  { key: 'free', icon: 'freeDraw', labelKey: 'annotate.layout.free' },
+]
+
+const shapeLayouts: LayoutItem[] = [
   { key: 'text', icon: 'text', labelKey: 'annotate.layout.text' },
   { key: 'rect', icon: 'rect', labelKey: 'annotate.layout.rect' },
   { key: 'circle', icon: 'circle', labelKey: 'annotate.layout.circle' },
   { key: 'triangle', icon: 'triangle', labelKey: 'annotate.layout.triangle' },
   { key: 'line', icon: 'line', labelKey: 'annotate.layout.line' },
-  { key: 'free', icon: 'freeDraw', labelKey: 'annotate.layout.free' },
   { key: 'arrow', icon: 'arrow', labelKey: 'annotate.layout.arrow' },
   { key: 'star', icon: 'star', labelKey: 'annotate.layout.star' },
   { key: 'heart', icon: 'heart', labelKey: 'annotate.layout.heart' },
   { key: 'location', icon: 'location', labelKey: 'annotate.layout.location' },
   { key: 'polygon', icon: 'icon', labelKey: 'annotate.layout.polygon' },
+]
+
+const stickerInput = ref<HTMLInputElement | null>(null)
+
+const stickerShapeOptions: {
+  value: StickerShape
+  icon: ToolSvgName
+  labelKey: MessageKey
+}[] = [
+  { value: 'rect', icon: 'rect', labelKey: 'annotate.stickerShape.rect' },
+  { value: 'roundRect', icon: 'roundRect', labelKey: 'annotate.stickerShape.roundRect' },
+  { value: 'circle', icon: 'circle', labelKey: 'annotate.stickerShape.circle' },
 ]
 
 const fontOptions = [
@@ -87,19 +116,21 @@ const layout = computed(() => editor.annotateLayout)
 const isText = computed(() => layout.value === 'text')
 const isRect = computed(() => layout.value === 'rect')
 const isShapeToolbar = computed(
-  () => layout.value === 'rect' || layout.value === 'circle' || layout.value === 'triangle',
-)
-const isLine = computed(() => layout.value === 'line')
-const isArrow = computed(() => layout.value === 'arrow')
-const isStrokeToolbar = computed(() => isLine.value || isArrow.value)
-const isFree = computed(() => layout.value === 'free')
-const isIcon = computed(
   () =>
+    layout.value === 'rect' ||
+    layout.value === 'circle' ||
+    layout.value === 'triangle' ||
     layout.value === 'star' ||
     layout.value === 'heart' ||
     layout.value === 'location' ||
     layout.value === 'polygon',
 )
+const isLine = computed(() => layout.value === 'line')
+const isArrow = computed(() => layout.value === 'arrow')
+const isStrokeToolbar = computed(() => isLine.value || isArrow.value)
+const isFree = computed(() => layout.value === 'free')
+const isSticker = computed(() => layout.value === 'sticker')
+const stickerEditing = computed(() => editor.stickerEditing)
 const detailTitle = computed(() => t('annotate.props.detail'))
 
 function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
@@ -110,6 +141,75 @@ function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
 
 function pickLayout(next: AnnotateLayout) {
   editor.setAnnotateLayout(next)
+}
+
+function pickStickerFile() {
+  stickerInput.value?.click()
+}
+
+function pickSticker(id: string) {
+  editor.setActiveSticker(id)
+}
+
+async function onStickerFile(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    const decoded = await decodeToDisplayBlob(file)
+    const url = URL.createObjectURL(decoded.blob)
+    const id = `sticker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    // Enter follow-mouse stamp mode; click places, Esc/right-click cancels.
+    editor.addStickerToPalette({ id, name: file.name || id, url })
+  } catch {
+    MessagePlugin.error(t('annotate.stickerLoadFailed'))
+  } finally {
+    input.value = ''
+  }
+}
+
+function applyStickerDetail() {
+  api?.styleActiveSticker()
+}
+
+function setStickerOpacity(value: number) {
+  editor.stickerOpacity = Math.max(
+    STICKER_OPACITY_MIN,
+    Math.min(STICKER_OPACITY_MAX, Math.round(value)),
+  )
+  applyStickerDetail()
+}
+
+function setStickerFill(value: string) {
+  editor.stickerFill = value ? normalizeColor(value) : ''
+  applyStickerDetail()
+}
+
+function setStickerShape(value: StickerShape) {
+  editor.stickerShape = value
+  applyStickerDetail()
+}
+
+function setStickerCornerRadius(value: number) {
+  editor.stickerCornerRadius = Math.max(
+    STICKER_RADIUS_MIN,
+    Math.min(STICKER_RADIUS_MAX, Math.round(value)),
+  )
+  applyStickerDetail()
+}
+
+function removeStickerBackground() {
+  if (!api?.removeActiveStickerBackground()) {
+    MessagePlugin.info(t('annotate.stickerNeedSelect'))
+  }
+}
+
+function openStickerEdit() {
+  editor.beginStickerEdit()
+}
+
+function closeStickerEdit() {
+  editor.endStickerEdit()
 }
 
 function applyText(patch: Record<string, unknown>) {
@@ -165,7 +265,8 @@ function setBrushStrokeStyle(value: 'solid' | 'dashed' | 'dotted') {
 }
 
 function setBrushWidth(value: number) {
-  const next = Math.max(STROKE_WIDTH_MIN, Math.min(STROKE_WIDTH_MAX, Math.round(value)))
+  const min = isFree.value ? BRUSH_WIDTH_MIN : STROKE_WIDTH_MIN
+  const next = Math.max(min, Math.min(BRUSH_WIDTH_MAX, Math.round(value)))
   editor.brushWidth = next
   applyShape({
     strokeWidth: next,
@@ -174,7 +275,12 @@ function setBrushWidth(value: number) {
 }
 
 function setBrushColor(value: string) {
-  const next = value ? normalizeColor(value) : ''
+  // Free brush always needs a paint color; line/arrow may clear stroke.
+  const next = isFree.value
+    ? normalizeColor(value || editor.brushColor || '#e34d59')
+    : value
+      ? normalizeColor(value)
+      : ''
   editor.brushColor = next
   applyShape({ stroke: next })
 }
@@ -246,17 +352,129 @@ function setTextStrokeWidth(value: number) {
 
 <template>
   <div class="tt-submenu annotate">
-    <section class="tt-submenu-section annotate-section">
+    <!-- Nested sticker edit layer -->
+    <section v-if="stickerEditing" class="tt-submenu-section annotate-section">
+      <div class="section-title sticker-edit-title">
+        <SvgIcon name="sticker" :size="18" />
+        {{ t('annotate.stickerEditTitle') }}
+        <t-button size="small" variant="outline" class="sticker-edit-done" @click="closeStickerEdit">
+          {{ t('annotate.stickerEditDone') }}
+        </t-button>
+      </div>
+      <p class="sticker-edit-hint">{{ t('annotate.stickerEditHint') }}</p>
+      <div class="annotate-group">
+        <div class="annotate-group-label">{{ detailTitle }}</div>
+        <div class="prop-list" role="group" :aria-label="detailTitle">
+          <MarkRailSlider
+            :model-value="editor.stickerOpacity"
+            :min="STICKER_OPACITY_MIN"
+            :max="STICKER_OPACITY_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.stickerOpacity')"
+            @change="setStickerOpacity"
+          >
+            <template #label>
+              <SvgIcon name="opacity" :size="15" />
+              {{ t('annotate.stickerOpacity') }}
+            </template>
+          </MarkRailSlider>
+
+          <div class="prop-row">
+            <span class="prop-label with-icon">
+              <SvgIcon name="fill" :size="15" />
+              {{ t('annotate.stickerFill') }}
+            </span>
+            <div class="prop-controls">
+              <t-popup trigger="click" placement="bottom">
+                <button type="button" class="color-trigger" :title="t('annotate.stickerFill')">
+                  <i
+                    class="color-swatch"
+                    :class="{ 'is-empty': !editor.stickerFill }"
+                    :style="{ '--swatch-color': editor.stickerFill || 'transparent' }"
+                  />
+                  <span class="color-value">{{ editor.stickerFill }}</span>
+                </button>
+                <template #content>
+                  <t-color-picker-panel
+                    :model-value="editor.stickerFill || '#e34d59'"
+                    format="HEX"
+                    enable-alpha
+                    :color-modes="['monochrome']"
+                    :recent-colors="null"
+                    @change="(v: string) => setStickerFill(v)"
+                  />
+                </template>
+              </t-popup>
+              <button
+                type="button"
+                class="tool-btn color-clear"
+                :disabled="!editor.stickerFill"
+                :title="t('annotate.clearStickerFill')"
+                @click="setStickerFill('')"
+              >
+                <SvgIcon name="cancel" :size="16" />
+              </button>
+            </div>
+          </div>
+
+          <div class="prop-row">
+            <span class="prop-label with-icon">
+              <SvgIcon name="shape" :size="15" />
+              {{ t('annotate.stickerShape') }}
+            </span>
+            <div class="prop-controls sticker-shape-group" role="group">
+              <button
+                v-for="item in stickerShapeOptions"
+                :key="item.value"
+                type="button"
+                class="tool-btn"
+                :class="{ active: editor.stickerShape === item.value }"
+                :title="t(item.labelKey)"
+                @click="setStickerShape(item.value)"
+              >
+                <SvgIcon :name="item.icon" :size="18" />
+              </button>
+            </div>
+          </div>
+
+          <MarkRailSlider
+            v-if="editor.stickerShape === 'roundRect'"
+            :model-value="editor.stickerCornerRadius"
+            :min="STICKER_RADIUS_MIN"
+            :max="STICKER_RADIUS_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.cornerRadius')"
+            @change="setStickerCornerRadius"
+          >
+            <template #label>
+              <SvgIcon name="cornerRadius" :size="15" />
+              {{ t('annotate.cornerRadius') }}
+            </template>
+          </MarkRailSlider>
+
+          <div class="sticker-actions">
+            <t-button size="small" variant="outline" @click="removeStickerBackground">
+              <template #icon><SvgIcon name="removeBg" :size="16" /></template>
+              {{ t('annotate.stickerRemoveBg') }}
+            </t-button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section v-else class="tt-submenu-section annotate-section">
       <div class="section-title">
         <SvgIcon name="annotate" :size="18" />
         {{ t('tool.annotate') }}
       </div>
 
       <div class="annotate-group">
-        <div class="annotate-group-label">{{ t('annotate.layout') }}</div>
+        <div class="annotate-group-label">{{ t('annotate.group.select') }}</div>
         <div class="layout-grid">
           <button
-            v-for="item in layouts"
+            v-for="item in selectLayouts"
             :key="item.key"
             type="button"
             class="layout-btn"
@@ -268,6 +486,76 @@ function setTextStrokeWidth(value: number) {
             <SvgIcon :name="item.icon" :size="22" />
           </button>
         </div>
+      </div>
+
+      <div class="annotate-group">
+        <div class="annotate-group-label">{{ t('annotate.group.brush') }}</div>
+        <div class="layout-grid">
+          <button
+            v-for="item in brushLayouts"
+            :key="item.key"
+            type="button"
+            class="layout-btn"
+            :class="{ active: layout === item.key }"
+            :title="t(item.labelKey)"
+            :aria-label="t(item.labelKey)"
+            @click="pickLayout(item.key)"
+          >
+            <SvgIcon :name="item.icon" :size="22" />
+          </button>
+        </div>
+      </div>
+
+      <div class="annotate-group">
+        <div class="annotate-group-label">{{ t('annotate.group.shape') }}</div>
+        <div class="layout-grid">
+          <button
+            v-for="item in shapeLayouts"
+            :key="item.key"
+            type="button"
+            class="layout-btn"
+            :class="{ active: layout === item.key }"
+            :title="t(item.labelKey)"
+            :aria-label="t(item.labelKey)"
+            @click="pickLayout(item.key)"
+          >
+            <SvgIcon :name="item.icon" :size="22" />
+          </button>
+        </div>
+      </div>
+
+      <div class="annotate-group">
+        <div class="annotate-group-label">{{ t('annotate.group.sticker') }}</div>
+        <div class="layout-grid sticker-grid">
+          <button
+            type="button"
+            class="layout-btn"
+            :title="t('annotate.addSticker')"
+            :aria-label="t('annotate.addSticker')"
+            @click="pickStickerFile"
+          >
+            <SvgIcon name="sticker" :size="22" />
+          </button>
+          <button
+            v-for="item in editor.stickerPalette"
+            :key="item.id"
+            type="button"
+            class="layout-btn sticker-thumb"
+            :class="{ active: editor.activeStickerId === item.id }"
+            :title="item.name"
+            :aria-label="item.name"
+            @click="pickSticker(item.id)"
+          >
+            <img :src="item.url" alt="" />
+          </button>
+        </div>
+        <input
+          ref="stickerInput"
+          type="file"
+          :accept="OPEN_ACCEPT"
+          hidden
+          @change="onStickerFile"
+        />
       </div>
 
       <div v-if="isText" class="annotate-group">
@@ -673,23 +961,23 @@ function setTextStrokeWidth(value: number) {
             :max="STROKE_WIDTH_MAX"
             :mark-step="WIDTH_MARK_STEP"
             :snap-threshold="WIDTH_SNAP"
-            :aria-label="t('annotate.strokeWidth')"
+            :aria-label="t('annotate.brushWidth')"
             @change="setBrushWidth"
           >
             <template #label>
               <SvgIcon name="strokeWidth" :size="15" />
-              {{ t('annotate.strokeWidth') }}
+              {{ t('annotate.brushWidth') }}
             </template>
           </MarkRailSlider>
 
           <div class="prop-row">
             <span class="prop-label with-icon">
-              <SvgIcon name="stroke" :size="15" />
-              {{ t('annotate.stroke') }}
+              <SvgIcon name="color" :size="15" />
+              {{ t('annotate.color') }}
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.stroke')">
+                <button type="button" class="color-trigger" :title="t('annotate.color')">
                   <i
                     class="color-swatch"
                     :class="{ 'is-empty': !editor.brushColor }"
@@ -708,15 +996,6 @@ function setTextStrokeWidth(value: number) {
                   />
                 </template>
               </t-popup>
-              <button
-                type="button"
-                class="tool-btn color-clear"
-                :disabled="!editor.brushColor"
-                :title="t('annotate.clearStroke')"
-                @click="setBrushColor('')"
-              >
-                <SvgIcon name="cancel" :size="16" />
-              </button>
             </div>
           </div>
         </div>
@@ -727,37 +1006,33 @@ function setTextStrokeWidth(value: number) {
         <div class="prop-list" role="group" :aria-label="detailTitle">
           <MarkRailSlider
             :model-value="editor.brushWidth"
-            :min="STROKE_WIDTH_MIN"
-            :max="STROKE_WIDTH_MAX"
+            :min="BRUSH_WIDTH_MIN"
+            :max="BRUSH_WIDTH_MAX"
             :mark-step="WIDTH_MARK_STEP"
             :snap-threshold="WIDTH_SNAP"
-            :aria-label="t('annotate.strokeWidth')"
+            :aria-label="t('annotate.brushWidth')"
             @change="setBrushWidth"
           >
             <template #label>
               <SvgIcon name="strokeWidth" :size="15" />
-              {{ t('annotate.strokeWidth') }}
+              {{ t('annotate.brushWidth') }}
             </template>
           </MarkRailSlider>
 
           <div class="prop-row">
             <span class="prop-label with-icon">
-              <SvgIcon name="stroke" :size="15" />
-              {{ t('annotate.stroke') }}
+              <SvgIcon name="color" :size="15" />
+              {{ t('annotate.color') }}
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.stroke')">
-                  <i
-                    class="color-swatch"
-                    :class="{ 'is-empty': !editor.brushColor }"
-                    :style="{ '--swatch-color': editor.brushColor || 'transparent' }"
-                  />
+                <button type="button" class="color-trigger" :title="t('annotate.color')">
+                  <i class="color-swatch" :style="{ '--swatch-color': editor.brushColor }" />
                   <span class="color-value">{{ editor.brushColor }}</span>
                 </button>
                 <template #content>
                   <t-color-picker-panel
-                    :model-value="editor.brushColor || '#000000'"
+                    :model-value="editor.brushColor"
                     format="HEX"
                     enable-alpha
                     :color-modes="['monochrome']"
@@ -766,62 +1041,116 @@ function setTextStrokeWidth(value: number) {
                   />
                 </template>
               </t-popup>
-              <button
-                type="button"
-                class="tool-btn color-clear"
-                :disabled="!editor.brushColor"
-                :title="t('annotate.clearStroke')"
-                @click="setBrushColor('')"
-              >
-                <SvgIcon name="cancel" :size="16" />
-              </button>
             </div>
           </div>
         </div>
       </div>
 
-      <div v-else-if="isIcon" class="annotate-group">
+      <div v-else-if="isSticker" class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
         <div class="prop-list" role="group" :aria-label="detailTitle">
+          <MarkRailSlider
+            :model-value="editor.stickerOpacity"
+            :min="STICKER_OPACITY_MIN"
+            :max="STICKER_OPACITY_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.stickerOpacity')"
+            @change="setStickerOpacity"
+          >
+            <template #label>
+              <SvgIcon name="opacity" :size="15" />
+              {{ t('annotate.stickerOpacity') }}
+            </template>
+          </MarkRailSlider>
+
           <div class="prop-row">
             <span class="prop-label with-icon">
               <SvgIcon name="fill" :size="15" />
-              {{ t('annotate.fill') }}
+              {{ t('annotate.stickerFill') }}
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.fill')">
+                <button type="button" class="color-trigger" :title="t('annotate.stickerFill')">
                   <i
                     class="color-swatch"
-                    :class="{ 'is-empty': !editor.shapeFill }"
-                    :style="{ '--swatch-color': editor.shapeFill || 'transparent' }"
+                    :class="{ 'is-empty': !editor.stickerFill }"
+                    :style="{ '--swatch-color': editor.stickerFill || 'transparent' }"
                   />
-                  <span class="color-value">{{ editor.shapeFill }}</span>
+                  <span class="color-value">{{ editor.stickerFill }}</span>
                 </button>
                 <template #content>
                   <t-color-picker-panel
-                    :model-value="editor.shapeFill || '#000000'"
+                    :model-value="editor.stickerFill || '#e34d59'"
                     format="HEX"
                     enable-alpha
                     :color-modes="['monochrome']"
                     :recent-colors="null"
-                    @change="(v: string) => setShapeFill(v)"
+                    @change="(v: string) => setStickerFill(v)"
                   />
                 </template>
               </t-popup>
               <button
                 type="button"
                 class="tool-btn color-clear"
-                :disabled="!editor.shapeFill"
-                :title="t('annotate.clearShapeFill')"
-                @click="setShapeFill('')"
+                :disabled="!editor.stickerFill"
+                :title="t('annotate.clearStickerFill')"
+                @click="setStickerFill('')"
               >
                 <SvgIcon name="cancel" :size="16" />
               </button>
             </div>
           </div>
+
+          <div class="prop-row">
+            <span class="prop-label with-icon">
+              <SvgIcon name="shape" :size="15" />
+              {{ t('annotate.stickerShape') }}
+            </span>
+            <div class="prop-controls sticker-shape-group" role="group">
+              <button
+                v-for="item in stickerShapeOptions"
+                :key="item.value"
+                type="button"
+                class="tool-btn"
+                :class="{ active: editor.stickerShape === item.value }"
+                :title="t(item.labelKey)"
+                @click="setStickerShape(item.value)"
+              >
+                <SvgIcon :name="item.icon" :size="18" />
+              </button>
+            </div>
+          </div>
+
+          <MarkRailSlider
+            v-if="editor.stickerShape === 'roundRect'"
+            :model-value="editor.stickerCornerRadius"
+            :min="STICKER_RADIUS_MIN"
+            :max="STICKER_RADIUS_MAX"
+            :mark-step="WIDTH_MARK_STEP"
+            :snap-threshold="WIDTH_SNAP"
+            :aria-label="t('annotate.cornerRadius')"
+            @change="setStickerCornerRadius"
+          >
+            <template #label>
+              <SvgIcon name="cornerRadius" :size="15" />
+              {{ t('annotate.cornerRadius') }}
+            </template>
+          </MarkRailSlider>
+
+          <div class="sticker-actions">
+            <t-button size="small" variant="outline" @click="removeStickerBackground">
+              <template #icon><SvgIcon name="removeBg" :size="16" /></template>
+              {{ t('annotate.stickerRemoveBg') }}
+            </t-button>
+            <t-button size="small" variant="outline" @click="openStickerEdit">
+              <template #icon><SvgIcon name="stickerEdit" :size="16" /></template>
+              {{ t('annotate.stickerEdit') }}
+            </t-button>
+          </div>
         </div>
       </div>
+
     </section>
   </div>
 </template>
@@ -839,6 +1168,27 @@ function setTextStrokeWidth(value: number) {
   gap: var(--td-comp-margin-s);
   font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
+}
+.sticker-edit-title {
+  width: 100%;
+}
+.sticker-edit-done {
+  margin-left: auto;
+}
+.sticker-edit-hint {
+  margin: 0;
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-secondary);
+}
+.sticker-shape-group {
+  display: inline-flex;
+  gap: 4px;
+}
+.sticker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
 }
 .annotate-group {
   display: flex;
@@ -860,6 +1210,9 @@ function setTextStrokeWidth(value: number) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--td-comp-margin-s);
 }
+.sticker-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 .layout-btn {
   display: inline-flex;
   align-items: center;
@@ -871,6 +1224,7 @@ function setTextStrokeWidth(value: number) {
   background: var(--td-bg-color-container);
   color: var(--tt-text-secondary);
   cursor: pointer;
+  overflow: hidden;
   transition:
     color 0.15s ease,
     background 0.15s ease,
@@ -884,6 +1238,15 @@ function setTextStrokeWidth(value: number) {
   color: var(--tt-brand);
   border-color: color-mix(in srgb, var(--tt-brand) 45%, transparent);
   background: color-mix(in srgb, var(--tt-brand) 12%, var(--tt-panel-bg));
+}
+.sticker-thumb {
+  padding: 4px;
+}
+.sticker-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
 }
 .text-toolbar {
   display: flex;

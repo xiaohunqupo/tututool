@@ -9,6 +9,7 @@ import {
   Ellipse,
   Triangle,
   IText,
+  Textbox,
   Line,
   Path,
   Polygon,
@@ -173,6 +174,12 @@ export interface FabricCanvasApi {
     kind?: 'star' | 'heart' | 'location' | 'arrow' | 'polygon',
     at?: { x: number; y: number },
   ) => Promise<void>
+  /** Place an image sticker; omit `at` to center. Uses current sticker detail defaults. */
+  addSticker: (url: string, at?: { x: number; y: number }) => Promise<void>
+  /** Apply sticker detail toolbar (opacity / fill / clip shape) to the active sticker. */
+  styleActiveSticker: () => void
+  /** Corner-sampled remove-color on the active sticker. Returns false if none selected. */
+  removeActiveStickerBackground: () => boolean
   styleActiveText: (patch: Record<string, unknown>) => void
   styleActiveShape: (patch: Record<string, unknown>) => void
   applyFilter: (
@@ -327,17 +334,123 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   let annotateHoverTarget: FabricObject | null = null
   /** In-app clipboard for Ctrl+C / Ctrl+V while the annotate tool is active. */
   let annotationClipboard: AnnotationClipboard | null = null
+  /** Semi-transparent sticker that follows the pointer until click / cancel. */
+  let stickerGhost: FabricImage | null = null
+  let stickerGhostUrl = ''
+  /** In-progress two-point shape/line while dragging; removed on Esc / right-click. */
+  let draftAnnotateObject: FabricObject | null = null
 
   function isCropping() {
     return Boolean(cropSession?.active)
   }
 
+  type OverlayObject = FabricObject & {
+    ttMain?: boolean
+    ttGhost?: boolean
+    ttSticker?: boolean
+  }
+
   function annotationObjects() {
     const canvas = canvasRef.value
     if (!canvas) return [] as FabricObject[]
-    return canvas
-      .getObjects()
-      .filter((obj) => !(obj as FabricObject & { ttMain?: boolean }).ttMain)
+    return canvas.getObjects().filter((obj) => {
+      const o = obj as OverlayObject
+      return !o.ttMain && !o.ttGhost
+    })
+  }
+
+  function clearStickerGhost() {
+    const canvas = canvasRef.value
+    if (stickerGhost && canvas) {
+      canvas.remove(stickerGhost)
+      canvas.requestRenderAll()
+    }
+    stickerGhost = null
+    stickerGhostUrl = ''
+  }
+
+  async function ensureStickerGhost(url: string) {
+    const canvas = canvasRef.value
+    if (!canvas || !url) {
+      clearStickerGhost()
+      return
+    }
+    if (stickerGhost && stickerGhostUrl === url) {
+      applyStickerAppearance(stickerGhost as StickerObject)
+      canvas.requestRenderAll()
+      return
+    }
+    clearStickerGhost()
+    const img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
+    // Layout may have changed while loading.
+    if (editor.activeTool !== 'annotate' || editor.annotateLayout !== 'sticker') {
+      return
+    }
+    if (editor.stickerPalette.find((s) => s.id === editor.activeStickerId)?.url !== url) {
+      return
+    }
+    const maxW = Math.min(240, canvas.getWidth() * 0.4)
+    img.set({
+      originX: 'center',
+      originY: 'center',
+      selectable: false,
+      evented: false,
+      excludeFromExport: true,
+    })
+    if ((img.width ?? 0) > maxW) img.scaleToWidth(maxW)
+    const ghost = img as StickerObject & OverlayObject
+    ghost.ttGhost = true
+    ghost.ttSticker = true
+    // Follow cursor at real opacity (no extra fade — that fights the opacity slider).
+    applyStickerAppearance(ghost)
+    canvas.add(ghost)
+    stickerGhost = ghost
+    stickerGhostUrl = url
+    canvas.requestRenderAll()
+  }
+
+  function moveStickerGhost(x: number, y: number) {
+    if (!stickerGhost) return
+    stickerGhost.set({ left: x, top: y })
+    stickerGhost.setCoords()
+    canvasRef.value?.requestRenderAll()
+  }
+
+  /** Esc / right-click: abort draft create tool and return to select. */
+  function returnToAnnotateSelect() {
+    const canvas = canvasRef.value
+    clearStickerGhost()
+    clearAnnotateHoverHighlight()
+    editor.endStickerEdit()
+    if (draftAnnotateObject && canvas) {
+      canvas.remove(draftAnnotateObject)
+      draftAnnotateObject = null
+    }
+    if (canvas) {
+      canvas.isDrawingMode = false
+      canvas.requestRenderAll()
+    }
+    editor.setAnnotateLayout('select')
+  }
+
+  function onAnnotateCreateContextMenu(e: Event) {
+    if (editor.activeTool !== 'annotate') return
+    if (editor.annotateLayout === 'select') return
+    e.preventDefault()
+    returnToAnnotateSelect()
+  }
+
+  function onAnnotateCreateKeydown(e: KeyboardEvent) {
+    if (editor.activeTool !== 'annotate') return
+    if (editor.annotateLayout === 'select') return
+    if (e.key !== 'Escape') return
+    e.preventDefault()
+    returnToAnnotateSelect()
+  }
+
+  function isAnnotateCreateRightClick(ev: Event) {
+    const e = ev as MouseEvent
+    return e.button === 2 || e.button === 3
   }
 
   /**
@@ -2725,8 +2838,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
     if (isDragDrawLayout()) {
       canvas.selection = false
-      canvas.defaultCursor = 'crosshair'
-      // Over existing annotations → move, empty canvas → crosshair.
+      canvas.defaultCursor = editor.annotateLayout === 'text' ? 'text' : 'crosshair'
+      // Over existing annotations → move, empty canvas → draw cursor.
       canvas.hoverCursor = 'move'
     } else if (isFreeDrawLayout()) {
       canvas.defaultCursor = 'crosshair'
@@ -2734,8 +2847,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.hoverCursor = 'move'
     } else if (isStampLayout()) {
       clearAnnotateHoverHighlight()
-      // Empty canvas → stamp; over existing annotations → move/select.
-      canvas.defaultCursor = editor.annotateLayout === 'text' ? 'text' : 'crosshair'
+      // Empty canvas → stamp sticker; over existing annotations → move/select.
+      canvas.defaultCursor = 'crosshair'
       canvas.hoverCursor = 'move'
     } else {
       clearAnnotateHoverHighlight()
@@ -2744,26 +2857,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
   }
 
-  /** Rect / circle / triangle / line: drag on the canvas creates the object. */
+  /**
+   * Two-point drag layouts: press–drag diagonal (or line endpoints) to size.
+   * Shape-group tools all use this; stickers stay click/stamp.
+   */
   function isDragDrawLayout() {
-    return (
-      editor.activeTool === 'annotate' &&
-      (editor.annotateLayout === 'rect' ||
-        editor.annotateLayout === 'circle' ||
-        editor.annotateLayout === 'triangle' ||
-        editor.annotateLayout === 'line')
-    )
-  }
-
-  function isFreeDrawLayout() {
-    return editor.activeTool === 'annotate' && editor.annotateLayout === 'free'
-  }
-
-  /** Text / arrow / icons: click empty canvas to place (no auto-add on layout pick). */
-  function isStampLayout() {
     if (editor.activeTool !== 'annotate') return false
     const layout = editor.annotateLayout
     return (
+      layout === 'rect' ||
+      layout === 'circle' ||
+      layout === 'triangle' ||
+      layout === 'line' ||
       layout === 'text' ||
       layout === 'arrow' ||
       layout === 'star' ||
@@ -2771,6 +2876,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       layout === 'location' ||
       layout === 'polygon'
     )
+  }
+
+  function isFreeDrawLayout() {
+    return editor.activeTool === 'annotate' && editor.annotateLayout === 'free'
+  }
+
+  /** Sticker: click empty canvas to place (import may auto-insert once). */
+  function isStampLayout() {
+    return editor.activeTool === 'annotate' && editor.annotateLayout === 'sticker'
   }
 
   /** Draw tools that keep crosshair until the pointer hits an existing annotation. */
@@ -4212,6 +4326,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas) return
     const common = {
       fill: editor.shapeFill,
+      stroke: editor.shapeStroke || undefined,
+      strokeWidth: editor.shapeStrokeWidth,
+      strokeUniform: true,
+      strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, editor.shapeStrokeWidth),
       left: at?.x ?? canvas.getWidth() / 2,
       top: at?.y ?? canvas.getHeight() / 2,
       originX: 'center' as const,
@@ -4284,6 +4402,208 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.requestRenderAll()
     history.push()
     workspace.markDirty()
+  }
+
+  type StickerObject = FabricImage & {
+    ttSticker?: boolean
+    ttStickerRemovedBg?: boolean
+    ttStickerBgColor?: string
+  }
+
+  function isStickerObject(obj: FabricObject | null | undefined): obj is StickerObject {
+    return Boolean(obj && (obj as StickerObject).ttSticker && obj instanceof FabricImage)
+  }
+
+  type StickerImageInternals = FabricImage & {
+    _element?: CanvasImageSource
+    _originalElement?: CanvasImageSource
+  }
+
+  function pathRoundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+  ) {
+    const rx = Math.max(0, Math.min(r, w / 2, h / 2))
+    if (rx <= 0) {
+      ctx.rect(x, y, w, h)
+      return
+    }
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, y, w, h, rx)
+      return
+    }
+    ctx.moveTo(x + rx, y)
+    ctx.lineTo(x + w - rx, y)
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rx)
+    ctx.lineTo(x + w, y + h - rx)
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rx, y + h)
+    ctx.lineTo(x + rx, y + h)
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rx)
+    ctx.lineTo(x, y + rx)
+    ctx.quadraticCurveTo(x, y, x + rx, y)
+  }
+
+  /**
+   * Bake round/circle silhouette into the display element.
+   * Avoids Fabric clipPath (image caching + origin quirks crop the bitmap).
+   * Leaves `_originalElement` alone so filters can re-run cleanly.
+   */
+  function bakeStickerShapeMask(img: StickerObject, logicalW: number, logicalH: number) {
+    const shape = editor.stickerShape
+    if (shape === 'rect') return
+
+    const src = img.getElement() as CanvasImageSource | undefined
+    if (!src) return
+
+    const elW = Math.max(
+      1,
+      Math.round(
+        ('naturalWidth' in src && (src as HTMLImageElement).naturalWidth) ||
+          (src as HTMLCanvasElement).width ||
+          logicalW,
+      ),
+    )
+    const elH = Math.max(
+      1,
+      Math.round(
+        ('naturalHeight' in src && (src as HTMLImageElement).naturalHeight) ||
+          (src as HTMLCanvasElement).height ||
+          logicalH,
+      ),
+    )
+    const canvas = document.createElement('canvas')
+    canvas.width = elW
+    canvas.height = elH
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    const scaleX = elW / Math.max(1, logicalW)
+    ctx.beginPath()
+    if (shape === 'circle') {
+      const r = Math.min(elW, elH) / 2
+      ctx.arc(elW / 2, elH / 2, r, 0, Math.PI * 2)
+    } else {
+      const rx = Math.max(
+        0,
+        Math.min(editor.stickerCornerRadius * scaleX, Math.min(elW, elH) / 2),
+      )
+      pathRoundRect(ctx, 0, 0, elW, elH, rx)
+    }
+    ctx.closePath()
+    ctx.clip()
+    ctx.drawImage(src, 0, 0, elW, elH)
+    ;(img as StickerImageInternals)._element = canvas
+  }
+
+  function sampleStickerBgColor(img: FabricImage): string {
+    try {
+      // Prefer the unmasked source — baked round/circle corners make (0,0) transparent.
+      const el = ((img as StickerImageInternals)._originalElement ||
+        img.getElement()) as CanvasImageSource
+      const w = Math.max(1, Math.floor((img.width ?? 1) as number))
+      const h = Math.max(1, Math.floor((img.height ?? 1) as number))
+      const c = document.createElement('canvas')
+      c.width = w
+      c.height = h
+      const ctx = c.getContext('2d')
+      if (!ctx) return '#ffffff'
+      ctx.drawImage(el, 0, 0, w, h)
+      const px = ctx.getImageData(0, 0, 1, 1).data
+      const hex = (n: number) => n.toString(16).padStart(2, '0')
+      return `#${hex(px[0])}${hex(px[1])}${hex(px[2])}`
+    } catch {
+      return '#ffffff'
+    }
+  }
+
+  function applyStickerAppearance(img: StickerObject) {
+    const w = Math.max(1, img.width ?? 1)
+    const h = Math.max(1, img.height ?? 1)
+    const opacity = Math.max(0, Math.min(100, editor.stickerOpacity)) / 100
+    // Never use Fabric clipPath on stickers — it forces image caching and
+    // routinely crops the bitmap (especially roundRect). Shape is baked below.
+    img.set({
+      opacity,
+      clipPath: undefined,
+    })
+    const nextFilters: NonNullable<FabricImage['filters']> = []
+    if (editor.stickerFill) {
+      nextFilters.push(
+        new filters.BlendColor({
+          color: editor.stickerFill,
+          mode: 'tint',
+          alpha: 0.55,
+        }),
+      )
+    }
+    if (img.ttStickerRemovedBg) {
+      nextFilters.push(
+        new filters.RemoveColor({
+          color: img.ttStickerBgColor || '#ffffff',
+          distance: 0.22,
+          useAlpha: true,
+        }),
+      )
+    }
+    img.filters = nextFilters
+    img.applyFilters()
+    bakeStickerShapeMask(img, w, h)
+    img.dirty = true
+    img.setCoords()
+  }
+
+  async function addSticker(url: string, at?: { x: number; y: number }) {
+    const canvas = canvasRef.value
+    if (!canvas || !url) return
+    const img = (await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })) as StickerObject
+    const maxW = Math.min(240, canvas.getWidth() * 0.4)
+    img.set({
+      left: at?.x ?? canvas.getWidth() / 2,
+      top: at?.y ?? canvas.getHeight() / 2,
+      originX: 'center',
+      originY: 'center',
+    })
+    if ((img.width ?? 0) > maxW) img.scaleToWidth(maxW)
+    img.ttSticker = true
+    applyStickerAppearance(img)
+    canvas.add(img)
+    canvas.setActiveObject(img)
+    refreshShapeBleed({ allowShrink: false })
+    canvas.requestRenderAll()
+    history.push()
+    workspace.markDirty()
+  }
+
+  function styleActiveSticker() {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    const active = canvas.getActiveObject()
+    if (isStickerObject(active)) {
+      applyStickerAppearance(active)
+      history.push()
+      workspace.markDirty()
+    }
+    // Keep cursor-follow ghost in sync with detail toolbar.
+    if (stickerGhost) applyStickerAppearance(stickerGhost as StickerObject)
+    canvas.requestRenderAll()
+  }
+
+  function removeActiveStickerBackground() {
+    const canvas = canvasRef.value
+    if (!canvas) return false
+    const active = canvas.getActiveObject()
+    if (!isStickerObject(active)) return false
+    active.ttStickerRemovedBg = true
+    active.ttStickerBgColor = sampleStickerBgColor(active)
+    applyStickerAppearance(active)
+    canvas.requestRenderAll()
+    history.push()
+    workspace.markDirty()
+    return true
   }
 
   function styleActiveText(patch: Record<string, unknown>) {
@@ -4589,6 +4909,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     annotateHoverTarget = null
     annotationClipboard = null
     window.removeEventListener('resize', onViewportResize)
+    window.removeEventListener('keydown', onAnnotateCreateKeydown)
+    canvasRef.value?.upperCanvasEl?.removeEventListener('contextmenu', onAnnotateCreateContextMenu)
+    draftAnnotateObject = null
+    clearStickerGhost()
     stageResizeObserver?.disconnect()
     stageResizeObserver = null
     if (stageResizeRaf) cancelAnimationFrame(stageResizeRaf)
@@ -4634,7 +4958,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   )
 
   watch(
-    () => [editor.activeTool, editor.annotateLayout] as const,
+    () => [editor.activeTool, editor.annotateLayout, editor.activeStickerId] as const,
     ([tool, layout]) => {
       const canvas = canvasRef.value
       if (!canvas) return
@@ -4642,10 +4966,24 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.off('mouse:down:before')
       canvas.off('mouse:move')
       canvas.off('mouse:up')
+      canvas.off('mouse:out')
+      const el = canvas.upperCanvasEl
+      el?.removeEventListener('contextmenu', onAnnotateCreateContextMenu)
+      window.removeEventListener('keydown', onAnnotateCreateKeydown)
       clearAnnotateHoverHighlight()
+      if (layout !== 'sticker') clearStickerGhost()
+      if (layout === 'select' || tool !== 'annotate') {
+        if (draftAnnotateObject) {
+          canvas.remove(draftAnnotateObject)
+          draftAnnotateObject = null
+        }
+      }
       canvas.defaultCursor = 'default'
       canvas.hoverCursor = 'move'
-      if (tool !== 'annotate') return
+      if (tool !== 'annotate') {
+        clearStickerGhost()
+        return
+      }
 
       const dashFor = (style: 'solid' | 'dashed' | 'dotted', width: number) => {
         if (style === 'dashed') return [Math.max(8, width * 3), Math.max(4, width * 2)]
@@ -4653,26 +4991,49 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         return undefined
       }
 
-      // Text / arrow / icons: click empty canvas to place (never auto-add on layout pick).
-      if (
-        layout === 'text' ||
-        layout === 'arrow' ||
-        layout === 'star' ||
-        layout === 'heart' ||
-        layout === 'location' ||
-        layout === 'polygon'
-      ) {
-        canvas.defaultCursor = layout === 'text' ? 'text' : 'crosshair'
+      // Select: transform only — never create. No Esc/right-click create-cancel.
+      if (layout === 'select') {
+        canvas.selection = true
+        canvas.defaultCursor = 'default'
         canvas.hoverCursor = 'move'
-        canvas.on('mouse:down', (opt) => {
-          if (pointerOnAnnotation(canvas, opt.e, opt.target)) return
+        return
+      }
+
+      // Brush / shape / sticker create tools: Esc or right-click → select.
+      el?.addEventListener('contextmenu', onAnnotateCreateContextMenu)
+      window.addEventListener('keydown', onAnnotateCreateKeydown)
+
+      // Sticker: ghost follows pointer; left-click places; Esc / right-click → select.
+      if (layout === 'sticker') {
+        canvas.selection = false
+        canvas.defaultCursor = 'copy'
+        canvas.hoverCursor = 'copy'
+        const sticker = editor.stickerPalette.find((s) => s.id === editor.activeStickerId)
+        if (sticker) void ensureStickerGhost(sticker.url)
+        else clearStickerGhost()
+
+        canvas.on('mouse:move', (opt) => {
           const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
-          canvas.discardActiveObject()
-          if (layout === 'text') {
-            addText(p)
+          moveStickerGhost(p.x, p.y)
+        })
+        canvas.on('mouse:down', (opt) => {
+          if (isAnnotateCreateRightClick(opt.e)) {
+            opt.e.preventDefault()
+            returnToAnnotateSelect()
             return
           }
-          void addIcon(layout, p)
+          if ((opt.e as MouseEvent).button !== 0) return
+          const active = editor.stickerPalette.find((s) => s.id === editor.activeStickerId)
+          if (!active) return
+          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+          canvas.discardActiveObject()
+          void addSticker(active.url, p).then(() => {
+            // Keep ghost on top for the next placement.
+            if (stickerGhost && canvas.getObjects().includes(stickerGhost)) {
+              canvas.bringObjectToFront(stickerGhost)
+            }
+            moveStickerGhost(p.x, p.y)
+          })
         })
         return
       }
@@ -4683,6 +5044,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         canvas.freeDrawingCursor = 'crosshair'
         canvas.hoverCursor = 'move'
         canvas.on('mouse:down:before', (opt) => {
+          if (isAnnotateCreateRightClick(opt.e)) {
+            opt.e.preventDefault()
+            returnToAnnotateSelect()
+            return
+          }
           if (!canvas.isDrawingMode) return
           const { target } = canvas.findTarget(opt.e)
           if (!pointerOnAnnotation(canvas, opt.e, target)) return
@@ -4703,13 +5069,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         return
       }
 
+      // Line: two endpoints (not a bounding-box diagonal).
       if (layout === 'line') {
         canvas.selection = false
         canvas.defaultCursor = 'crosshair'
         canvas.hoverCursor = 'move'
         let line: Line | null = null
         canvas.on('mouse:down', (opt) => {
-          // Handles / existing annotations: transform only — do not start a new line.
+          if (isAnnotateCreateRightClick(opt.e)) {
+            opt.e.preventDefault()
+            returnToAnnotateSelect()
+            return
+          }
           if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
             clearAnnotateHoverHighlight()
             return
@@ -4723,6 +5094,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             selectable: false,
             evented: false,
           })
+          draftAnnotateObject = line
           canvas.discardActiveObject()
           canvas.add(line)
         })
@@ -4740,6 +5112,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           if (!line) return
           const drawn = line
           line = null
+          draftAnnotateObject = null
+          if (!canvas.getObjects().includes(drawn)) return
           const x1 = drawn.x1 ?? 0
           const y1 = drawn.y1 ?? 0
           const x2 = drawn.x2 ?? 0
@@ -4759,37 +5133,126 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         return
       }
 
-      if (layout !== 'rect' && layout !== 'circle' && layout !== 'triangle') return
+      // Shape group: two-point diagonal drag sets size (rect/circle/…/text/icons/arrow).
+      const boxLayouts = new Set([
+        'rect',
+        'circle',
+        'triangle',
+        'text',
+        'arrow',
+        'star',
+        'heart',
+        'location',
+        'polygon',
+      ])
+      if (!boxLayouts.has(layout)) return
 
       canvas.selection = false
-      canvas.defaultCursor = 'crosshair'
+      canvas.defaultCursor = layout === 'text' ? 'text' : 'crosshair'
       canvas.hoverCursor = 'move'
       let shape: FabricObject | null = null
       let originX = 0
       let originY = 0
 
-      const placeShape = (x1: number, y1: number) => {
+      const shapeStrokeCommon = {
+        fill: editor.shapeFill,
+        stroke: editor.shapeStroke || undefined,
+        strokeWidth: editor.shapeStrokeWidth,
+        strokeUniform: true as const,
+        strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, editor.shapeStrokeWidth),
+      }
+
+      const placeShape = (x1: number, y1: number): FabricObject => {
         const common = {
           left: x1,
           top: y1,
           originX: 'left' as const,
           originY: 'top' as const,
-          fill: editor.shapeFill,
-          stroke: editor.shapeStroke,
-          strokeWidth: editor.shapeStrokeWidth,
-          strokeUniform: true,
-          strokeDashArray: shapeDashArray(editor.shapeStrokeStyle, editor.shapeStrokeWidth),
           selectable: false,
           evented: false,
         }
         if (layout === 'circle') {
-          return new Ellipse({ ...common, rx: 0.5, ry: 0.5 })
+          return new Ellipse({ ...common, ...shapeStrokeCommon, rx: 0.5, ry: 0.5 })
         }
         if (layout === 'triangle') {
-          return new Triangle({ ...common, width: 1, height: 1 })
+          return new Triangle({ ...common, ...shapeStrokeCommon, width: 1, height: 1 })
         }
-        const radius = Math.max(0, editor.shapeCornerRadius)
-        return new Rect({ ...common, width: 1, height: 1, rx: radius, ry: radius })
+        if (layout === 'rect') {
+          const radius = Math.max(0, editor.shapeCornerRadius)
+          return new Rect({ ...common, ...shapeStrokeCommon, width: 1, height: 1, rx: radius, ry: radius })
+        }
+        if (layout === 'text') {
+          return new Textbox('双击编辑文字', {
+            ...common,
+            fill: editor.textColor,
+            fontSize: editor.textSize,
+            fontFamily: editor.textFontFamily,
+            fontWeight: editor.textBold ? 'bold' : 'normal',
+            fontStyle: editor.textItalic ? 'italic' : 'normal',
+            underline: editor.textUnderline,
+            textAlign: editor.textAlign,
+            lineHeight: editor.textLineHeight,
+            textBackgroundColor: editor.textBackground || undefined,
+            stroke: editor.textStrokeWidth > 0 ? editor.textStroke : undefined,
+            strokeWidth: editor.textStrokeWidth,
+            width: 1,
+          })
+        }
+        if (layout === 'arrow') {
+          const width = editor.brushWidth
+          const style = editor.brushStrokeStyle
+          return new Path('M4 12 H16 M12 6 L18 12 L12 18', {
+            ...common,
+            fill: '',
+            stroke: editor.brushColor,
+            strokeWidth: width,
+            strokeDashArray: dashFor(style, width),
+            strokeLineCap: 'round',
+            strokeLineJoin: 'round',
+            scaleX: 0.01,
+            scaleY: 0.01,
+          })
+        }
+        if (layout === 'heart') {
+          return new Path(
+            'M 12 21 S 2 15.5 2.5 9.5 A 5.5 5.5 0 0 1 12 6.5 A 5.5 5.5 0 0 1 21.5 9.5 C 22 15.5 12 21 12 21 Z',
+            { ...common, ...shapeStrokeCommon, scaleX: 0.01, scaleY: 0.01 },
+          )
+        }
+        if (layout === 'location') {
+          return new Path(
+            'M12 22s7-6.1 7-12a7 7 0 1 0-14 0c0 5.9 7 12 7 12zm0-9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z',
+            { ...common, ...shapeStrokeCommon, scaleX: 0.01, scaleY: 0.01 },
+          )
+        }
+        if (layout === 'polygon') {
+          return new Polygon(
+            [
+              { x: 50, y: 0 },
+              { x: 100, y: 38 },
+              { x: 82, y: 100 },
+              { x: 18, y: 100 },
+              { x: 0, y: 38 },
+            ],
+            { ...common, ...shapeStrokeCommon, scaleX: 0.01, scaleY: 0.01 },
+          )
+        }
+        // star
+        return new Polygon(
+          [
+            { x: 50, y: 0 },
+            { x: 61, y: 35 },
+            { x: 98, y: 35 },
+            { x: 68, y: 57 },
+            { x: 79, y: 91 },
+            { x: 50, y: 70 },
+            { x: 21, y: 91 },
+            { x: 32, y: 57 },
+            { x: 2, y: 35 },
+            { x: 39, y: 35 },
+          ],
+          { ...common, ...shapeStrokeCommon, scaleX: 0.01, scaleY: 0.01 },
+        )
       }
 
       const resizeShape = (obj: FabricObject, x1: number, y1: number) => {
@@ -4799,14 +5262,37 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         const height = Math.max(1, Math.abs(y1 - originY))
         if (obj instanceof Ellipse) {
           obj.set({ left, top, rx: width / 2, ry: height / 2 })
+        } else if (obj instanceof Textbox) {
+          const fontSize = Math.max(12, Math.round(height * 0.65))
+          obj.set({ left, top, width, fontSize })
+        } else if (obj instanceof Rect || obj instanceof Triangle) {
+          obj.set({ left, top, width, height, scaleX: 1, scaleY: 1 })
         } else {
-          obj.set({ left, top, width, height })
+          // Path / Polygon: fit by scale to the drag box.
+          const baseW = Math.max(1, obj.width ?? 1)
+          const baseH = Math.max(1, obj.height ?? 1)
+          obj.set({
+            left,
+            top,
+            scaleX: width / baseW,
+            scaleY: height / baseH,
+          })
         }
         obj.setCoords()
       }
 
+      const dragSize = (obj: FabricObject) => {
+        if (obj instanceof Ellipse) return { w: obj.rx * 2, h: obj.ry * 2 }
+        if (obj instanceof Textbox) return { w: obj.width ?? 0, h: obj.fontSize ?? 0 }
+        return { w: obj.getScaledWidth(), h: obj.getScaledHeight() }
+      }
+
       canvas.on('mouse:down', (opt) => {
-        // Existing shapes / handles stay interactive; empty canvas draws.
+        if (isAnnotateCreateRightClick(opt.e)) {
+          opt.e.preventDefault()
+          returnToAnnotateSelect()
+          return
+        }
         if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
           clearAnnotateHoverHighlight()
           return
@@ -4816,6 +5302,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         originX = p.x
         originY = p.y
         shape = placeShape(p.x, p.y)
+        draftAnnotateObject = shape
         canvas.discardActiveObject()
         canvas.add(shape)
         canvas.requestRenderAll()
@@ -4825,8 +5312,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           syncAnnotateHoverHighlight(canvas, null, { drawing: true })
           const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
           resizeShape(shape, p.x, p.y)
-          // Do not refresh bleed mid-drag: resizing the Fabric CSS box while
-          // drawing corrupts getScenePoint and can runaway-expand the host.
           canvas.requestRenderAll()
           return
         }
@@ -4836,8 +5321,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         if (!shape) return
         const drawn = shape
         shape = null
-        const dragW = drawn instanceof Ellipse ? drawn.rx * 2 : (drawn.width ?? 0)
-        const dragH = drawn instanceof Ellipse ? drawn.ry * 2 : (drawn.height ?? 0)
+        draftAnnotateObject = null
+        // Cancelled mid-drag (Esc/right-click) already removed the draft.
+        if (!canvas.getObjects().includes(drawn)) return
+        const { w: dragW, h: dragH } = dragSize(drawn)
         if (dragW < 3 && dragH < 3) {
           canvas.remove(drawn)
           refreshShapeBleed({ allowShrink: true })
@@ -4851,6 +5338,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         canvas.requestRenderAll()
         history.push()
         workspace.markDirty()
+        if (drawn instanceof Textbox) {
+          window.setTimeout(() => {
+            if (canvas.getActiveObject() !== drawn) return
+            drawn.enterEditing()
+            drawn.selectAll()
+            canvas.requestRenderAll()
+          }, 0)
+        }
       })
     },
   )
@@ -4888,6 +5383,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     addText,
     addShape,
     addIcon,
+    addSticker,
+    styleActiveSticker,
+    removeActiveStickerBackground,
     styleActiveText,
     styleActiveShape,
     applyFilter,

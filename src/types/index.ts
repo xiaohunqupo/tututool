@@ -13,8 +13,9 @@ export type EditorTool =
   | 'optimize'
   | null
 
-/** Sub-layouts inside the unified annotate tool (text / shapes / draw / icons). */
+/** Sub-layouts inside the unified annotate tool. */
 export type AnnotateLayout =
+  | 'select'
   | 'text'
   | 'rect'
   | 'circle'
@@ -26,6 +27,18 @@ export type AnnotateLayout =
   | 'heart'
   | 'location'
   | 'polygon'
+  | 'sticker'
+
+/** Session palette entry for image stickers (annotate → 贴图). */
+export type AnnotateSticker = {
+  id: string
+  name: string
+  /** Object URL or data URL used for both palette thumb and Fabric placement. */
+  url: string
+}
+
+/** Clip shape applied to stickers (detail toolbar). */
+export type StickerShape = 'rect' | 'roundRect' | 'circle'
 
 export type ExportFormat =
   | 'image/jpeg'
