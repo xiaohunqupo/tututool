@@ -197,7 +197,7 @@ export interface FabricCanvasApi {
   ) => void
   applyFilterPreset: (ops: FilterOp[], opts?: { history?: boolean }) => void
   applyCommonPreset: (id: string) => void
-  /** Bake a 抠图 action into the main image (PNG). */
+  /** Bake a 移除-tool action into the main image (PNG). */
   applyMatting: (action: MattingAction) => Promise<boolean>
   /** Bake overlay annotations into the main image (no-op when none). */
   bakeAnnotations: () => Promise<boolean>

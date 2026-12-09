@@ -1,4 +1,4 @@
-/** 抠图 actions shared by the matting tool and 常用 panel. */
+/** 移除 tool actions shared by the matting panel and 常用 panel. */
 
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MattingAction } from '@/utils/imageMatting'
@@ -25,14 +25,12 @@ export const MATTING_ACTIONS: MattingActionDef[] = [
     icon: 'mattingWatermark',
   },
   {
-    id: 'remove-ai-watermark',
-    action: 'removeAiWatermark',
-    labelKey: 'matting.removeAiWatermark',
-    icon: 'mattingAiWatermark',
+    id: 'remove-digital-watermark',
+    action: 'removeDigitalWatermark',
+    labelKey: 'matting.removeDigitalWatermark',
+    icon: 'mattingDigitalWatermark',
   },
 ]
 
-/** 常用 panel：不含「移除 AI 水印」，完整能力见抠图工具。 */
-export const COMMON_MATTING_ACTIONS: MattingActionDef[] = MATTING_ACTIONS.filter(
-  (item) => item.action !== 'removeAiWatermark',
-)
+/** 常用 panel shortcuts — same set as the full 移除 tool for now. */
+export const COMMON_MATTING_ACTIONS: MattingActionDef[] = MATTING_ACTIONS

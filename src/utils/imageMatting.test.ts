@@ -21,7 +21,8 @@ class ImageDataPolyfill {
 
 ;(globalThis as unknown as { ImageData: typeof ImageDataPolyfill }).ImageData = ImageDataPolyfill
 
-const { removeBackground, removeWatermark, removeAiWatermark } = await import('./imageMatting.ts')
+const { removeBackground, removeWatermark, removeDigitalWatermark } =
+  await import('./imageMatting.ts')
 
 function makeImage(w: number, h: number, fill: (x: number, y: number) => [number, number, number, number]) {
   const data = new Uint8ClampedArray(w * h * 4)
@@ -61,9 +62,9 @@ describe('imageMatting', () => {
     assert.ok(band < 200, `watermark lightened down, got ${band}`)
   })
 
-  it('removeAiWatermark keeps most of the image when corners are quiet', () => {
+  it('removeWatermark keeps most of a quiet image (no false corner wipe)', () => {
     const src = makeImage(48, 48, () => [90, 120, 150, 255])
-    const out = removeAiWatermark(src)
+    const out = removeWatermark(src)
     let same = 0
     for (let i = 0; i < src.data.length; i += 4) {
       if (
@@ -75,5 +76,34 @@ describe('imageMatting', () => {
       }
     }
     assert.ok(same / (48 * 48) > 0.9, 'quiet image mostly unchanged')
+  })
+
+  it('removeDigitalWatermark breaks LSB checker and stays near original luma', () => {
+    const src = makeImage(24, 24, (x, y) => {
+      const bit = (x + y) & 1
+      return [100 + bit, 140 + bit, 180 + bit, 255]
+    })
+    const out = removeDigitalWatermark(src)
+    let match = 0
+    let total = 0
+    for (let y = 0; y < 24; y++) {
+      for (let x = 0; x < 24; x++) {
+        const i = (y * 24 + x) * 4
+        const expected = (x + y) & 1
+        if ((out.data[i]! & 1) === expected) match++
+        total++
+      }
+    }
+    // Cover jam should destroy the original checker correlation (~50% match).
+    assert.ok(match / total < 0.7, `LSB checker still correlated: ${match}/${total}`)
+    const center = (12 * 24 + 12) * 4
+    assert.ok(Math.abs(out.data[center]! - 100) <= 8, 'luma roughly preserved')
+  })
+
+  it('removeDigitalWatermark jam is deterministic for the same input', () => {
+    const src = makeImage(16, 16, (x, y) => [80 + (x % 5), 90 + (y % 7), 100, 255])
+    const a = removeDigitalWatermark(src)
+    const b = removeDigitalWatermark(src)
+    assert.deepEqual(a.data, b.data)
   })
 })

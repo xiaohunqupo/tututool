@@ -50,7 +50,7 @@ const zh = {
   'tool.tone': '色彩',
   'tool.filter': '滤镜',
   'tool.common': '常用',
-  'tool.matting': '抠图',
+  'tool.matting': '移除',
   'tool.close': '关闭',
   'tool.rail': '编辑工具',
 
@@ -70,7 +70,7 @@ const zh = {
   'matting.failed': '处理失败',
   'matting.removeBg': '移除背景',
   'matting.removeWatermark': '移除水印',
-  'matting.removeAiWatermark': '移除AI水印',
+  'matting.removeDigitalWatermark': '移除数字水印',
 
   'filter.tone': '色彩',
   'filter.presets': '滤镜',
@@ -375,7 +375,7 @@ const en: Record<MessageKey, string> = {
   'tool.tone': 'Color',
   'tool.filter': 'Filters',
   'tool.common': 'Common',
-  'tool.matting': 'Cutout',
+  'tool.matting': 'Remove',
   'tool.close': 'Close',
   'tool.rail': 'Edit tools',
 
@@ -395,7 +395,7 @@ const en: Record<MessageKey, string> = {
   'matting.failed': 'Processing failed',
   'matting.removeBg': 'Remove BG',
   'matting.removeWatermark': 'Remove watermark',
-  'matting.removeAiWatermark': 'Remove AI mark',
+  'matting.removeDigitalWatermark': 'Remove digital mark',
 
   'filter.tone': 'Color',
   'filter.presets': 'Filters',

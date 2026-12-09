@@ -1,6 +1,6 @@
-/** Classical in-browser matting helpers for the 抠图 tool. */
+/** Classical in-browser helpers for the 移除 tool. */
 
-export type MattingAction = 'removeBg' | 'removeWatermark' | 'removeAiWatermark'
+export type MattingAction = 'removeBg' | 'removeWatermark' | 'removeDigitalWatermark'
 
 type Rgba = { r: number; g: number; b: number; a: number }
 
@@ -280,15 +280,92 @@ function localVarianceLuma(
   return Math.max(0, sumSq / n - mean * mean)
 }
 
+function cornerRects(w: number, h: number) {
+  const bw = Math.max(24, Math.round(w * 0.22))
+  const bh = Math.max(24, Math.round(h * 0.18))
+  return [
+    { x0: 0, y0: 0, x1: bw, y1: bh },
+    { x0: w - bw, y0: 0, x1: w, y1: bh },
+    { x0: 0, y0: h - bh, x1: bw, y1: h },
+    { x0: w - bw, y0: h - bh, x1: w, y1: h },
+  ]
+}
+
+/** Inpaint typical AI generator corner badges / logos (mutates `out`). */
+function inpaintCornerAiBadges(out: ImageData) {
+  const { width: w, height: h } = out
+  const mask = buildMask(w, h)
+  const rects = cornerRects(w, h)
+
+  for (const rect of rects) {
+    const scores: number[] = []
+    for (let y = rect.y0; y < rect.y1; y++) {
+      for (let x = rect.x0; x < rect.x1; x++) {
+        scores.push(localVarianceLuma(out.data, w, h, x, y, 2))
+      }
+    }
+    if (!scores.length) continue
+    const sorted = scores.slice().sort((a, b) => a - b)
+    const median = sorted[Math.floor(sorted.length / 2)]!
+    const thr = Math.max(80, median * 2.4)
+
+    for (let y = rect.y0; y < rect.y1; y++) {
+      for (let x = rect.x0; x < rect.x1; x++) {
+        const i = idx(x, y, w)
+        if (out.data[i + 3] < 8) continue
+        const r = out.data[i]
+        const g = out.data[i + 1]
+        const b = out.data[i + 2]
+        const max = Math.max(r, g, b)
+        const min = Math.min(r, g, b)
+        const sat = max === 0 ? 0 : (max - min) / max
+        const varL = localVarianceLuma(out.data, w, h, x, y, 2)
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b
+        const nearEdge =
+          x - rect.x0 < 4 ||
+          rect.x1 - x < 4 ||
+          y - rect.y0 < 4 ||
+          rect.y1 - y < 4 ||
+          x < 6 ||
+          y < 6 ||
+          w - 1 - x < 6 ||
+          h - 1 - y < 6
+        if (varL >= thr && (sat < 0.35 || nearEdge) && (luma > 40 || nearEdge)) {
+          mask[y * w + x] = 1
+        }
+      }
+    }
+  }
+
+  const grown = dilateMask(mask, w, h, 2)
+  let flagged = 0
+  for (let i = 0; i < grown.length; i++) if (grown[i]) flagged++
+  const maxCornerBudget = Math.round(w * h * 0.06)
+  if (flagged > 40 && flagged < maxCornerBudget) {
+    inpaintMasked(out.data, grown, w, h, 18)
+  } else if (flagged >= maxCornerBudget) {
+    const limited = buildMask(w, h)
+    for (const rect of rects) {
+      for (let y = rect.y0; y < rect.y1; y++) {
+        for (let x = rect.x0; x < rect.x1; x++) {
+          if (grown[y * w + x]) limited[y * w + x] = 1
+        }
+      }
+    }
+    inpaintMasked(out.data, limited, w, h, 10)
+  }
+}
+
 /**
- * Remove common semi-transparent overlays (pale logos / tiled marks) by
- * detecting low-saturation bright/dark residuals and inpainting them.
+ * Remove watermarks: corner AI badges first, then common semi-transparent
+ * overlays (pale logos / tiled marks) via low-sat residual detection + inpaint.
  */
 export function removeWatermark(imageData: ImageData): ImageData {
   const { width: w, height: h, data } = imageData
   const out = new ImageData(new Uint8ClampedArray(data), w, h)
-  const mask = buildMask(w, h)
+  inpaintCornerAiBadges(out)
 
+  const mask = buildMask(w, h)
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
       const i = idx(x, y, w)
@@ -301,7 +378,6 @@ export function removeWatermark(imageData: ImageData): ImageData {
       const min = Math.min(r, g, b)
       const sat = max === 0 ? 0 : (max - min) / max
       const luma = 0.299 * r + 0.587 * g + 0.114 * b
-      // Neighborhood mean (excluding center).
       let nr = 0
       let ng = 0
       let nb = 0
@@ -336,92 +412,162 @@ export function removeWatermark(imageData: ImageData): ImageData {
   return out
 }
 
-function cornerRects(w: number, h: number) {
-  const bw = Math.max(24, Math.round(w * 0.22))
-  const bh = Math.max(24, Math.round(h * 0.18))
-  return [
-    { x0: 0, y0: 0, x1: bw, y1: bh },
-    { x0: w - bw, y0: 0, x1: w, y1: bh },
-    { x0: 0, y0: h - bh, x1: bw, y1: h },
-    { x0: w - bw, y0: h - bh, x1: w, y1: h },
-  ]
+/** Deterministic PRNG — same image → same jam (stable history / re-run). */
+function mulberry32(seed: number) {
+  let s = seed >>> 0
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0
+    let t = s
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
 }
 
 /**
- * Target typical AI generator corner badges / logos and inpaint them.
+ * Overwrite carrier with an unrelated random “cover” mark (LSB + tiny luma
+ * dither). Jams fragile / classic detectors; not a real SynthID embed.
  */
-export function removeAiWatermark(imageData: ImageData): ImageData {
+function jamDigitalWatermarkCover(out: ImageData) {
+  const { width: w, height: h, data } = out
+  let seed = (w * 73856093) ^ (h * 19349663) ^ 0x9e3779b9
+  const sample = Math.min(data.length, 256)
+  for (let i = 0; i < sample; i += 4) {
+    seed ^= (data[i]! * (i + 1)) ^ (data[i + 1]! << 5) ^ (data[i + 2]! << 11)
+  }
+  const rnd = mulberry32(seed >>> 0)
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = idx(x, y, w)
+      if (data[i + 3]! < 8) continue
+      data[i] = (data[i]! & 0xfe) | (rnd() < 0.5 ? 0 : 1)
+      data[i + 1] = (data[i + 1]! & 0xfe) | (rnd() < 0.5 ? 0 : 1)
+      data[i + 2] = (data[i + 2]! & 0xfe) | (rnd() < 0.5 ? 0 : 1)
+      // Sparse ±1 luma nudge breaks simple correlation detectors.
+      if (rnd() < 0.32) {
+        const d = Math.sin((x * 12.9898 + y * 78.233) * 0.017) >= 0 ? 1 : -1
+        data[i] = clampByte(data[i]! + d)
+        data[i + 1] = clampByte(data[i + 1]! + d)
+        data[i + 2] = clampByte(data[i + 2]! + d)
+      }
+    }
+  }
+}
+
+/**
+ * Best-effort scrub of invisible / steganographic watermarks (LSB payloads,
+ * fragile high-frequency embeds, mild chroma carriers), then jam leftovers
+ * with a random cover mark. Robust AI marks (SynthID-class etc.) may only
+ * be weakened, not fully erased.
+ */
+export function removeDigitalWatermark(imageData: ImageData): ImageData {
   const { width: w, height: h, data } = imageData
   const out = new ImageData(new Uint8ClampedArray(data), w, h)
-  const mask = buildMask(w, h)
-  const rects = cornerRects(w, h)
 
-  for (const rect of rects) {
-    // Build a rough anomaly map inside the corner.
-    const scores: number[] = []
-    for (let y = rect.y0; y < rect.y1; y++) {
-      for (let x = rect.x0; x < rect.x1; x++) {
-        scores.push(localVarianceLuma(out.data, w, h, x, y, 2))
-      }
-    }
-    if (!scores.length) continue
-    const sorted = scores.slice().sort((a, b) => a - b)
-    const median = sorted[Math.floor(sorted.length / 2)]!
-    const thr = Math.max(80, median * 2.4)
+  // Pass 1: wipe classic LSB stego (2 bits ≈ ±3 levels).
+  for (let i = 0; i < out.data.length; i += 4) {
+    if (out.data[i + 3]! < 8) continue
+    out.data[i] = out.data[i]! & 0xfc
+    out.data[i + 1] = out.data[i + 1]! & 0xfc
+    out.data[i + 2] = out.data[i + 2]! & 0xfc
+  }
 
-    for (let y = rect.y0; y < rect.y1; y++) {
-      for (let x = rect.x0; x < rect.x1; x++) {
-        const i = idx(x, y, w)
-        if (out.data[i + 3] < 8) continue
-        const r = out.data[i]
-        const g = out.data[i + 1]
-        const b = out.data[i + 2]
-        const max = Math.max(r, g, b)
-        const min = Math.min(r, g, b)
-        const sat = max === 0 ? 0 : (max - min) / max
-        const varL = localVarianceLuma(out.data, w, h, x, y, 2)
-        const luma = 0.299 * r + 0.587 * g + 0.114 * b
-        // Logos: sharp local contrast, often low-sat light/dark marks near edges.
-        const nearEdge =
-          x - rect.x0 < 4 ||
-          rect.x1 - x < 4 ||
-          y - rect.y0 < 4 ||
-          rect.y1 - y < 4 ||
-          x < 6 ||
-          y < 6 ||
-          w - 1 - x < 6 ||
-          h - 1 - y < 6
-        if (varL >= thr && (sat < 0.35 || nearEdge) && (luma > 40 || nearEdge)) {
-          mask[y * w + x] = 1
+  // Pass 2: damp small high-frequency residuals (keep strong edges).
+  const spatial = new Uint8ClampedArray(out.data)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = idx(x, y, w)
+      if (spatial[i + 3]! < 8) continue
+      let r = 0
+      let g = 0
+      let b = 0
+      let n = 0
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx
+          const ny = y + dy
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+          const j = idx(nx, ny, w)
+          if (spatial[j + 3]! < 8) continue
+          r += spatial[j]!
+          g += spatial[j + 1]!
+          b += spatial[j + 2]!
+          n++
         }
       }
+      if (!n) continue
+      r /= n
+      g /= n
+      b /= n
+      const res =
+        Math.abs(spatial[i]! - r) +
+        Math.abs(spatial[i + 1]! - g) +
+        Math.abs(spatial[i + 2]! - b)
+      // Tiny residuals → stego-like; large residuals → structure.
+      const t = 0.58 * (1 - Math.min(1, res / 48))
+      out.data[i] = clampByte(spatial[i]! * (1 - t) + r * t)
+      out.data[i + 1] = clampByte(spatial[i + 1]! * (1 - t) + g * t)
+      out.data[i + 2] = clampByte(spatial[i + 2]! * (1 - t) + b * t)
     }
   }
 
-  // Drop tiny speckles: keep components with enough mass in a corner.
-  const grown = dilateMask(mask, w, h, 2)
-  // Only keep if enough pixels flagged (avoid nuking busy corner content).
-  let flagged = 0
-  for (let i = 0; i < grown.length; i++) if (grown[i]) flagged++
-  const maxCornerBudget = Math.round(w * h * 0.06)
-  if (flagged > 40 && flagged < maxCornerBudget) {
-    inpaintMasked(out.data, grown, w, h, 18)
-  } else if (flagged >= maxCornerBudget) {
-    // Too aggressive — fall back to watermark pass on corners only.
-    const limited = buildMask(w, h)
-    for (const rect of rects) {
-      for (let y = rect.y0; y < rect.y1; y++) {
-        for (let x = rect.x0; x < rect.x1; x++) {
-          if (grown[y * w + x]) limited[y * w + x] = 1
+  // Pass 3: mild chroma smooth — many invisible marks ride Cb/Cr more than luma.
+  const chromaSrc = new Uint8ClampedArray(out.data)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = idx(x, y, w)
+      if (chromaSrc[i + 3]! < 8) continue
+      const r0 = chromaSrc[i]!
+      const g0 = chromaSrc[i + 1]!
+      const b0 = chromaSrc[i + 2]!
+      const y0 = 0.299 * r0 + 0.587 * g0 + 0.114 * b0
+      let cb = 0
+      let cr = 0
+      let n = 0
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx
+          const ny = y + dy
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+          const j = idx(nx, ny, w)
+          if (chromaSrc[j + 3]! < 8) continue
+          const r = chromaSrc[j]!
+          const g = chromaSrc[j + 1]!
+          const b = chromaSrc[j + 2]!
+          const yy = 0.299 * r + 0.587 * g + 0.114 * b
+          cb += b - yy
+          cr += r - yy
+          n++
         }
       }
+      if (!n) continue
+      cb /= n
+      cr /= n
+      // Keep 35% of original chroma so colors don't go muddy.
+      const cb0 = b0 - y0
+      const cr0 = r0 - y0
+      const cbOut = cb0 * 0.35 + cb * 0.65
+      const crOut = cr0 * 0.35 + cr * 0.65
+      out.data[i] = clampByte(y0 + crOut)
+      out.data[i + 1] = clampByte(y0 - 0.344136 * cbOut - 0.714136 * crOut)
+      out.data[i + 2] = clampByte(y0 + cbOut)
     }
-    // Thin: only keep high-variance subset already marked.
-    inpaintMasked(out.data, limited, w, h, 10)
   }
 
-  // Also run a light general watermark pass for translucent AI text overlays.
-  return removeWatermark(out)
+  // Pass 4: re-scrub 1 LSB — filtering can reintroduce bit patterns.
+  for (let i = 0; i < out.data.length; i += 4) {
+    if (out.data[i + 3]! < 8) continue
+    out.data[i] = out.data[i]! & 0xfe
+    out.data[i + 1] = out.data[i + 1]! & 0xfe
+    out.data[i + 2] = out.data[i + 2]! & 0xfe
+  }
+
+  // Pass 5: always jam with an unrelated cover mark (no separate option —
+  // this action is already a whole-image destructive scrub).
+  jamDigitalWatermarkCover(out)
+
+  return out
 }
 
 export function applyMattingAction(imageData: ImageData, action: MattingAction): ImageData {
@@ -430,8 +576,8 @@ export function applyMattingAction(imageData: ImageData, action: MattingAction):
       return removeBackground(imageData)
     case 'removeWatermark':
       return removeWatermark(imageData)
-    case 'removeAiWatermark':
-      return removeAiWatermark(imageData)
+    case 'removeDigitalWatermark':
+      return removeDigitalWatermark(imageData)
     default:
       return imageData
   }
