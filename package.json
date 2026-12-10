@@ -1,7 +1,7 @@
 {
   "name": "tututool",
   "private": false,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "tututool (图图兔) — pure-frontend image preview, editor, and converter",
   "license": "(MIT OR MulanPSL-2.0)",
