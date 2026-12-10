@@ -335,8 +335,14 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+function clipboardImageAsFile(blob: Blob): File {
+  if (blob instanceof File && blob.name) return blob
+  const mime = blob.type || 'image/png'
+  const ext = mime === 'image/jpeg' ? 'jpg' : mime.split('/')[1] || 'png'
+  return new File([blob], `paste.${ext}`, { type: mime })
+}
+
 async function onPaste(e: ClipboardEvent) {
-  if (workspace.mode !== 'edit') return
   if (isFormFieldTarget(e.target) || api.isEditingAnnotationText()) return
 
   // Image paste is driven by the OS clipboard only — not the in-app annotation buffer.
@@ -344,12 +350,20 @@ async function onPaste(e: ClipboardEvent) {
   if (!image) image = await imageBlobFromSystemClipboard()
   if (image) {
     e.preventDefault()
-    const ok = await api.pasteClipboardImageAsSticker(image)
+    const file = clipboardImageAsFile(image)
+    // Browse: open as the document. Edit: paste as a sticker.
+    if (workspace.mode === 'preview') {
+      await openFile(file)
+      return
+    }
+    if (workspace.mode !== 'edit') return
+    const ok = await api.pasteClipboardImageAsSticker(file)
     if (!ok) MessagePlugin.error(t('annotate.pasteImageFailed'))
     return
   }
 
   // Separate path: duplicate in-app annotations (Ctrl+C selection), annotate tool only.
+  if (workspace.mode !== 'edit') return
   if (editor.activeTool !== 'annotate' || !api.hasAnnotationClipboard()) return
   e.preventDefault()
   void api.pasteAnnotations()
