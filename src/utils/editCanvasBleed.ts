@@ -216,6 +216,28 @@ export function screenOffsetToScene(
 }
 
 /**
+ * Map a pointer on the edit Fabric canvas element (CSS px from its top-left)
+ * → document scene coords.
+ *
+ * Fabric's getScenePoint applies viewportTranslate before CSS/retina unscale,
+ * which shifts points by `bleed*(1 - 1/zoom)` whenever zoom ≠ 1. Use this
+ * instead for annotate hit-testing / drag-create / cutout marquee.
+ */
+export function cssPointerToDocumentScene(
+  cssX: number,
+  cssY: number,
+  zoom: number,
+  bleed: number,
+) {
+  const z = Math.max(1e-9, Number.isFinite(zoom) ? zoom : 1)
+  const b = Math.max(0, Number.isFinite(bleed) ? bleed : 0)
+  return {
+    x: cssX / z - b,
+    y: cssY / z - b,
+  }
+}
+
+/**
  * CSS `transform` other than none makes overflow:visible compute as auto,
  * which clips descendants that paint past the border box (selection controls).
  */

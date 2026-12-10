@@ -32,6 +32,7 @@ import {
   sceneRectDetachDistance,
   sceneRectNearDocument,
   screenOffsetToScene,
+  cssPointerToDocumentScene,
   scrollCompensationForBleedDelta,
   scrollDeltaToCenterCard,
   scrollDeltaToRevealSceneRect,
@@ -74,6 +75,21 @@ describe('editCanvasBleedLayout', () => {
     const scene = screenOffsetToScene(width * zoom, height * zoom, layout)
     assert.ok(Math.abs(scene.x - width) < 1e-6)
     assert.ok(Math.abs(scene.y - height) < 1e-6)
+  })
+
+  it('maps fabric-canvas CSS pointers to document scene at every zoom', () => {
+    const bleed = SHAPE_CANVAS_BLEED
+    for (const zoom of [0.5, 1, 1.5, 2]) {
+      // Document origin sits at fabric CSS (bleed×zoom, bleed×zoom).
+      const origin = cssPointerToDocumentScene(bleed * zoom, bleed * zoom, zoom, bleed)
+      assert.ok(Math.abs(origin.x) < 1e-9, `origin x at zoom=${zoom}`)
+      assert.ok(Math.abs(origin.y) < 1e-9, `origin y at zoom=${zoom}`)
+      // Fabric getScenePoint wrongly yields bleed*(1/zoom - 1) here when zoom≠1.
+      const buggy = (bleed * zoom - bleed) / zoom
+      if (zoom !== 1) {
+        assert.notEqual(Math.round(buggy * 1e6), 0)
+      }
+    }
   })
 
   it('forces bleed 0 while cropping', () => {

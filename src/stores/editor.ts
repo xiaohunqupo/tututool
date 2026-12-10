@@ -81,6 +81,11 @@ export const useEditorStore = defineStore('editor', () => {
     annotateLayout.value = 'sticker'
   }
 
+  /** Append a sticker thumb without entering stamp-follow mode (e.g. cutout). */
+  function appendStickerToPalette(sticker: AnnotateSticker) {
+    stickerPalette.value = [...stickerPalette.value, sticker]
+  }
+
   function beginStickerEdit() {
     stickerEditing.value = true
     annotateLayout.value = 'sticker'
@@ -145,6 +150,7 @@ export const useEditorStore = defineStore('editor', () => {
     setActiveSticker,
     cancelStickerMode,
     addStickerToPalette,
+    appendStickerToPalette,
     beginStickerEdit,
     endStickerEdit,
     setTool,

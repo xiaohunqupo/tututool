@@ -15,6 +15,8 @@ export type EditorTool =
 
 export type AnnotateLayout =
   | 'select'
+  | 'selectRect'
+  | 'selectFree'
   | 'text'
   | 'rect'
   | 'circle'

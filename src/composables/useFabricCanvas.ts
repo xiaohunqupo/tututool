@@ -40,12 +40,21 @@ import {
   selectionControlStyleForZoom,
   editCanvasPaintScale,
   clampDrawScenePoint,
+  cssPointerToDocumentScene,
 } from '@/utils/editCanvasBleed'
 import {
   patchAnnotationFillClipToDocument,
   patchCanvasAnnotationFillClips,
 } from '@/utils/annotationDocFillClip'
 import { isCommonAnnotateLayout } from '@/utils/commonAnnotateActions'
+import { catalogs } from '@/i18n/messages'
+import { useLocaleStore } from '@/stores/locale'
+import {
+  canvasToPngDataUrl,
+  extractAndPunchCutout,
+  type CutoutPoint,
+  type CutoutRegion,
+} from '@/utils/selectionCutout'
 
 export { SHAPE_CANVAS_BLEED }
 
@@ -316,6 +325,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   const canvasRef = shallowRef<Canvas | null>(null)
   const workspace = useWorkspaceStore()
   const editor = useEditorStore()
+  const locale = useLocaleStore()
   let afterHistoryRestore: (() => void) | null = null
   const history = createHistory(() => canvasRef.value, {
     onRestore: () => afterHistoryRestore?.(),
@@ -1830,6 +1840,33 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return clampDrawScenePoint(p, width, height)
   }
 
+  /**
+   * Pointer → document scene. Avoid canvas.getScenePoint in edit mode: with
+   * shape bleed + zoom≠1 it offsets by bleed*(1 - 1/zoom), so drag previews
+   * (cutout marquee, shapes) drift away from the cursor.
+   */
+  function documentScenePointFromEvent(e: Event) {
+    const canvas = canvasRef.value
+    if (!canvas) return { x: 0, y: 0 }
+    if (isCropping()) {
+      return clampPointerToDocument(canvas.getScenePoint(e))
+    }
+    const el = canvas.upperCanvasEl
+    const me = e as MouseEvent
+    if (!el || !Number.isFinite(me.clientX) || !Number.isFinite(me.clientY)) {
+      return clampPointerToDocument(canvas.getScenePoint(e))
+    }
+    const bounds = el.getBoundingClientRect()
+    return clampPointerToDocument(
+      cssPointerToDocumentScene(
+        me.clientX - bounds.left,
+        me.clientY - bounds.top,
+        workspace.zoom,
+        workspace.shapeBleed,
+      ),
+    )
+  }
+
   function patchAnnotationObjectsFillClip(objects?: FabricObject[]) {
     const canvas = canvasRef.value
     const list = objects ?? canvas?.getObjects() ?? []
@@ -2859,6 +2896,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return isAnnotateToolActive() && editor.annotateLayout !== 'select'
   }
 
+  /** Paint-like rect / free-form cutout tools in the 剪切 group. */
+  function isCutoutSelectLayout() {
+    if (!isAnnotateToolActive()) return false
+    const layout = editor.annotateLayout
+    return layout === 'selectRect' || layout === 'selectFree'
+  }
+
+  function isPointerSelectFamily(layout: AnnotateLayout = editor.annotateLayout) {
+    return layout === 'select' || layout === 'selectRect' || layout === 'selectFree'
+  }
+
   /** Filter / tone / common / matting: view-only — no object drag or transform handles. */
   function isViewOnlyTool(tool: typeof editor.activeTool) {
     if (isCommonQuickAnnotate()) return false
@@ -2916,7 +2964,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (workspace.mode === 'edit' && !isCropping()) {
       setInteractive(true)
     }
-    if (isDragDrawLayout()) {
+    if (isCutoutSelectLayout()) {
+      canvas.selection = false
+      canvas.defaultCursor = 'crosshair'
+      // Over existing annotations → move (same as shape / brush create tools).
+      canvas.hoverCursor = 'move'
+    } else if (isDragDrawLayout()) {
       canvas.selection = false
       canvas.defaultCursor = editor.annotateLayout === 'text' ? 'text' : 'crosshair'
       // Over existing annotations → move, empty canvas → draw cursor.
@@ -2968,9 +3021,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return editor.activeTool === 'annotate' && editor.annotateLayout === 'sticker'
   }
 
-  /** Draw tools that keep crosshair until the pointer hits an existing annotation. */
+  /** Draw / cut tools that keep crosshair until the pointer hits an existing annotation. */
   function isAnnotateDrawLayout() {
-    return isDragDrawLayout() || isFreeDrawLayout()
+    return isDragDrawLayout() || isFreeDrawLayout() || isCutoutSelectLayout()
   }
 
   type AnnotationObject = FabricObject & { ttMain?: boolean }
@@ -4788,6 +4841,143 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.markDirty()
   }
 
+  /**
+   * Rasterize the main image into a canvas whose pixels map 1:1 to object local
+   * coords (and document space when the main sits at 0,0 scale 1).
+   * Avoid FabricImage.toCanvasElement — it centers into getBoundingRect and can
+   * pad the bitmap so scene coords no longer match pixel indices.
+   */
+  function mainImagePixelCanvas(main: FabricImage): HTMLCanvasElement | null {
+    const el = main.getElement() as CanvasImageSource | undefined
+    if (!el) return null
+    const srcW = Math.max(1, Math.round(main.width || 1))
+    const srcH = Math.max(1, Math.round(main.height || 1))
+    const out = document.createElement('canvas')
+    out.width = srcW
+    out.height = srcH
+    const ctx = out.getContext('2d')
+    if (!ctx) return null
+    ctx.drawImage(el, 0, 0, srcW, srcH)
+    return out
+  }
+
+  /** Scene-space region → main-image local pixels (annotate: usually identity). */
+  function sceneRegionToMainLocal(
+    main: FabricImage,
+    region: CutoutRegion,
+  ): CutoutRegion {
+    const originLeft = main.left ?? 0
+    const originTop = main.top ?? 0
+    const scaleX = Math.abs(main.scaleX || 1) || 1
+    const scaleY = Math.abs(main.scaleY || 1) || 1
+    const toLocal = (x: number, y: number) => ({
+      x: (x - originLeft) / scaleX,
+      y: (y - originTop) / scaleY,
+    })
+    if (region.kind === 'rect') {
+      const tl = toLocal(region.left, region.top)
+      return {
+        kind: 'rect',
+        left: tl.x,
+        top: tl.y,
+        width: region.width / scaleX,
+        height: region.height / scaleY,
+      }
+    }
+    return {
+      kind: 'free',
+      points: region.points.map((p) => toLocal(p.x, p.y)),
+    }
+  }
+
+  /**
+   * Paint-like selection: cut pixels from the main image into a sticker,
+   * append to the palette, keep the cut tool armed, select the new sticker.
+   */
+  async function commitCutoutSelection(region: CutoutRegion) {
+    const canvas = canvasRef.value
+    const main = getMainImage()
+    if (!canvas || !main || isCropping()) return false
+
+    const srcEl = mainImagePixelCanvas(main)
+    if (!srcEl) return false
+    const srcW = srcEl.width
+    const srcH = srcEl.height
+    const localRegion = sceneRegionToMainLocal(main, region)
+    const result = extractAndPunchCutout(srcEl, srcW, srcH, localRegion)
+    if (!result) return false
+
+    const cutoutUrl = canvasToPngDataUrl(result.cutout)
+    const punchedUrl = canvasToPngDataUrl(result.punched)
+    const { bounds } = result
+    const scaleX = Math.abs(main.scaleX || 1) || 1
+    const scaleY = Math.abs(main.scaleY || 1) || 1
+    const sceneLeft = (main.left ?? 0) + bounds.left * scaleX
+    const sceneTop = (main.top ?? 0) + bounds.top * scaleY
+
+    const nextMain = await FabricImage.fromURL(punchedUrl)
+    ;(nextMain as FabricObject & { ttMain?: boolean }).ttMain = true
+    lockMainImage(nextMain)
+    nextMain.set({
+      originX: 'left',
+      originY: 'top',
+      left: main.left ?? 0,
+      top: main.top ?? 0,
+      scaleX: main.scaleX ?? 1,
+      scaleY: main.scaleY ?? 1,
+      angle: main.angle ?? 0,
+      flipX: Boolean(main.flipX),
+      flipY: Boolean(main.flipY),
+    })
+    canvas.remove(main)
+    canvas.add(nextMain)
+    canvas.sendObjectToBack(nextMain)
+
+    const sticker = (await FabricImage.fromURL(cutoutUrl, {
+      crossOrigin: 'anonymous',
+    })) as StickerObject
+    sticker.set({
+      left: sceneLeft,
+      top: sceneTop,
+      originX: 'left',
+      originY: 'top',
+      scaleX,
+      scaleY,
+    })
+    sticker.ttSticker = true
+    // Cutout already encodes free-form alpha — start as a plain bitmap sticker.
+    editor.stickerOpacity = 100
+    editor.stickerFill = ''
+    editor.stickerShape = 'rect'
+    applyStickerAppearance(sticker)
+    canvas.add(sticker)
+
+    const id = `sticker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const name =
+      catalogs[locale.locale]?.['annotate.cutoutSticker'] ??
+      catalogs.zh['annotate.cutoutSticker']
+    editor.appendStickerToPalette({ id, name, url: cutoutUrl })
+    // Stay on the cut tool so the next drag can cut again; still select the
+    // new sticker so detail shows贴图 controls until the next cut starts.
+    canvas.setActiveObject(sticker)
+    syncSelectionDetail()
+    refreshShapeBleed({ allowShrink: false })
+    canvas.requestRenderAll()
+    history.push()
+    workspace.markDirty()
+    return true
+  }
+
+  function freePathData(points: CutoutPoint[], closed = false) {
+    if (points.length === 0) return ''
+    let d = `M ${points[0].x} ${points[0].y}`
+    for (let i = 1; i < points.length; i++) {
+      d += ` L ${points[i].x} ${points[i].y}`
+    }
+    if (closed && points.length >= 3) d += ' Z'
+    return d
+  }
+
   function styleActiveSticker() {
     const canvas = canvasRef.value
     if (!canvas) return
@@ -5231,7 +5421,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       window.removeEventListener('keydown', onAnnotateCreateKeydown)
       clearAnnotateHoverHighlight()
       if (layout !== 'sticker') clearStickerGhost()
-      if (layout === 'select' || !annotateLike) {
+      if (isPointerSelectFamily(layout) || !annotateLike) {
         if (draftAnnotateObject) {
           canvas.remove(draftAnnotateObject)
           draftAnnotateObject = null
@@ -5258,9 +5448,181 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         return
       }
 
-      // Brush / shape / sticker create tools: Esc or right-click → select.
+      // Brush / shape / sticker / cutout tools: Esc or right-click → select.
       el?.addEventListener('contextmenu', onAnnotateCreateContextMenu)
       window.addEventListener('keydown', onAnnotateCreateKeydown)
+
+      // Paint-like cutout: drag a rect / free path, punch main → sticker.
+      if (layout === 'selectRect' || layout === 'selectFree') {
+        canvas.selection = false
+        canvas.defaultCursor = 'crosshair'
+        canvas.hoverCursor = 'move'
+        let originX = 0
+        let originY = 0
+        let lastX = 0
+        let lastY = 0
+        let marquee: Rect | null = null
+        let freeDraft: Path | null = null
+        const freePoints: CutoutPoint[] = []
+
+        const syncMarquee = () => {
+          if (!marquee) return
+          marquee.set({
+            left: Math.min(originX, lastX),
+            top: Math.min(originY, lastY),
+            width: Math.max(1, Math.abs(lastX - originX)),
+            height: Math.max(1, Math.abs(lastY - originY)),
+          })
+          marquee.setCoords()
+        }
+
+        canvas.on('mouse:down', (opt) => {
+          if (isAnnotateCreateRightClick(opt.e)) {
+            opt.e.preventDefault()
+            returnToAnnotateSelect()
+            return
+          }
+          if ((opt.e as MouseEvent).button !== 0) return
+          // Hit existing annotation → select/move it, but KEEP the cut tool
+          // armed (no detail-default conflict; cut itself has no「下一笔」细节).
+          if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
+            clearAnnotateHoverHighlight()
+            const hit = opt.target
+            if (hit && !(hit as { ttMain?: boolean }).ttMain) {
+              canvas.setActiveObject(hit)
+              syncSelectionDetail()
+              canvas.requestRenderAll()
+            }
+            return
+          }
+          clearAnnotateHoverHighlight()
+          const p = documentScenePointFromEvent(opt.e)
+          originX = p.x
+          originY = p.y
+          lastX = p.x
+          lastY = p.y
+          canvas.discardActiveObject()
+          if (layout === 'selectRect') {
+            // strokeWidth 0: fill box == cut box (dashed stroke would inflate perception).
+            marquee = new Rect({
+              left: p.x,
+              top: p.y,
+              originX: 'left',
+              originY: 'top',
+              width: 1,
+              height: 1,
+              fill: 'rgba(0, 120, 215, 0.18)',
+              stroke: '#0078d7',
+              strokeWidth: 0,
+              strokeDashArray: undefined,
+              selectable: false,
+              evented: false,
+              objectCaching: false,
+              excludeFromExport: true,
+            })
+            draftAnnotateObject = marquee
+            canvas.add(marquee)
+          } else {
+            freePoints.length = 0
+            freePoints.push({ x: p.x, y: p.y })
+            freeDraft = new Path(freePathData(freePoints, true), {
+              fill: 'rgba(0, 120, 215, 0.18)',
+              stroke: '#0078d7',
+              strokeWidth: 1,
+              strokeDashArray: [4, 3],
+              strokeUniform: true,
+              selectable: false,
+              evented: false,
+              objectCaching: false,
+              excludeFromExport: true,
+            })
+            draftAnnotateObject = freeDraft
+            canvas.add(freeDraft)
+          }
+          canvas.requestRenderAll()
+        })
+        canvas.on('mouse:move', (opt) => {
+          const cutting = Boolean(marquee || freeDraft)
+          if (cutting) {
+            syncAnnotateHoverHighlight(canvas, null, { drawing: true })
+            const p = documentScenePointFromEvent(opt.e)
+            lastX = p.x
+            lastY = p.y
+            if (marquee) {
+              syncMarquee()
+              canvas.requestRenderAll()
+              return
+            }
+            if (freeDraft) {
+              const last = freePoints[freePoints.length - 1]
+              if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 2) {
+                freePoints.push({ x: p.x, y: p.y })
+                const next = new Path(freePathData(freePoints, true), {
+                  fill: 'rgba(0, 120, 215, 0.18)',
+                  stroke: '#0078d7',
+                  strokeWidth: 1,
+                  strokeDashArray: [4, 3],
+                  strokeUniform: true,
+                  selectable: false,
+                  evented: false,
+                  objectCaching: false,
+                  excludeFromExport: true,
+                })
+                canvas.remove(freeDraft)
+                freeDraft = next
+                draftAnnotateObject = next
+                canvas.add(next)
+                canvas.requestRenderAll()
+              }
+            }
+            return
+          }
+          trackAnnotateDrawHover(canvas, opt.e, false)
+        })
+        canvas.on('mouse:up', (opt) => {
+          if (layout === 'selectRect') {
+            const box = marquee
+            marquee = null
+            draftAnnotateObject = null
+            if (!box || !canvas.getObjects().includes(box)) return
+            // Prefer live pointer corners over Fabric rect props (stroke/cache quirks).
+            if (opt?.e) {
+              const p = documentScenePointFromEvent(opt.e)
+              lastX = p.x
+              lastY = p.y
+            }
+            const left = Math.min(originX, lastX)
+            const top = Math.min(originY, lastY)
+            const width = Math.abs(lastX - originX)
+            const height = Math.abs(lastY - originY)
+            canvas.remove(box)
+            void commitCutoutSelection({ kind: 'rect', left, top, width, height }).then(
+              (ok) => {
+                if (!ok) canvas.requestRenderAll()
+              },
+            )
+            return
+          }
+          const draft = freeDraft
+          freeDraft = null
+          draftAnnotateObject = null
+          if (opt?.e) {
+            const p = documentScenePointFromEvent(opt.e)
+            const last = freePoints[freePoints.length - 1]
+            if (!last || Math.hypot(p.x - last.x, p.y - last.y) >= 1) {
+              freePoints.push({ x: p.x, y: p.y })
+            }
+          }
+          const points = freePoints.slice()
+          freePoints.length = 0
+          if (!draft || !canvas.getObjects().includes(draft)) return
+          canvas.remove(draft)
+          void commitCutoutSelection({ kind: 'free', points }).then((ok) => {
+            if (!ok) canvas.requestRenderAll()
+          })
+        })
+        return
+      }
 
       // Sticker: ghost follows pointer; left-click places; Esc / right-click → select.
       if (layout === 'sticker') {
@@ -5286,7 +5648,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             return
           }
           canvas.setCursor('copy')
-          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+          const p = documentScenePointFromEvent(opt.e)
           moveStickerGhost(p.x, p.y)
         })
         // Pointer left the canvas element — hide so the ghost doesn't linger.
@@ -5305,7 +5667,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           }
           const active = editor.stickerPalette.find((s) => s.id === editor.activeStickerId)
           if (!active) return
-          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+          const p = documentScenePointFromEvent(opt.e)
           canvas.discardActiveObject()
           void addSticker(active.url, p).then(() => {
             // Keep ghost on top for the next placement.
@@ -5368,7 +5730,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             return
           }
           clearAnnotateHoverHighlight()
-          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+          const p = documentScenePointFromEvent(opt.e)
           line = new Line([p.x, p.y, p.x, p.y], {
             stroke: editor.brushColor,
             strokeWidth: editor.brushWidth,
@@ -5384,7 +5746,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         canvas.on('mouse:move', (opt) => {
           if (line) {
             syncAnnotateHoverHighlight(canvas, null, { drawing: true })
-            const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+            const p = documentScenePointFromEvent(opt.e)
             line.set({ x2: p.x, y2: p.y })
             canvas.requestRenderAll()
             return
@@ -5588,7 +5950,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           return
         }
         clearAnnotateHoverHighlight()
-        const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+        const p = documentScenePointFromEvent(opt.e)
         originX = p.x
         originY = p.y
         shape = makeShape(p.x, p.y)
@@ -5600,7 +5962,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.on('mouse:move', (opt) => {
         if (shape) {
           syncAnnotateHoverHighlight(canvas, null, { drawing: true })
-          const p = clampPointerToDocument(canvas.getScenePoint(opt.e))
+          const p = documentScenePointFromEvent(opt.e)
           resizeShape(shape, p.x, p.y)
           canvas.requestRenderAll()
           return

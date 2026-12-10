@@ -17,6 +17,8 @@ export type EditorTool =
 /** Sub-layouts inside the unified annotate tool. */
 export type AnnotateLayout =
   | 'select'
+  | 'selectRect'
+  | 'selectFree'
   | 'text'
   | 'rect'
   | 'circle'

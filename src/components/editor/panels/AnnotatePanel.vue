@@ -49,6 +49,11 @@ const selectLayouts: LayoutItem[] = [
   { key: 'select', icon: 'select', labelKey: 'annotate.layout.select' },
 ]
 
+const cutLayouts: LayoutItem[] = [
+  { key: 'selectRect', icon: 'selectRect', labelKey: 'annotate.layout.selectRect' },
+  { key: 'selectFree', icon: 'selectFree', labelKey: 'annotate.layout.selectFree' },
+]
+
 const brushLayouts: LayoutItem[] = [
   { key: 'free', icon: 'freeDraw', labelKey: 'annotate.layout.free' },
 ]
@@ -117,7 +122,14 @@ const layout = computed(() => editor.annotateLayout)
 /** Detail toolbar: selected annotation wins; select+empty → none; else armed tool. */
 const detailLayout = computed<AnnotateLayout | null>(() => {
   if (editor.selectedDetailLayout) return editor.selectedDetailLayout
-  if (layout.value === 'select') return null
+  // Pointer / cutout tools: no “next stroke” defaults until something is selected.
+  if (
+    layout.value === 'select' ||
+    layout.value === 'selectRect' ||
+    layout.value === 'selectFree'
+  ) {
+    return null
+  }
   return layout.value
 })
 const isText = computed(() => detailLayout.value === 'text')
@@ -486,21 +498,42 @@ function setTextStrokeWidth(value: number) {
         {{ t('tool.annotate') }}
       </div>
 
-      <div class="annotate-group">
-        <div class="annotate-group-label">{{ t('annotate.group.select') }}</div>
-        <div class="layout-grid">
-          <div v-for="item in selectLayouts" :key="item.key" class="layout-cell">
-            <TtTooltip stretch :content="t(item.labelKey)">
-              <button
-                type="button"
-                class="layout-btn"
-                :class="{ active: layout === item.key }"
-                @click="pickLayout(item.key)"
-              >
-                <SvgIcon :name="item.icon" :size="22" />
-                <span>{{ t(item.labelKey) }}</span>
-              </button>
-            </TtTooltip>
+      <div class="annotate-group-row">
+        <div class="annotate-group annotate-group--compact">
+          <div class="annotate-group-label">{{ t('annotate.group.select') }}</div>
+          <div class="layout-grid layout-grid--compact">
+            <div v-for="item in selectLayouts" :key="item.key" class="layout-cell">
+              <TtTooltip stretch :content="t(item.labelKey)">
+                <button
+                  type="button"
+                  class="layout-btn"
+                  :class="{ active: layout === item.key }"
+                  @click="pickLayout(item.key)"
+                >
+                  <SvgIcon :name="item.icon" :size="22" />
+                  <span>{{ t(item.labelKey) }}</span>
+                </button>
+              </TtTooltip>
+            </div>
+          </div>
+        </div>
+
+        <div class="annotate-group annotate-group--compact">
+          <div class="annotate-group-label">{{ t('annotate.group.cut') }}</div>
+          <div class="layout-grid layout-grid--compact">
+            <div v-for="item in cutLayouts" :key="item.key" class="layout-cell">
+              <TtTooltip stretch :content="t(item.labelKey)">
+                <button
+                  type="button"
+                  class="layout-btn"
+                  :class="{ active: layout === item.key }"
+                  @click="pickLayout(item.key)"
+                >
+                  <SvgIcon :name="item.icon" :size="22" />
+                  <span>{{ t(item.labelKey) }}</span>
+                </button>
+              </TtTooltip>
+            </div>
           </div>
         </div>
       </div>
@@ -1245,6 +1278,11 @@ function setTextStrokeWidth(value: number) {
   gap: 8px;
   margin-top: 4px;
 }
+.annotate-group-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--td-comp-margin-s);
+}
 .annotate-group {
   display: flex;
   flex-direction: column;
@@ -1252,6 +1290,9 @@ function setTextStrokeWidth(value: number) {
   padding: 10px;
   border-radius: var(--td-radius-large);
   background: var(--td-bg-color-secondarycontainer);
+}
+.annotate-group--compact {
+  min-width: 0;
 }
 .annotate-group-label {
   display: flex;
@@ -1264,6 +1305,9 @@ function setTextStrokeWidth(value: number) {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--td-comp-margin-s);
+}
+.layout-grid--compact {
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
 }
 .layout-cell {
   min-width: 0;

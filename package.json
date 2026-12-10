@@ -63,7 +63,7 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "test:unit": "node --experimental-strip-types --test src/utils/snapModifier.test.ts src/utils/editCanvasBleed.test.ts src/utils/annotationDocFillClip.test.ts src/utils/imageMatting.test.ts src/stores/themeMode.test.ts src/styles/embedThemeIsolation.test.ts",
+    "test:unit": "node --experimental-strip-types --test src/utils/snapModifier.test.ts src/utils/editCanvasBleed.test.ts src/utils/annotationDocFillClip.test.ts src/utils/imageMatting.test.ts src/utils/selectionCutout.test.ts src/stores/themeMode.test.ts src/styles/embedThemeIsolation.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test": "npm run test:unit && npm run test:e2e"
