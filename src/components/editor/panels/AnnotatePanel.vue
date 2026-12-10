@@ -11,6 +11,7 @@ import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
+import ColorField from '@/components/editor/ColorField.vue'
 import { normalizeColor } from '@/utils/colorFormat'
 import { brushDetailControls } from '@/utils/brushLayouts'
 
@@ -396,6 +397,11 @@ function setTextBackground(value: string) {
 }
 
 function setTextStroke(value: string) {
+  if (!value) {
+    editor.textStrokeWidth = 0
+    applyText({ strokeWidth: 0, stroke: undefined })
+    return
+  }
   const next = normalizeColor(value)
   editor.textStroke = next
   if (editor.textStrokeWidth <= 0) editor.textStrokeWidth = 1
@@ -450,38 +456,14 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.stickerFill') }}
             </span>
             <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <TtTooltip :content="t('annotate.stickerFill')">
-                  <button type="button" class="color-trigger">
-                    <i
-                      class="color-swatch"
-                      :class="{ 'is-empty': !editor.stickerFill }"
-                      :style="{ '--swatch-color': editor.stickerFill || 'transparent' }"
-                    />
-                    <span class="color-value">{{ editor.stickerFill }}</span>
-                  </button>
-                </TtTooltip>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.stickerFill || '#e34d59'"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setStickerFill(v)"
-                  />
-                </template>
-              </t-popup>
-              <TtTooltip :content="t('annotate.clearStickerFill')">
-                <button
-                  type="button"
-                  class="tool-btn color-clear"
-                  :disabled="!editor.stickerFill"
-                  @click="setStickerFill('')"
-                >
-                  <SvgIcon name="cancel" :size="16" />
-                </button>
-              </TtTooltip>
+              <ColorField
+                :model-value="editor.stickerFill"
+                :tooltip="t('annotate.stickerFill')"
+                clearable
+                :clear-tooltip="t('annotate.clearStickerFill')"
+                empty-fallback="#e34d59"
+                @update:model-value="setStickerFill"
+              />
             </div>
           </div>
 
@@ -779,24 +761,11 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.textColor') }}
             </span>
             <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <TtTooltip :content="t('annotate.textColor')">
-                  <button type="button" class="color-trigger">
-                    <i class="color-swatch" :style="{ '--swatch-color': editor.textColor }" />
-                    <span class="color-value">{{ editor.textColor }}</span>
-                  </button>
-                </TtTooltip>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.textColor"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setTextColor(v)"
-                  />
-                </template>
-              </t-popup>
+              <ColorField
+                :model-value="editor.textColor"
+                :tooltip="t('annotate.textColor')"
+                @update:model-value="setTextColor"
+              />
             </div>
           </div>
 
@@ -806,38 +775,13 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.textFill') }}
             </span>
             <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <TtTooltip :content="t('annotate.textFill')">
-                  <button type="button" class="color-trigger">
-                    <i
-                      class="color-swatch"
-                      :class="{ 'is-empty': !editor.textBackground }"
-                      :style="{ '--swatch-color': editor.textBackground || 'transparent' }"
-                    />
-                    <span class="color-value">{{ editor.textBackground }}</span>
-                  </button>
-                </TtTooltip>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.textBackground || '#000000'"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setTextBackground(v)"
-                  />
-                </template>
-              </t-popup>
-              <TtTooltip :content="t('annotate.clearFill')">
-                <button
-                  type="button"
-                  class="tool-btn color-clear"
-                  :disabled="!editor.textBackground"
-                  @click="setTextBackground('')"
-                >
-                  <SvgIcon name="cancel" :size="16" />
-                </button>
-              </TtTooltip>
+              <ColorField
+                :model-value="editor.textBackground"
+                :tooltip="t('annotate.textFill')"
+                clearable
+                :clear-tooltip="t('annotate.clearFill')"
+                @update:model-value="setTextBackground"
+              />
             </div>
           </div>
 
@@ -847,43 +791,15 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.textStroke') }}
             </span>
             <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <TtTooltip :content="t('annotate.textStroke')">
-                  <button type="button" class="color-trigger">
-                    <i
-                      class="color-swatch"
-                      :class="{ 'is-empty': editor.textStrokeWidth <= 0 }"
-                      :style="{
-                        '--swatch-color':
-                          editor.textStrokeWidth > 0 ? editor.textStroke : 'transparent',
-                      }"
-                    />
-                    <span class="color-value">
-                      {{ editor.textStrokeWidth > 0 ? editor.textStroke : '' }}
-                    </span>
-                  </button>
-                </TtTooltip>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.textStroke"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setTextStroke(v)"
-                  />
-                </template>
-              </t-popup>
-              <TtTooltip :content="t('annotate.clearStroke')">
-                <button
-                  type="button"
-                  class="tool-btn color-clear"
-                  :disabled="editor.textStrokeWidth <= 0"
-                  @click="setTextStrokeWidth(0)"
-                >
-                  <SvgIcon name="cancel" :size="16" />
-                </button>
-              </TtTooltip>
+              <ColorField
+                :model-value="editor.textStroke"
+                :display-value="editor.textStrokeWidth > 0 ? editor.textStroke : ''"
+                :empty="editor.textStrokeWidth <= 0"
+                :tooltip="t('annotate.textStroke')"
+                clearable
+                :clear-tooltip="t('annotate.clearStroke')"
+                @update:model-value="setTextStroke"
+              />
             </div>
           </div>
 
@@ -965,38 +881,13 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.fill') }}
             </span>
             <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <TtTooltip :content="t('annotate.fill')">
-                  <button type="button" class="color-trigger">
-                    <i
-                      class="color-swatch"
-                      :class="{ 'is-empty': !editor.shapeFill }"
-                      :style="{ '--swatch-color': editor.shapeFill || 'transparent' }"
-                    />
-                    <span class="color-value">{{ editor.shapeFill }}</span>
-                  </button>
-                </TtTooltip>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.shapeFill || '#000000'"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setShapeFill(v)"
-                  />
-                </template>
-              </t-popup>
-              <TtTooltip :content="t('annotate.clearShapeFill')">
-                <button
-                  type="button"
-                  class="tool-btn color-clear"
-                  :disabled="!editor.shapeFill"
-                  @click="setShapeFill('')"
-                >
-                  <SvgIcon name="cancel" :size="16" />
-                </button>
-              </TtTooltip>
+              <ColorField
+                :model-value="editor.shapeFill"
+                :tooltip="t('annotate.fill')"
+                clearable
+                :clear-tooltip="t('annotate.clearShapeFill')"
+                @update:model-value="setShapeFill"
+              />
             </div>
           </div>
 
@@ -1006,38 +897,13 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.stroke') }}
             </span>
             <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <TtTooltip :content="t('annotate.stroke')">
-                  <button type="button" class="color-trigger">
-                    <i
-                      class="color-swatch"
-                      :class="{ 'is-empty': !editor.shapeStroke }"
-                      :style="{ '--swatch-color': editor.shapeStroke || 'transparent' }"
-                    />
-                    <span class="color-value">{{ editor.shapeStroke }}</span>
-                  </button>
-                </TtTooltip>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.shapeStroke || '#000000'"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setShapeStroke(v)"
-                  />
-                </template>
-              </t-popup>
-              <TtTooltip :content="t('annotate.clearStroke')">
-                <button
-                  type="button"
-                  class="tool-btn color-clear"
-                  :disabled="!editor.shapeStroke"
-                  @click="setShapeStroke('')"
-                >
-                  <SvgIcon name="cancel" :size="16" />
-                </button>
-              </TtTooltip>
+              <ColorField
+                :model-value="editor.shapeStroke"
+                :tooltip="t('annotate.stroke')"
+                clearable
+                :clear-tooltip="t('annotate.clearStroke')"
+                @update:model-value="setShapeStroke"
+              />
             </div>
           </div>
 
@@ -1120,28 +986,12 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.color') }}
             </span>
             <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <TtTooltip :content="t('annotate.color')">
-                  <button type="button" class="color-trigger">
-                    <i
-                      class="color-swatch"
-                      :class="{ 'is-empty': !editor.brushColor }"
-                      :style="{ '--swatch-color': editor.brushColor || 'transparent' }"
-                    />
-                    <span class="color-value">{{ editor.brushColor }}</span>
-                  </button>
-                </TtTooltip>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.brushColor || '#000000'"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setBrushColor(v)"
-                  />
-                </template>
-              </t-popup>
+              <ColorField
+                :model-value="editor.brushColor"
+                :tooltip="t('annotate.color')"
+                empty-fallback="#000000"
+                @update:model-value="setBrushColor"
+              />
             </div>
           </div>
         </div>
@@ -1256,24 +1106,11 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.color') }}
             </span>
             <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <TtTooltip :content="t('annotate.color')">
-                  <button type="button" class="color-trigger">
-                    <i class="color-swatch" :style="{ '--swatch-color': editor.brushColor }" />
-                    <span class="color-value">{{ editor.brushColor }}</span>
-                  </button>
-                </TtTooltip>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.brushColor"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setBrushColor(v)"
-                  />
-                </template>
-              </t-popup>
+              <ColorField
+                :model-value="editor.brushColor"
+                :tooltip="t('annotate.color')"
+                @update:model-value="setBrushColor"
+              />
             </div>
           </div>
         </div>
@@ -1303,38 +1140,14 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.stickerFill') }}
             </span>
             <div class="prop-controls">
-              <t-popup trigger="click" placement="bottom">
-                <TtTooltip :content="t('annotate.stickerFill')">
-                  <button type="button" class="color-trigger">
-                    <i
-                      class="color-swatch"
-                      :class="{ 'is-empty': !editor.stickerFill }"
-                      :style="{ '--swatch-color': editor.stickerFill || 'transparent' }"
-                    />
-                    <span class="color-value">{{ editor.stickerFill }}</span>
-                  </button>
-                </TtTooltip>
-                <template #content>
-                  <t-color-picker-panel
-                    :model-value="editor.stickerFill || '#e34d59'"
-                    format="HEX"
-                    enable-alpha
-                    :color-modes="['monochrome']"
-                    :recent-colors="null"
-                    @change="(v: string) => setStickerFill(v)"
-                  />
-                </template>
-              </t-popup>
-              <TtTooltip :content="t('annotate.clearStickerFill')">
-                <button
-                  type="button"
-                  class="tool-btn color-clear"
-                  :disabled="!editor.stickerFill"
-                  @click="setStickerFill('')"
-                >
-                  <SvgIcon name="cancel" :size="16" />
-                </button>
-              </TtTooltip>
+              <ColorField
+                :model-value="editor.stickerFill"
+                :tooltip="t('annotate.stickerFill')"
+                clearable
+                :clear-tooltip="t('annotate.clearStickerFill')"
+                empty-fallback="#e34d59"
+                @update:model-value="setStickerFill"
+              />
             </div>
           </div>
 
@@ -1615,20 +1428,21 @@ function setTextStrokeWidth(value: number) {
 .prop-controls {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
   flex: 1;
 }
 .prop-controls > :deep(.t-popup) {
   flex: 0 0 auto;
 }
-.color-trigger {
+/* Stroke-style chip (not a color field). */
+.color-trigger.stroke-trigger {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  width: 132px;
-  flex: 0 0 132px;
+  width: 108px;
+  flex: 0 0 108px;
   height: 32px;
   padding: 0 10px 0 6px;
   border: 1px solid var(--td-component-border);
@@ -1637,45 +1451,11 @@ function setTextStrokeWidth(value: number) {
   color: var(--tt-text-secondary);
   cursor: pointer;
 }
-.color-clear {
-  flex: 0 0 auto;
-}
-.color-trigger:hover {
+.color-trigger.stroke-trigger:hover {
   color: var(--tt-text);
   background: var(--td-bg-color-container-hover);
 }
-.color-swatch {
-  --swatch-color: transparent;
-  display: block;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  border: 1px solid color-mix(in srgb, var(--td-component-border) 80%, transparent);
-  flex: 0 0 auto;
-  background-color: transparent;
-  background-image:
-    linear-gradient(var(--swatch-color), var(--swatch-color)),
-    linear-gradient(45deg, #bbb 25%, transparent 25%),
-    linear-gradient(-45deg, #bbb 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #bbb 75%),
-    linear-gradient(-45deg, transparent 75%, #bbb 75%);
-  background-size:
-    auto,
-    8px 8px,
-    8px 8px,
-    8px 8px,
-    8px 8px;
-  background-position:
-    0 0,
-    0 0,
-    0 4px,
-    4px -4px,
-    -4px 0;
-}
-.color-swatch.is-empty {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--td-error-color) 55%, transparent);
-}
-.color-value {
+.color-trigger.stroke-trigger .color-value {
   flex: 1;
   min-width: 0;
   overflow: hidden;

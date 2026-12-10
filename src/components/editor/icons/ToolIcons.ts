@@ -63,6 +63,7 @@ import {
   PaintBucket,
   Pencil,
   PenTool,
+  Pipette,
   RotateCcw,
   RotateCw,
   Lasso,
@@ -105,6 +106,7 @@ export const toolIcons = {
   stickerEdit: { component: ImageEditIcon, source: 'tdesign' },
 
   text: { component: TextIcon, source: 'tdesign' },
+  eyedropper: { component: Pipette, source: 'lucide' },
   filter: { component: FilterIcon, source: 'tdesign' },
   tone: { component: TextformatColorIcon, source: 'tdesign' },
   toneLight: { component: SunnyIcon, source: 'tdesign' },
