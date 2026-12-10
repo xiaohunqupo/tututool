@@ -24,6 +24,14 @@ export type AnnotateLayout =
   | 'circle'
   | 'triangle'
   | 'free'
+  | 'brushPen'
+  | 'brushInk'
+  | 'brushAir'
+  | 'brushMarker'
+  | 'brushOil'
+  | 'brushPencil'
+  | 'brushWater'
+  | 'fill'
   | 'line'
   | 'arrow'
   | 'star'
@@ -31,6 +39,17 @@ export type AnnotateLayout =
   | 'location'
   | 'polygon'
   | 'sticker'
+
+/** Drag-to-paint brush layouts (excludes paint-bucket fill). */
+export type BrushLayout =
+  | 'free'
+  | 'brushPen'
+  | 'brushInk'
+  | 'brushAir'
+  | 'brushMarker'
+  | 'brushOil'
+  | 'brushPencil'
+  | 'brushWater'
 
 /** Session palette entry for image stickers (annotate → 贴图). */
 export type AnnotateSticker = {

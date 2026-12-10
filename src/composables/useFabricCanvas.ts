@@ -3,7 +3,6 @@ import {
   ActiveSelection,
   Canvas,
   FabricImage,
-  PencilBrush,
   Rect,
   Circle,
   Ellipse,
@@ -16,6 +15,18 @@ import {
   filters,
   type FabricObject,
 } from 'fabric'
+import {
+  createAnnotationPinControl,
+  pinControlLayoutForZoom,
+} from '@/utils/annotationPinControl'
+import { brushParamsFromEditor, createAnnotateBrush } from '@/lib/brushes'
+import { isBrushLayout, isFillLayout } from '@/utils/brushLayouts'
+import {
+  cropFloodFillResult,
+  floodFill,
+  parseCssColorToRgba,
+  toleranceToMaxDistance,
+} from '@/utils/floodFill'
 import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { createHistory, type HistoryApi } from '@/composables/useHistory'
@@ -372,6 +383,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     ttSticker?: boolean
     /** Which detail toolbar this annotation maps to (survives undo). */
     ttAnnotateKind?: AnnotateLayout
+    /** Brush/fill color for image-backed strokes (survives select). */
+    ttBrushColor?: string
   }
 
   function annotationObjects() {
@@ -512,7 +525,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
    * Crop only moves the main bitmap; unbaked overlays drift off the hole.
    */
   async function flattenAnnotationsIntoMain(opts?: { history?: boolean }) {
-    if (flattenAnnotationsInflight) return flattenAnnotationsInflight
+    // Await in-flight bake/flatten, then run our own pass (don't reuse bake's result).
+    if (flattenAnnotationsInflight) await flattenAnnotationsInflight
 
     flattenAnnotationsInflight = (async () => {
       const canvas = canvasRef.value
@@ -575,6 +589,110 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         workspace.markDirty()
       }
       return true
+    })().finally(() => {
+      flattenAnnotationsInflight = null
+    })
+
+    return flattenAnnotationsInflight
+  }
+
+  /**
+   * Pin control: rasterize the selected annotation(s) into the main image and
+   * remove them as selectable overlays (pixels only — no longer selectable).
+   */
+  async function bakeAnnotationIntoMain(target: FabricObject) {
+    if (flattenAnnotationsInflight) await flattenAnnotationsInflight
+
+    flattenAnnotationsInflight = (async () => {
+      const canvas = canvasRef.value
+      const main = getMainImage()
+      if (!canvas || !main || isCropping()) return false
+      // Target may have been removed while waiting on another bake/flatten.
+      if (!canvas.getObjects().includes(target) && !(target instanceof ActiveSelection)) {
+        return false
+      }
+
+      const candidates =
+        target instanceof ActiveSelection ? target.getObjects() : [target]
+      const toBake = candidates.filter((o) => {
+        const tag = o as OverlayObject
+        return Boolean(o) && !tag.ttMain && !tag.ttGhost && canvas.getObjects().includes(o)
+      })
+      if (toBake.length === 0) return false
+
+      const bakeSet = new Set(toBake)
+      const hidden: FabricObject[] = []
+      for (const obj of annotationObjects()) {
+        if (bakeSet.has(obj)) continue
+        if (obj.visible === false) continue
+        obj.set({ visible: false })
+        hidden.push(obj)
+      }
+
+      canvas.discardActiveObject()
+      clearAnnotateHoverHighlight()
+      canvas.requestRenderAll()
+
+      const restoreHidden = () => {
+        for (const obj of hidden) obj.set({ visible: true })
+      }
+
+      try {
+        const docW = Math.max(
+          1,
+          Math.round(workspace.meta?.width || workspace.canvasWidth || canvas.getWidth()),
+        )
+        const docH = Math.max(
+          1,
+          Math.round(workspace.meta?.height || workspace.canvasHeight || canvas.getHeight()),
+        )
+        const crop = exportCropFromCanvasSize(
+          canvas.getWidth(),
+          canvas.getHeight(),
+          docW,
+          docH,
+        )
+        const dataUrl = canvas.toDataURL({
+          format: 'png',
+          multiplier: 1,
+          left: crop.left,
+          top: crop.top,
+          width: crop.width,
+          height: crop.height,
+          enableRetinaScaling: false,
+        })
+
+        const next = await FabricImage.fromURL(dataUrl)
+        ;(next as FabricObject & { ttMain?: boolean }).ttMain = true
+        lockMainImage(next)
+        next.set({
+          originX: 'left',
+          originY: 'top',
+          left: 0,
+          top: 0,
+          scaleX: 1,
+          scaleY: 1,
+        })
+
+        canvas.remove(main)
+        for (const obj of toBake) canvas.remove(obj)
+        canvas.add(next)
+        canvas.sendObjectToBack(next)
+        restoreHidden()
+
+        // Allow bleed to shrink after removing overhanging overlays.
+        if (!isCropping()) refreshShapeBleed({ allowShrink: true })
+        history.push()
+        workspace.markDirty()
+        workspace.bumpContentRevision()
+        canvas.requestRenderAll()
+        return true
+      } catch (err) {
+        restoreHidden()
+        canvas.requestRenderAll()
+        console.warn('[tututool] bake annotation failed', err)
+        return false
+      }
     })().finally(() => {
       flattenAnnotationsInflight = null
     })
@@ -1903,6 +2021,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (key === 'mtr') {
       return opts?.dragging ? 'grabbing' : control.cursorStyle || 'grab'
     }
+    if (key === 'pin') {
+      return 'pointer'
+    }
     // Same 45° buckets as legacy Fabric findCornerQuadrant(control.x/y, angle).
     const cornerAngle =
       obj.getTotalAngle() + (Math.atan2(control.y, control.x) * 180) / Math.PI + 360
@@ -1932,9 +2053,41 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         control.cursorStyleHandler = () => control.cursorStyle || 'grab'
         continue
       }
+      if (key === 'pin') {
+        control.cursorStyle = 'pointer'
+        control.cursorStyleHandler = () => 'pointer'
+        continue
+      }
       control.cursorStyleHandler = (_e, ctrl, fabricObject) =>
         cursorForAnnotationControl(fabricObject, key, ctrl)
     }
+  }
+
+  /** Install / refresh the bake（固定）control beside the rotation stem. */
+  function ensureAnnotationPinControl(obj: FabricObject, zoom = workspace.zoom) {
+    const tag = obj as OverlayObject
+    if (tag.ttMain || tag.ttGhost) return
+    if (!obj.controls) return
+    const style = selectionControlStyleForZoom(zoom)
+    const layout = pinControlLayoutForZoom(zoom, style)
+    const existing = obj.controls.pin
+    if (existing) {
+      existing.offsetX = layout.offsetX
+      existing.offsetY = layout.offsetY
+      existing.sizeX = layout.size
+      existing.sizeY = layout.size
+      existing.touchSizeX = layout.touchSize
+      existing.touchSizeY = layout.touchSize
+      return
+    }
+    obj.controls.pin = createAnnotationPinControl(
+      {
+        onPin: (target) => {
+          void bakeAnnotationIntoMain(target)
+        },
+      },
+      layout,
+    )
   }
 
   /**
@@ -1944,6 +2097,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
    */
   function applySelectionControlScreenSize(obj: FabricObject, zoom = workspace.zoom) {
     if ((obj as FabricObject & { ttMain?: boolean }).ttMain) return
+    if ((obj as OverlayObject).ttGhost) return
     const style = selectionControlStyleForZoom(zoom)
     obj.set({
       cornerSize: style.cornerSize,
@@ -1952,6 +2106,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
     const mtr = obj.controls?.mtr
     if (mtr) mtr.offsetY = style.mtrOffsetY
+    ensureAnnotationPinControl(obj, zoom)
     bindAnnotationControlCursors(obj)
     obj.setCoords()
   }
@@ -2197,10 +2352,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     bindEditPaintScaling(canvas)
     appliedEditPaintScale = 1
     canvasRef.value = canvas
-    const brush = new PencilBrush(canvas)
-    brush.color = editor.brushColor
-    brush.width = editor.brushWidth
-    canvas.freeDrawingBrush = brush
+    canvas.freeDrawingBrush = createAnnotateBrush(
+      canvas,
+      'free',
+      brushParamsFromEditor(editor),
+    )
 
     canvas.on('object:modified', (opt) => {
       // Crop pans go through the DOM overlay; Fabric moves on the main image
@@ -2253,7 +2409,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
     canvas.on('path:created', (opt) => {
       const path = (opt as { path?: FabricObject }).path
-      if (path) tagAnnotateKind(path, 'free')
+      if (path) {
+        const layout = editor.annotateLayout
+        tagAnnotateKind(path, isBrushLayout(layout) ? layout : 'free')
+      }
       // Create tools leave objects unselected so detail = next-stroke defaults.
       canvas.discardActiveObject()
       if (!isCropping()) refreshShapeBleed({ allowShrink: false })
@@ -2272,10 +2431,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
     canvas.on('selection:created', () => {
       clearAnnotateHoverHighlight()
+      // ActiveSelection is created on the fly (not via object:added) — install pin here.
+      const active = canvas.getActiveObject()
+      if (active) applySelectionControlScreenSize(active)
       syncSelectionDetail()
     })
     canvas.on('selection:updated', () => {
       clearAnnotateHoverHighlight()
+      const active = canvas.getActiveObject()
+      if (active) applySelectionControlScreenSize(active)
       syncSelectionDetail()
     })
     canvas.on('selection:cleared', () => {
@@ -2940,11 +3104,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     if (!canvas) return
     const tool = editor.activeTool
-    canvas.isDrawingMode =
-      tool === 'annotate' && editor.annotateLayout === 'free'
-    if (canvas.freeDrawingBrush) {
-      canvas.freeDrawingBrush.color = editor.brushColor
-      canvas.freeDrawingBrush.width = editor.brushWidth
+    const layout = editor.annotateLayout
+    const brushArmed = tool === 'annotate' && isBrushLayout(layout)
+    canvas.isDrawingMode = brushArmed
+    if (brushArmed) {
+      canvas.freeDrawingBrush = createAnnotateBrush(
+        canvas,
+        layout,
+        brushParamsFromEditor(editor),
+      )
     }
     // Leaving Adjust commits the crop (same as Apply).
     if (tool !== 'adjust' && isCropping()) {
@@ -2974,12 +3142,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.defaultCursor = editor.annotateLayout === 'text' ? 'text' : 'crosshair'
       // Over existing annotations → move, empty canvas → draw cursor.
       canvas.hoverCursor = 'move'
-    } else if (isFreeDrawLayout()) {
+    } else if (isFreeDrawLayout() || isFillToolLayout()) {
+      // Keep selection off — applyToolEffects re-runs on brush/fill detail
+      // changes and must not re-enable marquee over the fill/brush create tools.
+      canvas.selection = false
       canvas.defaultCursor = 'crosshair'
       canvas.freeDrawingCursor = 'crosshair'
       canvas.hoverCursor = 'move'
     } else if (isStampLayout()) {
       clearAnnotateHoverHighlight()
+      canvas.selection = false
       // Empty canvas → stamp sticker; over existing annotations → move/select.
       canvas.defaultCursor = 'crosshair'
       canvas.hoverCursor = 'move'
@@ -3013,7 +3185,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function isFreeDrawLayout() {
-    return editor.activeTool === 'annotate' && editor.annotateLayout === 'free'
+    return editor.activeTool === 'annotate' && isBrushLayout(editor.annotateLayout)
+  }
+
+  function isFillToolLayout() {
+    return editor.activeTool === 'annotate' && isFillLayout(editor.annotateLayout)
   }
 
   /** Sticker: click empty canvas to place (import may auto-insert once). */
@@ -3023,7 +3199,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   /** Draw / cut tools that keep crosshair until the pointer hits an existing annotation. */
   function isAnnotateDrawLayout() {
-    return isDragDrawLayout() || isFreeDrawLayout() || isCutoutSelectLayout()
+    return (
+      isDragDrawLayout() ||
+      isFreeDrawLayout() ||
+      isCutoutSelectLayout() ||
+      isFillToolLayout()
+    )
   }
 
   type AnnotationObject = FabricObject & { ttMain?: boolean }
@@ -4546,6 +4727,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     ttStickerCornerRadius?: number
     ttStickerFill?: string
     ttAnnotateKind?: AnnotateLayout
+    ttBrushColor?: string
   }
 
   function isStickerObject(obj: FabricObject | null | undefined): obj is StickerObject {
@@ -4554,6 +4736,125 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   function tagAnnotateKind(obj: FabricObject, kind: AnnotateLayout) {
     ;(obj as OverlayObject).ttAnnotateKind = kind
+  }
+
+  /**
+   * Paint-bucket fill: sample the visible document at 1:1 (same export path as
+   * flatten — disable retina/paint-scale so click coords match pixels), then
+   * flood-fill and add a tight FabricImage overlay (unselected).
+   */
+  async function commitPaintBucketFill(sceneX: number, sceneY: number) {
+    const canvas = canvasRef.value
+    if (!canvas || isCropping()) return false
+
+    const docW = Math.max(
+      1,
+      Math.round(workspace.meta?.width || workspace.canvasWidth || canvas.getWidth()),
+    )
+    const docH = Math.max(
+      1,
+      Math.round(workspace.meta?.height || workspace.canvasHeight || canvas.getHeight()),
+    )
+    const x = Math.floor(sceneX)
+    const y = Math.floor(sceneY)
+    if (x < 0 || y < 0 || x >= docW || y >= docH) return false
+
+    canvas.discardActiveObject()
+    clearAnnotateHoverHighlight()
+    canvas.requestRenderAll()
+
+    const crop = exportCropFromCanvasSize(
+      canvas.getWidth(),
+      canvas.getHeight(),
+      docW,
+      docH,
+    )
+    // Match flattenAnnotationsIntoMain: logical doc pixels, not paint-scale buffer.
+    const dataUrl = canvas.toDataURL({
+      format: 'png',
+      multiplier: 1,
+      left: crop.left,
+      top: crop.top,
+      width: crop.width,
+      height: crop.height,
+      enableRetinaScaling: false,
+    })
+
+    const sample = document.createElement('canvas')
+    sample.width = docW
+    sample.height = docH
+    const sampleCtx = sample.getContext('2d', { willReadFrequently: true })
+    if (!sampleCtx) return false
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const bit = new Image()
+        bit.onload = () => {
+          sampleCtx.clearRect(0, 0, docW, docH)
+          sampleCtx.drawImage(bit, 0, 0, docW, docH)
+          resolve()
+        }
+        bit.onerror = () => reject(new Error('paint-bucket sample failed'))
+        bit.src = dataUrl
+      })
+    } catch {
+      return false
+    }
+
+    try {
+      const source = sampleCtx.getImageData(0, 0, docW, docH)
+      const fillRgba = parseCssColorToRgba(editor.brushColor || '#e34d59')
+      // Fully transparent fill paints nothing visible.
+      if (fillRgba[3] < 8) return false
+
+      const result = floodFill(
+        source,
+        x,
+        y,
+        fillRgba,
+        toleranceToMaxDistance(editor.fillTolerance),
+      )
+      if (!result) return false
+
+      const cropped = cropFloodFillResult(result)
+      const tile = document.createElement('canvas')
+      tile.width = cropped.imageData.width
+      tile.height = cropped.imageData.height
+      const tileCtx = tile.getContext('2d')
+      if (!tileCtx) return false
+      // Always copy into a context-created ImageData — plain buffers from the
+      // fill algorithm are not accepted by putImageData in browsers.
+      const pixels = tileCtx.createImageData(
+        cropped.imageData.width,
+        cropped.imageData.height,
+      )
+      pixels.data.set(cropped.imageData.data)
+      tileCtx.putImageData(pixels, 0, 0)
+
+      const fillColor = editor.brushColor || '#e34d59'
+      const img = new FabricImage(tile, {
+        left: cropped.left,
+        top: cropped.top,
+        originX: 'left',
+        originY: 'top',
+        objectCaching: true,
+        // Keep creatable continuously; select tool re-enables via setInteractive.
+        selectable: false,
+        evented: false,
+      })
+      ;(img as OverlayObject).ttBrushColor = fillColor
+      tagAnnotateKind(img, 'fill')
+      canvas.add(img)
+      canvas.discardActiveObject()
+      if (!isCropping()) refreshShapeBleed({ allowShrink: false })
+      history.push()
+      workspace.markDirty()
+      canvas.requestRenderAll()
+      return true
+    } catch (err) {
+      console.warn('[tututool] paint-bucket fill failed', err)
+      return false
+    }
   }
 
   function dashStyleFromArray(
@@ -4618,15 +4919,30 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       editor.textStrokeWidth = Math.round(t.strokeWidth || 0)
       return
     }
-    if (kind === 'line' || kind === 'arrow' || kind === 'free') {
+    if (kind === 'line' || kind === 'arrow' || isBrushLayout(kind) || kind === 'fill') {
+      const taggedColor = (obj as OverlayObject).ttBrushColor
+      if (taggedColor) editor.brushColor = taggedColor
+      if (kind === 'fill') {
+        if (!taggedColor && typeof obj.stroke === 'string' && obj.stroke) {
+          editor.brushColor = obj.stroke
+        }
+        return
+      }
       const width = Math.round(obj.strokeWidth || editor.brushWidth)
-      editor.brushWidth = Math.max(1, width)
-      editor.brushColor =
-        typeof obj.stroke === 'string' && obj.stroke ? obj.stroke : editor.brushColor
-      editor.brushStrokeStyle = dashStyleFromArray(
-        obj.strokeDashArray as number[] | null | undefined,
-        width,
-      )
+      if (width > 0) editor.brushWidth = Math.max(1, width)
+      if (!taggedColor) {
+        if (typeof obj.stroke === 'string' && obj.stroke) {
+          editor.brushColor = obj.stroke
+        } else if (typeof obj.fill === 'string' && obj.fill) {
+          editor.brushColor = obj.fill
+        }
+      }
+      if (kind === 'line' || kind === 'arrow' || kind === 'free') {
+        editor.brushStrokeStyle = dashStyleFromArray(
+          obj.strokeDashArray as number[] | null | undefined,
+          width || editor.brushWidth,
+        )
+      }
       return
     }
     // Shape family (rect/circle/triangle/icons).
@@ -5398,6 +5714,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       editor.drawMode,
       editor.brushColor,
       editor.brushWidth,
+      editor.brushOpacity,
+      editor.brushHardness,
+      editor.brushDensity,
+      editor.fillTolerance,
     ],
     () => applyToolEffects(),
   )
@@ -5681,7 +6001,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       }
 
       // Brush: yield to transform handles / existing paths for this gesture.
-      if (layout === 'free') {
+      if (isBrushLayout(layout)) {
         canvas.defaultCursor = 'crosshair'
         canvas.freeDrawingCursor = 'crosshair'
         canvas.hoverCursor = 'move'
@@ -5705,9 +6025,36 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           trackAnnotateDrawHover(canvas, opt.e, drawing)
         })
         canvas.on('mouse:up', () => {
-          if (editor.activeTool === 'annotate' && editor.annotateLayout === 'free') {
+          if (editor.activeTool === 'annotate' && isBrushLayout(editor.annotateLayout)) {
             canvas.isDrawingMode = true
           }
+        })
+        return
+      }
+
+      // Paint bucket: click empty document to flood-fill a color overlay.
+      if (layout === 'fill') {
+        canvas.selection = false
+        canvas.defaultCursor = 'crosshair'
+        canvas.hoverCursor = 'move'
+        canvas.on('mouse:down', (opt) => {
+          if (isAnnotateCreateRightClick(opt.e)) {
+            opt.e.preventDefault()
+            returnToAnnotateSelect()
+            return
+          }
+          if ((opt.e as MouseEvent).button !== 0) return
+          if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
+            clearAnnotateHoverHighlight()
+            yieldCreateToolToSelect()
+            return
+          }
+          clearAnnotateHoverHighlight()
+          const p = documentScenePointFromEvent(opt.e)
+          void commitPaintBucketFill(p.x, p.y)
+        })
+        canvas.on('mouse:move', (opt) => {
+          trackAnnotateDrawHover(canvas, opt.e, false)
         })
         return
       }

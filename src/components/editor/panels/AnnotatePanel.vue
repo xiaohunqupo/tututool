@@ -12,6 +12,7 @@ import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
 import { normalizeColor } from '@/utils/colorFormat'
+import { brushDetailControls } from '@/utils/brushLayouts'
 
 const STICKER_OPACITY_MIN = 0
 const STICKER_OPACITY_MAX = 100
@@ -56,6 +57,14 @@ const cutLayouts: LayoutItem[] = [
 
 const brushLayouts: LayoutItem[] = [
   { key: 'free', icon: 'freeDraw', labelKey: 'annotate.layout.free' },
+  { key: 'brushPen', icon: 'brushPen', labelKey: 'annotate.layout.brushPen' },
+  { key: 'brushInk', icon: 'brushInk', labelKey: 'annotate.layout.brushInk' },
+  { key: 'brushPencil', icon: 'brushPencil', labelKey: 'annotate.layout.brushPencil' },
+  { key: 'brushMarker', icon: 'brushMarker', labelKey: 'annotate.layout.brushMarker' },
+  { key: 'brushOil', icon: 'brushOil', labelKey: 'annotate.layout.brushOil' },
+  { key: 'brushWater', icon: 'brushWater', labelKey: 'annotate.layout.brushWater' },
+  { key: 'brushAir', icon: 'brushAir', labelKey: 'annotate.layout.brushAir' },
+  { key: 'fill', icon: 'fillBucket', labelKey: 'annotate.layout.fill' },
 ]
 
 const shapeLayouts: LayoutItem[] = [
@@ -153,7 +162,17 @@ const isShapeToolbar = computed(
 const isLine = computed(() => detailLayout.value === 'line')
 const isArrow = computed(() => detailLayout.value === 'arrow')
 const isStrokeToolbar = computed(() => isLine.value || isArrow.value)
-const isFree = computed(() => detailLayout.value === 'free')
+const brushDetails = computed(() => brushDetailControls(detailLayout.value))
+const isBrushDetail = computed(
+  () => brushDetails.value.showDetail && brushDetails.value.width,
+)
+const isFillDetail = computed(
+  () => brushDetails.value.showDetail && brushDetails.value.tolerance,
+)
+const showBrushWidth = computed(() => brushDetails.value.width)
+const showBrushHardness = computed(() => brushDetails.value.hardness)
+const showBrushOpacity = computed(() => brushDetails.value.opacity)
+const showBrushDensity = computed(() => brushDetails.value.density)
 const isSticker = computed(() => detailLayout.value === 'sticker')
 const stickerEditing = computed(() => editor.stickerEditing)
 const detailTitle = computed(() => t('annotate.props.detail'))
@@ -293,7 +312,7 @@ function setBrushStrokeStyle(value: 'solid' | 'dashed' | 'dotted') {
 }
 
 function setBrushWidth(value: number) {
-  const min = isFree.value ? BRUSH_WIDTH_MIN : STROKE_WIDTH_MIN
+  const min = isBrushDetail.value ? BRUSH_WIDTH_MIN : STROKE_WIDTH_MIN
   const next = Math.max(min, Math.min(BRUSH_WIDTH_MAX, Math.round(value)))
   editor.brushWidth = next
   applyShape({
@@ -302,15 +321,23 @@ function setBrushWidth(value: number) {
   })
 }
 
+function setBrushParam(
+  key: 'brushOpacity' | 'brushHardness' | 'brushDensity' | 'fillTolerance',
+  value: number,
+) {
+  editor[key] = Math.max(0, Math.min(100, Math.round(value)))
+}
+
 function setBrushColor(value: string) {
-  // Free brush always needs a paint color; line/arrow may clear stroke.
-  const next = isFree.value
-    ? normalizeColor(value || editor.brushColor || '#e34d59')
-    : value
-      ? normalizeColor(value)
-      : ''
+  // Brush / fill always need a paint color; line/arrow may clear stroke.
+  const next =
+    isBrushDetail.value || isFillDetail.value
+      ? normalizeColor(value || editor.brushColor || '#e34d59')
+      : value
+        ? normalizeColor(value)
+        : ''
   editor.brushColor = next
-  applyShape({ stroke: next })
+  if (!isFillDetail.value) applyShape({ stroke: next })
 }
 
 function setFontFamily(value: string) {
@@ -1089,10 +1116,11 @@ function setTextStrokeWidth(value: number) {
         </div>
       </div>
 
-      <div v-else-if="isFree" class="annotate-group">
+      <div v-else-if="brushDetails.showDetail" class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
         <div class="prop-list" role="group" :aria-label="detailTitle">
           <MarkRailSlider
+            v-if="showBrushWidth"
             :model-value="editor.brushWidth"
             :min="BRUSH_WIDTH_MIN"
             :max="BRUSH_WIDTH_MAX"
@@ -1104,6 +1132,70 @@ function setTextStrokeWidth(value: number) {
             <template #label>
               <SvgIcon name="strokeWidth" :size="15" />
               {{ t('annotate.brushWidth') }}
+            </template>
+          </MarkRailSlider>
+
+          <MarkRailSlider
+            v-if="showBrushHardness"
+            :model-value="editor.brushHardness"
+            :min="0"
+            :max="100"
+            :mark-step="10"
+            :snap-threshold="2"
+            :aria-label="t('annotate.brushHardness')"
+            @change="(v: number) => setBrushParam('brushHardness', v)"
+          >
+            <template #label>
+              <SvgIcon name="brushHardness" :size="15" />
+              {{ t('annotate.brushHardness') }}
+            </template>
+          </MarkRailSlider>
+
+          <MarkRailSlider
+            v-if="showBrushOpacity"
+            :model-value="editor.brushOpacity"
+            :min="0"
+            :max="100"
+            :mark-step="10"
+            :snap-threshold="2"
+            :aria-label="t('annotate.brushOpacity')"
+            @change="(v: number) => setBrushParam('brushOpacity', v)"
+          >
+            <template #label>
+              <SvgIcon name="brushOpacity" :size="15" />
+              {{ t('annotate.brushOpacity') }}
+            </template>
+          </MarkRailSlider>
+
+          <MarkRailSlider
+            v-if="showBrushDensity"
+            :model-value="editor.brushDensity"
+            :min="0"
+            :max="100"
+            :mark-step="10"
+            :snap-threshold="2"
+            :aria-label="t('annotate.brushDensity')"
+            @change="(v: number) => setBrushParam('brushDensity', v)"
+          >
+            <template #label>
+              <SvgIcon name="brushDensity" :size="15" />
+              {{ t('annotate.brushDensity') }}
+            </template>
+          </MarkRailSlider>
+
+          <MarkRailSlider
+            v-if="isFillDetail"
+            :model-value="editor.fillTolerance"
+            :min="0"
+            :max="100"
+            :mark-step="10"
+            :snap-threshold="2"
+            :aria-label="t('annotate.fillTolerance')"
+            @change="(v: number) => setBrushParam('fillTolerance', v)"
+          >
+            <template #label>
+              <SvgIcon name="fillTolerance" :size="15" />
+              {{ t('annotate.fillTolerance') }}
             </template>
           </MarkRailSlider>
 

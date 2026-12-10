@@ -15,6 +15,12 @@ export const useEditorStore = defineStore('editor', () => {
   const brushColor = ref('#e34d59')
   const brushWidth = ref(4)
   const brushStrokeStyle = ref<'solid' | 'dashed' | 'dotted'>('solid')
+  /** Shared artistic brush params (only shown for layouts that use them). */
+  const brushOpacity = ref(70)
+  const brushHardness = ref(70)
+  const brushDensity = ref(55)
+  /** Paint-bucket fill tolerance 0–100 (maps to RGB distance). */
+  const fillTolerance = ref(24)
   const drawMode = ref<'free' | 'line'>('free')
   const shapeType = ref<'rect' | 'circle' | 'triangle'>('rect')
   const shapeFill = ref('#e34d59')
@@ -119,6 +125,10 @@ export const useEditorStore = defineStore('editor', () => {
     brushColor,
     brushWidth,
     brushStrokeStyle,
+    brushOpacity,
+    brushHardness,
+    brushDensity,
+    fillTolerance,
     drawMode,
     shapeType,
     shapeFill,
