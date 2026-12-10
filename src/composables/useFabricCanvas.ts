@@ -20,7 +20,11 @@ import {
   pinControlLayoutForZoom,
 } from '@/utils/annotationPinControl'
 import { brushParamsFromEditor, createAnnotateBrush } from '@/lib/brushes'
-import { isBrushLayout, isFillLayout } from '@/utils/brushLayouts'
+import {
+  isContinuousAnnotateCreate,
+  isCutoutAnnotateLayout,
+} from '@/utils/annotateCreateMode'
+import { isBrushLayout } from '@/utils/brushLayouts'
 import {
   cropFloodFillResult,
   floodFill,
@@ -480,26 +484,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.requestRenderAll()
     }
     editor.setAnnotateLayout('select')
-  }
-
-  /**
-   * Clicking an existing annotation while a create tool is armed: switch to
-   * select so the detail panel clearly edits that object (not “next create”).
-   * Keeps Fabric’s pending/current selection.
-   */
-  function yieldCreateToolToSelect() {
-    const canvas = canvasRef.value
-    clearStickerGhost()
-    clearAnnotateHoverHighlight()
-    editor.endStickerEdit()
-    if (draftAnnotateObject && canvas) {
-      canvas.remove(draftAnnotateObject)
-      draftAnnotateObject = null
-    }
-    if (canvas) canvas.isDrawingMode = false
-    editor.setAnnotateLayout('select')
-    // Selection may finalize after this handler; sync once the stack clears.
-    queueMicrotask(() => syncSelectionDetail())
   }
 
   function onAnnotateCreateContextMenu(e: Event) {
@@ -2412,6 +2396,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       if (path) {
         const layout = editor.annotateLayout
         tagAnnotateKind(path, isBrushLayout(layout) ? layout : 'free')
+        sealCreatedAnnotation(path)
       }
       // Create tools leave objects unselected so detail = next-stroke defaults.
       canvas.discardActiveObject()
@@ -3056,15 +3041,43 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return editor.activeTool === 'annotate' || editor.activeTool === 'common'
   }
 
+  /** Esc / right-click cancel: any non-select annotate layout (incl. cutout). */
   function isAnnotateCreateArmed() {
     return isAnnotateToolActive() && editor.annotateLayout !== 'select'
   }
 
-  /** Paint-like rect / free-form cutout tools in the 剪切 group. */
-  function isCutoutSelectLayout() {
-    if (!isAnnotateToolActive()) return false
-    const layout = editor.annotateLayout
-    return layout === 'selectRect' || layout === 'selectFree'
+  /**
+   * Continuous create (not cutout): existing annotations must not steal hover / click.
+   * Pick & transform resume only in `select` (or after Esc / right-click → select).
+   */
+  function lockAnnotationsForContinuousCreate() {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    clearAnnotateHoverHighlight()
+    canvas.discardActiveObject()
+    editor.selectedDetailLayout = null
+    canvas.selection = false
+    for (const obj of annotationObjects()) {
+      obj.set({ selectable: false, evented: false })
+    }
+  }
+
+  /** Select / cutout: annotations accept hit-testing again. */
+  function unlockAnnotationHitTesting(opts?: { selection?: boolean }) {
+    const canvas = canvasRef.value
+    if (!canvas || isCropping()) return
+    for (const obj of annotationObjects()) {
+      obj.set({ selectable: true, evented: true })
+    }
+    canvas.selection = opts?.selection !== false
+  }
+
+  /** Seal a just-created overlay so continuous create keeps ignoring it. */
+  function sealCreatedAnnotation(obj: FabricObject) {
+    const continuous =
+      isAnnotateToolActive() && isContinuousAnnotateCreate(editor.annotateLayout)
+    obj.set({ selectable: !continuous, evented: !continuous })
+    canvasRef.value?.discardActiveObject()
   }
 
   function isPointerSelectFamily(layout: AnnotateLayout = editor.annotateLayout) {
@@ -3132,34 +3145,40 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (workspace.mode === 'edit' && !isCropping()) {
       setInteractive(true)
     }
-    if (isCutoutSelectLayout()) {
-      canvas.selection = false
+    if (isAnnotateToolActive() && isContinuousAnnotateCreate(layout)) {
+      // Continuous create: ignore existing annotations until back to select.
+      lockAnnotationsForContinuousCreate()
+      if (isStampLayout()) {
+        canvas.defaultCursor = 'copy'
+        canvas.hoverCursor = 'copy'
+      } else if (isDragDrawLayout()) {
+        const drawCursor = editor.annotateLayout === 'text' ? 'text' : 'crosshair'
+        canvas.defaultCursor = drawCursor
+        canvas.hoverCursor = drawCursor
+      } else {
+        canvas.defaultCursor = 'crosshair'
+        canvas.hoverCursor = 'crosshair'
+        canvas.freeDrawingCursor = 'crosshair'
+      }
+      return
+    }
+    if (isAnnotateToolActive() && isCutoutAnnotateLayout(layout)) {
+      // Cutout: keep hit-testing so users can move overlays without leaving cut.
+      unlockAnnotationHitTesting({ selection: false })
       canvas.defaultCursor = 'crosshair'
-      // Over existing annotations → move (same as shape / brush create tools).
       canvas.hoverCursor = 'move'
-    } else if (isDragDrawLayout()) {
-      canvas.selection = false
-      canvas.defaultCursor = editor.annotateLayout === 'text' ? 'text' : 'crosshair'
-      // Over existing annotations → move, empty canvas → draw cursor.
-      canvas.hoverCursor = 'move'
-    } else if (isFreeDrawLayout() || isFillToolLayout()) {
-      // Keep selection off — applyToolEffects re-runs on brush/fill detail
-      // changes and must not re-enable marquee over the fill/brush create tools.
-      canvas.selection = false
-      canvas.defaultCursor = 'crosshair'
-      canvas.freeDrawingCursor = 'crosshair'
-      canvas.hoverCursor = 'move'
-    } else if (isStampLayout()) {
-      clearAnnotateHoverHighlight()
-      canvas.selection = false
-      // Empty canvas → stamp sticker; over existing annotations → move/select.
-      canvas.defaultCursor = 'crosshair'
-      canvas.hoverCursor = 'move'
-    } else {
+      return
+    }
+    if (isAnnotateToolActive() && layout === 'select') {
+      unlockAnnotationHitTesting({ selection: true })
       clearAnnotateHoverHighlight()
       canvas.defaultCursor = 'default'
       canvas.hoverCursor = 'move'
+      return
     }
+    clearAnnotateHoverHighlight()
+    canvas.defaultCursor = 'default'
+    canvas.hoverCursor = 'move'
   }
 
   /**
@@ -3184,34 +3203,16 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     )
   }
 
-  function isFreeDrawLayout() {
-    return editor.activeTool === 'annotate' && isBrushLayout(editor.annotateLayout)
-  }
-
-  function isFillToolLayout() {
-    return editor.activeTool === 'annotate' && isFillLayout(editor.annotateLayout)
-  }
-
   /** Sticker: click empty canvas to place (import may auto-insert once). */
   function isStampLayout() {
     return editor.activeTool === 'annotate' && editor.annotateLayout === 'sticker'
-  }
-
-  /** Draw / cut tools that keep crosshair until the pointer hits an existing annotation. */
-  function isAnnotateDrawLayout() {
-    return (
-      isDragDrawLayout() ||
-      isFreeDrawLayout() ||
-      isCutoutSelectLayout() ||
-      isFillToolLayout()
-    )
   }
 
   type AnnotationObject = FabricObject & { ttMain?: boolean }
 
   /**
    * True when the pointer is on an annotation or its transform handles.
-   * Drag-draw / brush must yield so resize/move/rotate keep working.
+   * Cutout yields to move/resize; continuous create never calls this.
    */
   function pointerOnAnnotation(
     canvas: Canvas,
@@ -3231,13 +3232,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function isAnnotationTarget(obj: FabricObject | null | undefined) {
-    return Boolean(obj && !(obj as AnnotationObject).ttMain)
+    return Boolean(obj && !(obj as AnnotationObject).ttMain && !(obj as OverlayObject).ttGhost)
   }
 
-  /**
-   * CSS cursor for the active annotation's scale/rotate control under the
-   * pointer (or the control that owns an in-flight non-drag transform).
-   */
   function annotationControlCursor(canvas: Canvas, _e: Event): string | null {
     const transform = (
       canvas as Canvas & {
@@ -3271,15 +3268,19 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   /**
-   * While a draw tool is active: hover an unselected annotation → move cursor +
-   * highlight box so select/drag is obvious vs crosshair draw.
+   * Cutout only: hover an unselected annotation → move cursor + highlight box.
+   * Continuous create (§E.4) clears chrome and never paints hover.
    */
   function syncAnnotateHoverHighlight(
     canvas: Canvas,
     target: FabricObject | null | undefined,
     opts?: { drawing?: boolean },
   ) {
-    if (opts?.drawing || !isAnnotateDrawLayout()) {
+    if (
+      opts?.drawing ||
+      !isAnnotateToolActive() ||
+      !isCutoutAnnotateLayout(editor.annotateLayout)
+    ) {
       clearAnnotateHoverHighlight()
       return
     }
@@ -3294,11 +3295,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   function paintAnnotateHoverHighlight(ctx: CanvasRenderingContext2D) {
     const hover = annotateHoverTarget
     const canvas = canvasRef.value
-    if (!hover || !canvas || !isAnnotateDrawLayout()) return
+    if (
+      !hover ||
+      !canvas ||
+      !isAnnotateToolActive() ||
+      !isCutoutAnnotateLayout(editor.annotateLayout)
+    ) {
+      return
+    }
     if (hover === canvas.getActiveObject()) return
     applySelectionControlScreenSize(hover)
     const z = Math.max(1e-9, workspace.zoom)
-    // Border-only chrome; dashed so it reads as hover, not selection handles.
     hover._renderControls(ctx, {
       hasControls: false,
       hasBorders: true,
@@ -3307,14 +3314,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
   }
 
-  /** Free-draw mode skips Fabric over/out; refresh hover chrome from mouse:move. */
-  function trackAnnotateDrawHover(canvas: Canvas, e: Event, drawing: boolean) {
-    if (drawing) {
+  /** Cutout idle pointer: stretch/rotate cursors, or move + hover on body. */
+  function trackCutoutDrawHover(canvas: Canvas, e: Event, cutting: boolean) {
+    if (cutting) {
       syncAnnotateHoverHighlight(canvas, null, { drawing: true })
       return
     }
-    // Handles / mid scale-rotate: keep stretch or rotate cursors. The previous
-    // path forced `move` whenever pointerOnAnnotation was true (incl. controls).
     const controlCursor = annotationControlCursor(canvas, e)
     if (controlCursor) {
       canvas.setCursor(controlCursor)
@@ -3323,7 +3328,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
     const { target } = canvas.findTarget(e)
     if (pointerOnAnnotation(canvas, e, target)) {
-      // Override freeDrawingCursor / default crosshair for body hit / move-drag.
       canvas.setCursor('move')
       syncAnnotateHoverHighlight(canvas, target)
       return
@@ -4845,7 +4849,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       ;(img as OverlayObject).ttBrushColor = fillColor
       tagAnnotateKind(img, 'fill')
       canvas.add(img)
-      canvas.discardActiveObject()
+      sealCreatedAnnotation(img)
       if (!isCropping()) refreshShapeBleed({ allowShrink: false })
       history.push()
       workspace.markDirty()
@@ -5150,7 +5154,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     img.ttSticker = true
     applyStickerAppearance(img)
     canvas.add(img)
-    canvas.discardActiveObject()
+    sealCreatedAnnotation(img)
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
@@ -5208,7 +5212,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   /**
    * Paint-like selection: cut pixels from the main image into a sticker,
-   * append to the palette, keep the cut tool armed, select the new sticker.
+   * append to the palette, keep the cut tool armed (continuous create — do not select).
    */
   async function commitCutoutSelection(region: CutoutRegion) {
     const canvas = canvasRef.value
@@ -5273,8 +5277,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       catalogs[locale.locale]?.['annotate.cutoutSticker'] ??
       catalogs.zh['annotate.cutoutSticker']
     editor.appendStickerToPalette({ id, name, url: cutoutUrl })
-    // Stay on the cut tool so the next drag can cut again; still select the
-    // new sticker so detail shows贴图 controls until the next cut starts.
+    // Stay on the cut tool so the next drag can cut again; select the new
+    // sticker so detail shows 贴图 controls until the next cut / move starts.
+    sticker.set({ selectable: true, evented: true })
     canvas.setActiveObject(sticker)
     syncSelectionDetail()
     refreshShapeBleed({ allowShrink: false })
@@ -5773,6 +5778,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       window.addEventListener('keydown', onAnnotateCreateKeydown)
 
       // Paint-like cutout: drag a rect / free path, punch main → sticker.
+      // Unlike continuous create, hit existing annotation → select/move, keep cut tool.
       if (layout === 'selectRect' || layout === 'selectFree') {
         canvas.selection = false
         canvas.defaultCursor = 'crosshair'
@@ -5803,8 +5809,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             return
           }
           if ((opt.e as MouseEvent).button !== 0) return
-          // Hit existing annotation → select/move it, but KEEP the cut tool
-          // armed (no detail-default conflict; cut itself has no「下一笔」细节).
+          // Hit existing annotation → select/move it, but KEEP the cut tool.
           if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
             clearAnnotateHoverHighlight()
             const hit = opt.target
@@ -5897,7 +5902,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             }
             return
           }
-          trackAnnotateDrawHover(canvas, opt.e, false)
+          trackCutoutDrawHover(canvas, opt.e, false)
         })
         canvas.on('mouse:up', (opt) => {
           if (layout === 'selectRect') {
@@ -5954,19 +5959,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         else clearStickerGhost()
 
         canvas.on('mouse:move', (opt) => {
-          // Over an existing annotation → select/move, not place. Hide ghost.
-          const controlCursor = annotationControlCursor(canvas, opt.e)
-          if (controlCursor) {
-            hideStickerGhost()
-            canvas.setCursor(controlCursor)
-            return
-          }
-          const { target } = canvas.findTarget(opt.e)
-          if (pointerOnAnnotation(canvas, opt.e, target)) {
-            hideStickerGhost()
-            canvas.setCursor('move')
-            return
-          }
           canvas.setCursor('copy')
           const p = documentScenePointFromEvent(opt.e)
           moveStickerGhost(p.x, p.y)
@@ -5980,11 +5972,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             return
           }
           if ((opt.e as MouseEvent).button !== 0) return
-          // Hit existing annotation → switch to select (detail = this object).
-          if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
-            yieldCreateToolToSelect()
-            return
-          }
           const active = editor.stickerPalette.find((s) => s.id === editor.activeStickerId)
           if (!active) return
           const p = documentScenePointFromEvent(opt.e)
@@ -6000,43 +5987,25 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         return
       }
 
-      // Brush: yield to transform handles / existing paths for this gesture.
+      // Brush: continuous strokes; Esc / right-click → select.
       if (isBrushLayout(layout)) {
         canvas.defaultCursor = 'crosshair'
         canvas.freeDrawingCursor = 'crosshair'
-        canvas.hoverCursor = 'move'
+        canvas.hoverCursor = 'crosshair'
         canvas.on('mouse:down:before', (opt) => {
           if (isAnnotateCreateRightClick(opt.e)) {
             opt.e.preventDefault()
             returnToAnnotateSelect()
-            return
-          }
-          if (!canvas.isDrawingMode) return
-          const { target } = canvas.findTarget(opt.e)
-          if (!pointerOnAnnotation(canvas, opt.e, target)) return
-          clearAnnotateHoverHighlight()
-          canvas.isDrawingMode = false
-          yieldCreateToolToSelect()
-        })
-        canvas.on('mouse:move', (opt) => {
-          const drawing = Boolean(
-            (canvas as Canvas & { _isCurrentlyDrawing?: boolean })._isCurrentlyDrawing,
-          )
-          trackAnnotateDrawHover(canvas, opt.e, drawing)
-        })
-        canvas.on('mouse:up', () => {
-          if (editor.activeTool === 'annotate' && isBrushLayout(editor.annotateLayout)) {
-            canvas.isDrawingMode = true
           }
         })
         return
       }
 
-      // Paint bucket: click empty document to flood-fill a color overlay.
+      // Paint bucket: click to flood-fill; ignore existing overlays until select.
       if (layout === 'fill') {
         canvas.selection = false
         canvas.defaultCursor = 'crosshair'
-        canvas.hoverCursor = 'move'
+        canvas.hoverCursor = 'crosshair'
         canvas.on('mouse:down', (opt) => {
           if (isAnnotateCreateRightClick(opt.e)) {
             opt.e.preventDefault()
@@ -6044,17 +6013,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             return
           }
           if ((opt.e as MouseEvent).button !== 0) return
-          if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
-            clearAnnotateHoverHighlight()
-            yieldCreateToolToSelect()
-            return
-          }
           clearAnnotateHoverHighlight()
           const p = documentScenePointFromEvent(opt.e)
           void commitPaintBucketFill(p.x, p.y)
-        })
-        canvas.on('mouse:move', (opt) => {
-          trackAnnotateDrawHover(canvas, opt.e, false)
         })
         return
       }
@@ -6063,7 +6024,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       if (layout === 'line') {
         canvas.selection = false
         canvas.defaultCursor = 'crosshair'
-        canvas.hoverCursor = 'move'
+        canvas.hoverCursor = 'crosshair'
         let line: Line | null = null
         canvas.on('mouse:down', (opt) => {
           if (isAnnotateCreateRightClick(opt.e)) {
@@ -6071,11 +6032,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             returnToAnnotateSelect()
             return
           }
-          if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
-            clearAnnotateHoverHighlight()
-            yieldCreateToolToSelect()
-            return
-          }
+          if ((opt.e as MouseEvent).button !== 0) return
           clearAnnotateHoverHighlight()
           const p = documentScenePointFromEvent(opt.e)
           line = new Line([p.x, p.y, p.x, p.y], {
@@ -6091,14 +6048,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           canvas.add(line)
         })
         canvas.on('mouse:move', (opt) => {
-          if (line) {
-            syncAnnotateHoverHighlight(canvas, null, { drawing: true })
-            const p = documentScenePointFromEvent(opt.e)
-            line.set({ x2: p.x, y2: p.y })
-            canvas.requestRenderAll()
-            return
-          }
-          trackAnnotateDrawHover(canvas, opt.e, false)
+          if (!line) return
+          const p = documentScenePointFromEvent(opt.e)
+          line.set({ x2: p.x, y2: p.y })
+          canvas.requestRenderAll()
         })
         canvas.on('mouse:up', () => {
           if (!line) return
@@ -6115,8 +6068,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             canvas.requestRenderAll()
             return
           }
-          drawn.set({ selectable: true, evented: true })
-          canvas.discardActiveObject()
+          sealCreatedAnnotation(drawn)
           refreshShapeBleed({ allowShrink: false })
           canvas.requestRenderAll()
           history.push()
@@ -6141,7 +6093,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
       canvas.selection = false
       canvas.defaultCursor = layout === 'text' ? 'text' : 'crosshair'
-      canvas.hoverCursor = 'move'
+      canvas.hoverCursor = layout === 'text' ? 'text' : 'crosshair'
       let shape: FabricObject | null = null
       let originX = 0
       let originY = 0
@@ -6291,11 +6243,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           returnToAnnotateSelect()
           return
         }
-        if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
-          clearAnnotateHoverHighlight()
-          yieldCreateToolToSelect()
-          return
-        }
+        if ((opt.e as MouseEvent).button !== 0) return
         clearAnnotateHoverHighlight()
         const p = documentScenePointFromEvent(opt.e)
         originX = p.x
@@ -6307,14 +6255,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         canvas.requestRenderAll()
       })
       canvas.on('mouse:move', (opt) => {
-        if (shape) {
-          syncAnnotateHoverHighlight(canvas, null, { drawing: true })
-          const p = documentScenePointFromEvent(opt.e)
-          resizeShape(shape, p.x, p.y)
-          canvas.requestRenderAll()
-          return
-        }
-        trackAnnotateDrawHover(canvas, opt.e, false)
+        if (!shape) return
+        const p = documentScenePointFromEvent(opt.e)
+        resizeShape(shape, p.x, p.y)
+        canvas.requestRenderAll()
       })
       canvas.on('mouse:up', () => {
         if (!shape) return
@@ -6330,10 +6274,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           canvas.requestRenderAll()
           return
         }
-        drawn.set({ selectable: true, evented: true })
         drawn.setCoords()
-        // Leave unselected: create-tool detail = next defaults; click to select.
-        canvas.discardActiveObject()
+        // Continuous create: leave unselected / non-evented until select tool.
+        sealCreatedAnnotation(drawn)
         refreshShapeBleed({ allowShrink: true })
         canvas.requestRenderAll()
         history.push()
