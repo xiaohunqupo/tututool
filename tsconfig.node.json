@@ -19,8 +19,6 @@
   "include": [
     "vite.config.ts",
     "vite.lib.config.ts",
-    "eslint.config.js",
-    "src/utils/snapModifier.ts",
-    "src/utils/snapModifier.test.ts"
+    "eslint.config.js"
   ]
 }

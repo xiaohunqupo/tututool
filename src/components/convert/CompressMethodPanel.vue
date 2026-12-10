@@ -44,7 +44,7 @@ watch(
   { immediate: true },
 )
 
-function onWidthChange(v: number | undefined) {
+function onWidthChange(v: number | string | undefined) {
   const next = Math.max(1, Math.round(Number(v) || 1))
   outWidth.value = next
   if (lockRatio.value) {
@@ -52,7 +52,7 @@ function onWidthChange(v: number | undefined) {
   }
 }
 
-function onHeightChange(v: number | undefined) {
+function onHeightChange(v: number | string | undefined) {
   const next = Math.max(1, Math.round(Number(v) || 1))
   outHeight.value = next
   if (lockRatio.value) {

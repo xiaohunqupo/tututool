@@ -14,6 +14,7 @@ import {
   Polygon,
   filters,
   type FabricObject,
+  type TPointerEvent,
 } from 'fabric'
 import {
   createAnnotationPinControl,
@@ -2077,13 +2078,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   function documentScenePointFromEvent(e: Event) {
     const canvas = canvasRef.value
     if (!canvas) return { x: 0, y: 0 }
+    const pointer = e as TPointerEvent
     if (isCropping()) {
-      return clampPointerToDocument(canvas.getScenePoint(e))
+      return clampPointerToDocument(canvas.getScenePoint(pointer))
     }
     const el = canvas.upperCanvasEl
     const me = e as MouseEvent
     if (!el || !Number.isFinite(me.clientX) || !Number.isFinite(me.clientY)) {
-      return clampPointerToDocument(canvas.getScenePoint(e))
+      return clampPointerToDocument(canvas.getScenePoint(pointer))
     }
     const bounds = el.getBoundingClientRect()
     return clampPointerToDocument(
@@ -2170,7 +2172,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         continue
       }
       control.cursorStyleHandler = (_e, ctrl, fabricObject) =>
-        cursorForAnnotationControl(fabricObject, key, ctrl)
+        cursorForAnnotationControl(fabricObject as FabricObject, key, ctrl)
     }
   }
 
@@ -3375,7 +3377,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (transforming && !transforming.ttMain && !transforming.ttGhost) return true
     const active = canvas.getActiveObject() as (AnnotationObject & OverlayObject) | undefined
     if (!active || active.ttMain || active.ttGhost) return false
-    return Boolean(active.findControl(canvas.getViewportPoint(e)))
+    return Boolean(active.findControl(canvas.getViewportPoint(e as TPointerEvent)))
   }
 
   function isAnnotationTarget(obj: FabricObject | null | undefined) {
@@ -3403,7 +3405,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
     const active = canvas.getActiveObject() as AnnotationObject | undefined
     if (!active || active.ttMain) return null
-    const hit = active.findControl(canvas.getViewportPoint(_e))
+    const hit = active.findControl(canvas.getViewportPoint(_e as TPointerEvent))
     if (!hit) return null
     return cursorForAnnotationControl(active, hit.key, hit.control)
   }
@@ -3473,7 +3475,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       syncAnnotateHoverHighlight(canvas, null)
       return
     }
-    const { target } = canvas.findTarget(e)
+    const { target } = canvas.findTarget(e as TPointerEvent)
     if (pointerOnAnnotation(canvas, e, target)) {
       canvas.setCursor('move')
       syncAnnotateHoverHighlight(canvas, target)

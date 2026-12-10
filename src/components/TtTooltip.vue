@@ -54,7 +54,7 @@ onBeforeUnmount(() => {
     v-if="content"
     v-model:visible="visible"
     :placement="placement"
-    :delay="[0, 0]"
+    :delay="0"
     destroy-on-close
     overlay-class-name="tt-tooltip-overlay"
   >

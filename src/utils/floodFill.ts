@@ -16,7 +16,7 @@ export function createImageDataBuffer(
   const buf = data ?? new Uint8ClampedArray(w * h * 4)
   if (typeof ImageData !== 'undefined') {
     try {
-      return new ImageData(buf, w, h)
+      return new ImageData(buf as ImageDataArray, w, h)
     } catch {
       // Some test/DOM shims reject the constructor — fall through.
     }

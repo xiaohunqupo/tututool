@@ -667,7 +667,7 @@ function setTextStrokeWidth(value: number) {
               size="small"
               :options="fontOptions"
               :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
-              @change="(v: string) => setFontFamily(v)"
+              @change="(v) => setFontFamily(String(v ?? ''))"
             />
             <t-select
               :model-value="editor.textSize"
@@ -675,7 +675,7 @@ function setTextStrokeWidth(value: number) {
               size="small"
               :options="sizeOptions"
               :popup-props="{ overlayClassName: 'annotate-text-select-popup' }"
-              @change="(v: number) => setFontSize(v)"
+              @change="(v) => setFontSize(Number(v))"
             />
           </div>
 

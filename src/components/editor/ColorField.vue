@@ -72,7 +72,7 @@ function onClear(e: MouseEvent) {
             format="HEX"
             :enable-alpha="enableAlpha"
             :color-modes="['monochrome']"
-            :recent-colors="null"
+            :recent-colors="false"
             @change="(v: string) => onPick(v)"
           />
         </template>
