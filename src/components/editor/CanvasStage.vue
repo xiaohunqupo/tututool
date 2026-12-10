@@ -1002,6 +1002,9 @@ watch(
         :class="{
           ready: hasDocument,
           cropping: workspace.cropping,
+          'pixel-scale':
+            (workspace.cropping && workspace.cropScaleMode === 'nearest') ||
+            (!workspace.cropping && workspace.viewScaleMode === 'nearest'),
         }"
         :style="hostStyle"
       >
@@ -1268,6 +1271,12 @@ watch(
   position: relative;
   z-index: 1;
   display: block;
+}
+
+/* Crop nearest mode: keep CSS scale(zoom) crisp so preview matches pixel apply. */
+.canvas-host.pixel-scale .canvas-frame :deep(canvas) {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
 }
 
 .canvas-frame :deep(.canvas-container) {

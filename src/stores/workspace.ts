@@ -1,6 +1,12 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import type { CropRotateMode, ImageMeta, WorkspaceMode } from '@/types'
+import type {
+  CropRotateMode,
+  CropScaleMode,
+  ImageMeta,
+  ViewScaleMode,
+  WorkspaceMode,
+} from '@/types'
 import { SHAPE_CANVAS_BLEED } from '@/utils/editCanvasBleed'
 
 export const useWorkspaceStore = defineStore('workspace', () => {
@@ -60,6 +66,16 @@ export const useWorkspaceStore = defineStore('workspace', () => {
    * - size: image scale fixed; expand the crop frame so the image fits inside
    */
   const cropRotateMode = ref<CropRotateMode>('match')
+  /**
+   * Crop image resample mode while adjusting (preview matches apply result).
+   * Persists across crop sessions in this run; defaults to smooth.
+   */
+  const cropScaleMode = ref<CropScaleMode>('smooth')
+  /**
+   * Viewport zoom display resample (status bar). Display-only — never baked into
+   * document / export pixels. Independent from cropScaleMode.
+   */
+  const viewScaleMode = ref<ViewScaleMode>('smooth')
 
   function setMode(next: WorkspaceMode) {
     mode.value = next
@@ -92,6 +108,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function setCropRotateMode(next: CropRotateMode) {
     cropRotateMode.value = next
+  }
+
+  function setCropScaleMode(next: CropScaleMode) {
+    if (next !== 'smooth' && next !== 'nearest') return
+    if (cropScaleMode.value === next) return
+    cropScaleMode.value = next
+  }
+
+  function setViewScaleMode(next: ViewScaleMode) {
+    if (next !== 'smooth' && next !== 'nearest') return
+    if (viewScaleMode.value === next) return
+    viewScaleMode.value = next
   }
 
   function setCropSnapEdges(next: {
@@ -205,6 +233,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     cropSnapEdges.value = { left: false, right: false, top: false, bottom: false }
     cropAngle.value = 0
     cropRotateMode.value = 'match'
+    cropScaleMode.value = 'smooth'
+    viewScaleMode.value = 'smooth'
   }
 
   function markDirty(value = true) {
@@ -258,6 +288,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     cropSnapEdges,
     cropAngle,
     cropRotateMode,
+    cropScaleMode,
+    viewScaleMode,
     setMode,
     setCropping,
     setCropStyle,
@@ -267,6 +299,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     setCropSnapEdges,
     setCropAngle,
     setCropRotateMode,
+    setCropScaleMode,
+    setViewScaleMode,
     setZoom,
     bumpFitLayout,
     setCanvasSize,

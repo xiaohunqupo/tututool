@@ -3,6 +3,7 @@ import { computed, inject, onMounted, ref, watch } from 'vue'
 import { LinkIcon, LinkUnlinkIcon, StarIcon, StarFilledIcon } from 'tdesign-icons-vue-next'
 import { fabricApiKey } from '@/composables/canvasContext'
 import type { CropShape } from '@/composables/useFabricCanvas'
+import type { CropScaleMode } from '@/types'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
 import type { MessageKey } from '@/i18n/messages'
@@ -315,6 +316,12 @@ function onCornerRadius(val: unknown) {
   if (!Number.isFinite(n) || n < 0) return
   cornerRadius.value = Math.min(maxCornerRadius.value, Math.round(n))
   api?.setCropCornerRadius(cornerRadius.value)
+}
+
+function pickScaleMode(mode: string | number | boolean | CropScaleMode) {
+  const next = (typeof mode === 'string' ? mode : workspace.cropScaleMode) as CropScaleMode
+  if (next !== 'smooth' && next !== 'nearest') return
+  workspace.setCropScaleMode(next)
 }
 
 watch(maxCornerRadius, (max) => {
@@ -753,6 +760,28 @@ watch(
             @change="onCornerRadius"
           />
         </div>
+
+        <div class="shape-row scale-mode-row">
+          <span class="shape-label">{{ t('adjust.scaleMode') }}</span>
+          <t-radio-group
+            :model-value="workspace.cropScaleMode"
+            class="scale-mode-seg"
+            size="medium"
+            variant="primary-filled"
+            @change="pickScaleMode"
+          >
+            <t-radio-button value="smooth">
+              <TtTooltip :content="t('adjust.scaleSmoothHint')">
+                <span>{{ t('adjust.scaleSmooth') }}</span>
+              </TtTooltip>
+            </t-radio-button>
+            <t-radio-button value="nearest">
+              <TtTooltip :content="t('adjust.scaleNearestHint')">
+                <span>{{ t('adjust.scaleNearest') }}</span>
+              </TtTooltip>
+            </t-radio-button>
+          </t-radio-group>
+        </div>
       </div>
 
       <div class="adjust-group">
@@ -929,6 +958,25 @@ watch(
   display: inline-flex;
   justify-content: center;
   align-items: center;
+}
+.scale-mode-row {
+  margin-top: var(--td-comp-margin-xs);
+}
+.scale-mode-seg {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex !important;
+}
+.scale-mode-seg :deep(.t-radio-button) {
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
+}
+.scale-mode-seg :deep(.t-radio-button__label) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
 }
 .radius-head {
   position: relative;

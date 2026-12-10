@@ -75,6 +75,19 @@ export type ExportFormat =
 /** Crop-time rotate behavior (adjust panel). */
 export type CropRotateMode = 'match' | 'free' | 'internal' | 'size'
 
+/**
+ * How the crop image is resampled when scaled under the hole (preview + apply).
+ * - smooth: bilinear / browser default interpolation
+ * - nearest: pixel (nearest-neighbor) scaling
+ */
+export type CropScaleMode = 'smooth' | 'nearest'
+
+/**
+ * Viewport zoom rendering only (status bar). Does not change document / export pixels.
+ * Same option labels as crop scale mode; separate state.
+ */
+export type ViewScaleMode = 'smooth' | 'nearest'
+
 export interface ImageMeta {
   name: string
   width: number

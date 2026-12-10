@@ -4,7 +4,9 @@ import { ZoomInIcon, ZoomOutIcon, FullscreenIcon, Fullscreen1Icon } from 'tdesig
 import { useWorkspaceStore } from '@/stores/workspace'
 import { formatBytes } from '@/composables/useImageIO'
 import { useI18n } from '@/composables/useI18n'
+import type { ViewScaleMode } from '@/types'
 import ZoomSelect from '@/components/workspace/ZoomSelect.vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 
 const emit = defineEmits<{
   'zoom-in': []
@@ -23,6 +25,15 @@ const sizeText = computed(() => {
 })
 
 const bytesText = computed(() => (workspace.meta ? formatBytes(workspace.meta.size) : '—'))
+
+/** Display-only scale mode sits beside zoom; hide during crop (panel owns result scale). */
+const showViewScaleMode = computed(() => workspace.hasImage && !workspace.cropping)
+
+function pickViewScaleMode(mode: string | number | boolean | ViewScaleMode) {
+  const next = (typeof mode === 'string' ? mode : workspace.viewScaleMode) as ViewScaleMode
+  if (next !== 'smooth' && next !== 'nearest') return
+  workspace.setViewScaleMode(next)
+}
 </script>
 
 <template>
@@ -33,6 +44,26 @@ const bytesText = computed(() => (workspace.meta ? formatBytes(workspace.meta.si
       <span class="chip">{{ bytesText }}</span>
     </div>
     <div class="right">
+      <t-radio-group
+        v-if="showViewScaleMode"
+        class="view-scale-seg"
+        size="small"
+        variant="default-filled"
+        :model-value="workspace.viewScaleMode"
+        :disabled="!workspace.hasImage"
+        @change="pickViewScaleMode"
+      >
+        <t-radio-button value="smooth">
+          <TtTooltip :content="t('view.scaleSmoothHint')">
+            <span>{{ t('view.scaleSmooth') }}</span>
+          </TtTooltip>
+        </t-radio-button>
+        <t-radio-button value="nearest">
+          <TtTooltip :content="t('view.scaleNearestHint')">
+            <span>{{ t('view.scaleNearest') }}</span>
+          </TtTooltip>
+        </t-radio-button>
+      </t-radio-group>
       <t-tooltip :content="t('zoom.out')">
         <t-button
           variant="text"
@@ -104,5 +135,24 @@ const bytesText = computed(() => (workspace.meta ? formatBytes(workspace.meta.si
 }
 .chip {
   font-variant-numeric: tabular-nums;
+}
+.view-scale-seg {
+  flex: 0 0 auto;
+  width: auto !important;
+  max-width: 100%;
+  display: inline-flex !important;
+  margin-right: 2px;
+}
+.view-scale-seg :deep(.t-radio-button) {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding-inline: 8px;
+  justify-content: center;
+}
+.view-scale-seg :deep(.t-radio-button__label) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 12px;
 }
 </style>

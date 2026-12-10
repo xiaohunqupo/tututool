@@ -791,6 +791,52 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     ctx.closePath()
   }
 
+  /**
+   * Nearest-neighbor for the active scale mode:
+   * - crop: cropScaleMode (preview = apply result)
+   * - edit/view: viewScaleMode (display only; Fabric must resample, not only CSS)
+   */
+  function usesNearestScale() {
+    if (workspace.cropping) return workspace.cropScaleMode === 'nearest'
+    return workspace.viewScaleMode === 'nearest'
+  }
+
+  /** Crop apply/export resampling — always cropScaleMode (not view display mode). */
+  function cropUsesNearestScale() {
+    return workspace.cropScaleMode === 'nearest'
+  }
+
+  function applyCtxImageSmoothing(ctx: CanvasRenderingContext2D, smooth: boolean) {
+    ctx.imageSmoothingEnabled = smooth
+    if (smooth && 'imageSmoothingQuality' in ctx) {
+      ;(ctx as CanvasRenderingContext2D & { imageSmoothingQuality?: string }).imageSmoothingQuality =
+        'high'
+    }
+  }
+
+  /**
+   * Keep Fabric image + canvas resample mode in sync with crop/view scale mode.
+   * Edit mode paints at paintScale≈zoom×DPR; without nearest on that draw,
+   * CSS `image-rendering: pixelated` alone does nothing (buffer already soft).
+   */
+  function syncScaleRendering() {
+    const canvas = canvasRef.value
+    const smooth = !usesNearestScale()
+    if (canvas) {
+      for (const obj of canvas.getObjects()) {
+        if (!(obj instanceof FabricImage)) continue
+        if (obj.imageSmoothing !== smooth) {
+          obj.set({ imageSmoothing: smooth })
+          obj.set('dirty', true)
+        }
+      }
+      if (canvas.imageSmoothingEnabled !== smooth) {
+        canvas.imageSmoothingEnabled = smooth
+      }
+      canvas.requestRenderAll()
+    }
+  }
+
   function maskDataUrl(
     sourceUrl: string,
     width: number,
@@ -809,6 +855,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           reject(new Error('2d context unavailable'))
           return
         }
+        applyCtxImageSmoothing(ctx, !cropUsesNearestScale())
         ctx.drawImage(image, 0, 0, width, height)
         ctx.globalCompositeOperation = 'destination-in'
         ctx.fillStyle = '#000'
@@ -840,6 +887,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           reject(new Error('2d context unavailable'))
           return
         }
+        applyCtxImageSmoothing(ctx, !cropUsesNearestScale())
         ctx.drawImage(image, 0, 0, outW, outH)
         resolve(off.toDataURL('image/png'))
       }
@@ -904,6 +952,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     off.height = Math.max(1, Math.round(height))
     const ctx = off.getContext('2d')
     if (ctx) {
+      applyCtxImageSmoothing(ctx, !cropUsesNearestScale())
       ctx.drawImage(full, sx, sy, sw, sh, 0, 0, off.width, off.height)
     }
     return off
@@ -2972,6 +3021,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.add(img)
     // Keep document image under overlays
     canvas.sendObjectToBack(img)
+    syncScaleRendering()
     fitToView()
     history.reset(history.snapshot(canvas))
     history.push()
@@ -3859,6 +3909,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
 
     layoutCropStage({ preserveImage })
+    syncScaleRendering()
     const liveAngle = getMainImage()?.angle
     workspace.setCropAngle(Number.isFinite(liveAngle) ? Number(liveAngle) : 0)
     // Fit the selection view to the stage; keep image pan/zoom from layoutCropStage.
@@ -3917,6 +3968,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       syncDocumentSize(outW, outH)
       canvas.add(next)
       canvas.sendObjectToBack(next)
+      syncScaleRendering()
       workspace.updateMeta({ width: outW, height: outH })
       fitToView()
       history.push()
@@ -5783,10 +5835,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   watch(containerRef, () => observeStageSize(), { immediate: true })
 
   watch(
+    () =>
+      [workspace.cropping, workspace.cropScaleMode, workspace.viewScaleMode] as const,
+    () => syncScaleRendering(),
+  )
+
+  watch(
     () => workspace.zoom,
     () => {
       if (!canvasRef.value || isCropping()) return
       syncFabricDisplaySize()
+      // paintScale buffer rebuilds on zoom — re-apply nearest/smooth sampling.
+      syncScaleRendering()
       // Control chrome is screen-sized → doc-space padding changes with zoom.
       refreshShapeBleed({ allowShrink: true })
     },
