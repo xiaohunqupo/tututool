@@ -417,6 +417,7 @@ function setTextStrokeWidth(value: number) {
         </t-button>
       </div>
       <p class="sticker-edit-hint">{{ t('annotate.stickerEditHint') }}</p>
+      <div class="annotate-detail annotate-detail--fill">
       <div class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
         <div class="prop-list" role="group" :aria-label="detailTitle">
@@ -523,6 +524,7 @@ function setTextStrokeWidth(value: number) {
           </div>
         </div>
       </div>
+      </div>
     </section>
 
     <section v-else class="tt-submenu-section annotate-section">
@@ -531,11 +533,52 @@ function setTextStrokeWidth(value: number) {
         {{ t('tool.annotate') }}
       </div>
 
-      <div class="annotate-group-row">
-        <div class="annotate-group annotate-group--compact">
-          <div class="annotate-group-label">{{ t('annotate.group.select') }}</div>
-          <div class="layout-grid layout-grid--compact">
-            <div v-for="item in selectLayouts" :key="item.key" class="layout-cell">
+      <!-- Tool rail: one scroll region so a long sticker strip never pushes 细节 away. -->
+      <div class="annotate-tools">
+        <div class="annotate-group-row">
+          <div class="annotate-group annotate-group--compact">
+            <div class="annotate-group-label">{{ t('annotate.group.select') }}</div>
+            <div class="layout-grid layout-grid--compact">
+              <div v-for="item in selectLayouts" :key="item.key" class="layout-cell">
+                <TtTooltip stretch :content="t(item.labelKey)">
+                  <button
+                    type="button"
+                    class="layout-btn"
+                    :class="{ active: layout === item.key }"
+                    @click="pickLayout(item.key)"
+                  >
+                    <SvgIcon :name="item.icon" :size="22" />
+                    <span>{{ t(item.labelKey) }}</span>
+                  </button>
+                </TtTooltip>
+              </div>
+            </div>
+          </div>
+
+          <div class="annotate-group annotate-group--compact">
+            <div class="annotate-group-label">{{ t('annotate.group.cut') }}</div>
+            <div class="layout-grid layout-grid--compact">
+              <div v-for="item in cutLayouts" :key="item.key" class="layout-cell">
+                <TtTooltip stretch :content="t(item.labelKey)">
+                  <button
+                    type="button"
+                    class="layout-btn"
+                    :class="{ active: layout === item.key }"
+                    @click="pickLayout(item.key)"
+                  >
+                    <SvgIcon :name="item.icon" :size="22" />
+                    <span>{{ t(item.labelKey) }}</span>
+                  </button>
+                </TtTooltip>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="annotate-group">
+          <div class="annotate-group-label">{{ t('annotate.group.brush') }}</div>
+          <div class="layout-grid">
+            <div v-for="item in brushLayouts" :key="item.key" class="layout-cell">
               <TtTooltip stretch :content="t(item.labelKey)">
                 <button
                   type="button"
@@ -551,10 +594,10 @@ function setTextStrokeWidth(value: number) {
           </div>
         </div>
 
-        <div class="annotate-group annotate-group--compact">
-          <div class="annotate-group-label">{{ t('annotate.group.cut') }}</div>
-          <div class="layout-grid layout-grid--compact">
-            <div v-for="item in cutLayouts" :key="item.key" class="layout-cell">
+        <div class="annotate-group">
+          <div class="annotate-group-label">{{ t('annotate.group.shape') }}</div>
+          <div class="layout-grid">
+            <div v-for="item in shapeLayouts" :key="item.key" class="layout-cell">
               <TtTooltip stretch :content="t(item.labelKey)">
                 <button
                   type="button"
@@ -569,80 +612,47 @@ function setTextStrokeWidth(value: number) {
             </div>
           </div>
         </div>
-      </div>
 
-      <div class="annotate-group">
-        <div class="annotate-group-label">{{ t('annotate.group.brush') }}</div>
-        <div class="layout-grid">
-          <div v-for="item in brushLayouts" :key="item.key" class="layout-cell">
-            <TtTooltip stretch :content="t(item.labelKey)">
-              <button
-                type="button"
-                class="layout-btn"
-                :class="{ active: layout === item.key }"
-                @click="pickLayout(item.key)"
-              >
-                <SvgIcon :name="item.icon" :size="22" />
-                <span>{{ t(item.labelKey) }}</span>
-              </button>
-            </TtTooltip>
+        <div class="annotate-group">
+          <div class="annotate-group-label">{{ t('annotate.group.sticker') }}</div>
+          <div class="layout-grid sticker-grid">
+            <div class="layout-cell">
+              <TtTooltip stretch :content="t('annotate.addSticker')">
+                <button type="button" class="layout-btn" @click="pickStickerFile">
+                  <SvgIcon name="sticker" :size="22" />
+                  <span>{{ t('annotate.addSticker') }}</span>
+                </button>
+              </TtTooltip>
+            </div>
+            <div v-for="item in editor.stickerPalette" :key="item.id" class="layout-cell">
+              <TtTooltip stretch :content="item.name">
+                <button
+                  type="button"
+                  class="layout-btn sticker-thumb"
+                  :class="{ active: editor.activeStickerId === item.id }"
+                  :aria-label="item.name"
+                  @click="pickSticker(item.id)"
+                >
+                  <img :src="item.url" alt="" />
+                </button>
+              </TtTooltip>
+            </div>
           </div>
+          <input
+            ref="stickerInput"
+            type="file"
+            :accept="OPEN_ACCEPT"
+            hidden
+            @change="onStickerFile"
+          />
         </div>
       </div>
 
-      <div class="annotate-group">
-        <div class="annotate-group-label">{{ t('annotate.group.shape') }}</div>
-        <div class="layout-grid">
-          <div v-for="item in shapeLayouts" :key="item.key" class="layout-cell">
-            <TtTooltip stretch :content="t(item.labelKey)">
-              <button
-                type="button"
-                class="layout-btn"
-                :class="{ active: layout === item.key }"
-                @click="pickLayout(item.key)"
-              >
-                <SvgIcon :name="item.icon" :size="22" />
-                <span>{{ t(item.labelKey) }}</span>
-              </button>
-            </TtTooltip>
-          </div>
-        </div>
-      </div>
-
-      <div class="annotate-group">
-        <div class="annotate-group-label">{{ t('annotate.group.sticker') }}</div>
-        <div class="layout-grid sticker-grid">
-          <div class="layout-cell">
-            <TtTooltip stretch :content="t('annotate.addSticker')">
-              <button type="button" class="layout-btn" @click="pickStickerFile">
-                <SvgIcon name="sticker" :size="22" />
-                <span>{{ t('annotate.addSticker') }}</span>
-              </button>
-            </TtTooltip>
-          </div>
-          <div v-for="item in editor.stickerPalette" :key="item.id" class="layout-cell">
-            <TtTooltip stretch :content="item.name">
-              <button
-                type="button"
-                class="layout-btn sticker-thumb"
-                :class="{ active: editor.activeStickerId === item.id }"
-                :aria-label="item.name"
-                @click="pickSticker(item.id)"
-              >
-                <img :src="item.url" alt="" />
-              </button>
-            </TtTooltip>
-          </div>
-        </div>
-        <input
-          ref="stickerInput"
-          type="file"
-          :accept="OPEN_ACCEPT"
-          hidden
-          @change="onStickerFile"
-        />
-      </div>
-
+      <!-- Detail stays pinned under the tool rail (own scroll if tall). -->
+      <div
+        v-if="isText || isShapeToolbar || isStrokeToolbar || brushDetails.showDetail || isSticker"
+        class="annotate-detail"
+      >
       <div v-if="isText" class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
 
@@ -1338,6 +1348,7 @@ function setTextStrokeWidth(value: number) {
           </div>
         </div>
       </div>
+      </div>
 
     </section>
   </div>
@@ -1345,17 +1356,47 @@ function setTextStrokeWidth(value: number) {
 
 <style scoped>
 .annotate.tt-submenu {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
   gap: 0;
+  overflow: hidden;
 }
 .annotate-section {
-  gap: var(--td-comp-margin-l);
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: var(--td-comp-margin-m);
+  overflow: hidden;
 }
 .section-title {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: var(--td-comp-margin-s);
   font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
+}
+.annotate-tools {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--td-comp-margin-m);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-scrollbar-color) transparent;
+}
+.annotate-detail {
+  flex: 0 0 auto;
+  max-height: min(46vh, 420px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-scrollbar-color) transparent;
+}
+.annotate-detail--fill {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }
 .sticker-edit-title {
   width: 100%;
@@ -1364,6 +1405,7 @@ function setTextStrokeWidth(value: number) {
   margin-left: auto;
 }
 .sticker-edit-hint {
+  flex: 0 0 auto;
   margin: 0;
   font: var(--td-font-body-small);
   color: var(--td-text-color-secondary);
@@ -1414,6 +1456,12 @@ function setTextStrokeWidth(value: number) {
 }
 .sticker-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Cap growth: ~2 rows visible; more stickers scroll inside the grid. */
+  max-height: calc(2 * var(--td-comp-size-xxl) + var(--td-comp-margin-s) + 48px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-scrollbar-color) transparent;
+  align-content: start;
 }
 .layout-btn {
   display: inline-flex;

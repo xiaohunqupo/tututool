@@ -466,9 +466,69 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvasRef.value?.requestRenderAll()
   }
 
+  /**
+   * After placing a text box: enter Fabric edit mode. Continuous-create
+   * “finished” only when editing exits (see finishTextAnnotationEdit).
+   */
+  let suppressTextCreateUntilMouseUp = false
+
+  function beginCreatedTextEdit(text: Textbox | IText) {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    text.set({ selectable: true, evented: true })
+    canvas.setActiveObject(text)
+    syncSelectionDetail()
+    // mouse:up is still settling — enter edit on the next frame.
+    requestAnimationFrame(() => {
+      if (!canvasRef.value || !canvas.getObjects().includes(text)) return
+      if (typeof text.enterEditing === 'function') {
+        text.enterEditing()
+        text.selectAll()
+      }
+      canvas.requestRenderAll()
+    })
+  }
+
+  function finishTextAnnotationEdit(text: FabricObject) {
+    const canvas = canvasRef.value
+    if (!canvas || !canvas.getObjects().includes(text)) return
+    const box = text as Textbox | IText
+    const raw = String(box.text ?? '')
+      .replace(/\u200b/g, '')
+      .trim()
+    // Empty after edit → drop the annotation (placement was not committed).
+    if (!raw) {
+      canvas.remove(text)
+      editor.selectedDetailLayout = null
+      canvas.discardActiveObject()
+      if (!isCropping()) refreshShapeBleed({ allowShrink: true })
+      canvas.requestRenderAll()
+      return
+    }
+    // Still on continuous-create text: seal so the next drag can place another.
+    if (
+      isAnnotateToolActive() &&
+      isContinuousAnnotateCreate(editor.annotateLayout) &&
+      editor.annotateLayout === 'text'
+    ) {
+      sealCreatedAnnotation(text)
+      editor.selectedDetailLayout = null
+    }
+    if (!isCropping()) refreshShapeBleed({ allowShrink: true })
+    canvas.requestRenderAll()
+    history.push()
+    workspace.markDirty()
+  }
+
   /** Esc / right-click: abort draft create tool and return to select. */
   function returnToAnnotateSelect() {
     const canvas = canvasRef.value
+    const editing = canvas?.getActiveObject() as
+      | (Textbox & { isEditing?: boolean; exitEditing?: () => void })
+      | undefined
+    if (editing?.isEditing && typeof editing.exitEditing === 'function') {
+      editing.exitEditing()
+    }
     clearStickerGhost()
     clearAnnotateHoverHighlight()
     editor.endStickerEdit()
@@ -495,6 +555,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   function onAnnotateCreateKeydown(e: KeyboardEvent) {
     if (!isAnnotateCreateArmed()) return
     if (e.key !== 'Escape') return
+    // While editing text: Esc ends the edit (then seal) — not the whole tool.
+    if (isEditingAnnotationText()) {
+      const active = canvasRef.value?.getActiveObject() as
+        | (Textbox & { exitEditing?: () => void })
+        | undefined
+      if (active && typeof active.exitEditing === 'function') {
+        e.preventDefault()
+        active.exitEditing()
+      }
+      return
+    }
     e.preventDefault()
     returnToAnnotateSelect()
   }
@@ -2430,6 +2501,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.on('selection:cleared', () => {
       editor.selectedDetailLayout = null
     })
+    canvas.on('text:editing:exited', (opt) => {
+      const text = opt.target
+      if (!text) return
+      // Same click that exits edit must not start a new text drag.
+      suppressTextCreateUntilMouseUp = true
+      finishTextAnnotationEdit(text)
+    })
 
     window.addEventListener('resize', onViewportResize)
   }
@@ -3054,9 +3132,21 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     if (!canvas) return
     clearAnnotateHoverHighlight()
+    canvas.selection = false
+    // Keep the in-edit textbox interactive; lock everything else.
+    if (isEditingAnnotationText()) {
+      const active = canvas.getActiveObject()
+      for (const obj of annotationObjects()) {
+        if (obj === active) {
+          obj.set({ selectable: true, evented: true })
+          continue
+        }
+        obj.set({ selectable: false, evented: false })
+      }
+      return
+    }
     canvas.discardActiveObject()
     editor.selectedDetailLayout = null
-    canvas.selection = false
     for (const obj of annotationObjects()) {
       obj.set({ selectable: false, evented: false })
     }
@@ -4564,7 +4654,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas) return
     const left = at?.x ?? canvas.getWidth() / 2
     const top = at?.y ?? canvas.getHeight() / 2
-    const text = new IText('双击编辑文字', {
+    const text = new IText('', {
       fill: editor.textColor,
       fontSize: editor.textSize,
       fontFamily: editor.textFontFamily,
@@ -4583,11 +4673,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
     tagAnnotateKind(text, 'text')
     canvas.add(text)
-    canvas.discardActiveObject()
     refreshShapeBleed({ allowShrink: false })
+    beginCreatedTextEdit(text)
     canvas.requestRenderAll()
-    history.push()
-    workspace.markDirty()
   }
 
   function shapeDashArray(style: 'solid' | 'dashed' | 'dotted', width: number) {
@@ -6126,7 +6214,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           return new Rect({ ...common, ...shapeStrokeCommon, width: 1, height: 1, rx: radius, ry: radius })
         }
         if (layout === 'text') {
-          return new Textbox('双击编辑文字', {
+          return new Textbox('', {
             ...common,
             fill: editor.textColor,
             fontSize: editor.textSize,
@@ -6244,6 +6332,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           return
         }
         if ((opt.e as MouseEvent).button !== 0) return
+        // Editing text, or the click that just exited edit — don't open a new box.
+        if (isEditingAnnotationText()) return
+        if (suppressTextCreateUntilMouseUp) return
         clearAnnotateHoverHighlight()
         const p = documentScenePointFromEvent(opt.e)
         originX = p.x
@@ -6261,6 +6352,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         canvas.requestRenderAll()
       })
       canvas.on('mouse:up', () => {
+        if (suppressTextCreateUntilMouseUp) {
+          suppressTextCreateUntilMouseUp = false
+          return
+        }
         if (!shape) return
         const drawn = shape
         shape = null
@@ -6275,6 +6370,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           return
         }
         drawn.setCoords()
+        // Text: enter edit now; history commits when editing exits.
+        if (layout === 'text' && drawn instanceof Textbox) {
+          beginCreatedTextEdit(drawn)
+          refreshShapeBleed({ allowShrink: true })
+          canvas.requestRenderAll()
+          return
+        }
         // Continuous create: leave unselected / non-evented until select tool.
         sealCreatedAnnotation(drawn)
         refreshShapeBleed({ allowShrink: true })
