@@ -283,6 +283,37 @@ function isFormFieldTarget(target: EventTarget | null) {
   return Boolean(el.isContentEditable)
 }
 
+/** First image file/item from a paste/drop DataTransfer, if any. */
+function imageFileFromClipboard(data: DataTransfer | null): File | null {
+  if (!data) return null
+  for (const item of data.items) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      const file = item.getAsFile()
+      if (file) return file
+    }
+  }
+  for (const file of data.files) {
+    if (file.type.startsWith('image/')) return file
+  }
+  return null
+}
+
+/** Async Clipboard API — some screenshot hosts omit file items on the paste event. */
+async function imageBlobFromSystemClipboard(): Promise<Blob | null> {
+  if (!navigator.clipboard?.read) return null
+  try {
+    const items = await navigator.clipboard.read()
+    for (const item of items) {
+      const type = item.types.find((t) => t.startsWith('image/'))
+      if (!type) continue
+      return await item.getType(type)
+    }
+  } catch {
+    // Permission denied, empty clipboard, or insecure context.
+  }
+  return null
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (workspace.mode !== 'edit') return
   const meta = e.ctrlKey || e.metaKey
@@ -298,20 +329,36 @@ function onKeydown(e: KeyboardEvent) {
     if (!api.hasCopyableAnnotations()) return
     e.preventDefault()
     void api.copyActiveAnnotations()
-  } else if (meta && key === 'v' && !e.shiftKey) {
-    if (isFormFieldTarget(e.target) || api.isEditingAnnotationText()) return
-    if (!api.hasAnnotationClipboard()) return
-    e.preventDefault()
-    void api.pasteAnnotations()
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
     if (isFormFieldTarget(e.target) || api.isEditingAnnotationText()) return
     api.deleteActive()
   }
 }
 
+async function onPaste(e: ClipboardEvent) {
+  if (workspace.mode !== 'edit') return
+  if (isFormFieldTarget(e.target) || api.isEditingAnnotationText()) return
+
+  // Image paste is driven by the OS clipboard only — not the in-app annotation buffer.
+  let image: Blob | null = imageFileFromClipboard(e.clipboardData)
+  if (!image) image = await imageBlobFromSystemClipboard()
+  if (image) {
+    e.preventDefault()
+    const ok = await api.pasteClipboardImageAsSticker(image)
+    if (!ok) MessagePlugin.error(t('annotate.pasteImageFailed'))
+    return
+  }
+
+  // Separate path: duplicate in-app annotations (Ctrl+C selection), annotate tool only.
+  if (editor.activeTool !== 'annotate' || !api.hasAnnotationClipboard()) return
+  e.preventDefault()
+  void api.pasteAnnotations()
+}
+
 onMounted(async () => {
   syncThemeScope()
   window.addEventListener('keydown', onKeydown)
+  window.addEventListener('paste', onPaste)
   if (props.initialFile instanceof File) await openFile(props.initialFile)
   else if (typeof props.initialFile === 'string' && props.initialFile) await openFromSrc(props.initialFile)
   emit('ready')
@@ -319,6 +366,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('paste', onPaste)
   if (props.embedded) themeStore.setDomScope(null)
 })
 

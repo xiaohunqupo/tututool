@@ -43,7 +43,7 @@ import {
   imageSourceToImageData,
   type MattingAction,
 } from '@/utils/imageMatting'
-import { convertImageBlob } from '@/composables/useImageIO'
+import { convertImageBlob, decodeToDisplayBlob } from '@/composables/useImageIO'
 import {
   SHAPE_CANVAS_BLEED,
   clampSceneRectNearDocument,
@@ -240,6 +240,11 @@ export interface FabricCanvasApi {
   copyActiveAnnotations: () => Promise<boolean>
   /** Paste near source with a fixed screen-pixel offset. */
   pasteAnnotations: () => Promise<boolean>
+  /**
+   * Paste a system-clipboard image as a sticker: open 添加, place sticker,
+   * switch to select, and select the new sticker.
+   */
+  pasteClipboardImageAsSticker: (blob: Blob) => Promise<boolean>
   exportBlob: (mime: ExportFormat, quality?: number) => Promise<Blob>
   getMainImage: () => FabricImage | null
   dispose: () => void
@@ -5304,6 +5309,87 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   /**
+   * System clipboard / screenshot → sticker on the document.
+   * Opens 添加, lands on 选择, and selects the pasted sticker.
+   */
+  async function pasteClipboardImageAsSticker(blob: Blob) {
+    const canvas = canvasRef.value
+    if (!canvas || !blob || workspace.mode !== 'edit') return false
+    if (isEditingAnnotationText()) return false
+
+    // Finish crop before overlays land (§0 / A).
+    if (isCropping()) await applyCrop()
+
+    if (editor.activeTool !== 'annotate') {
+      editor.setTool('annotate')
+    }
+    if (editor.stickerEditing) editor.endStickerEdit()
+    editor.setAnnotateLayout('select')
+    await nextTick()
+    // Tool watch may still be applying; wait for crop if a race left it open.
+    if (isCropping()) await applyCrop()
+    if (!canvasRef.value) return false
+
+    let url = ''
+    try {
+      const file =
+        blob instanceof File
+          ? blob
+          : new File([blob], 'paste.png', { type: blob.type || 'image/png' })
+      const decoded = await decodeToDisplayBlob(file)
+      url = URL.createObjectURL(decoded.blob)
+      const img = (await FabricImage.fromURL(url, {
+        crossOrigin: 'anonymous',
+      })) as StickerObject
+
+      const docW = Math.max(
+        1,
+        Math.round(workspace.meta?.width || workspace.canvasWidth || canvas.getWidth()),
+      )
+      const docH = Math.max(
+        1,
+        Math.round(workspace.meta?.height || workspace.canvasHeight || canvas.getHeight()),
+      )
+      // Keep native pixel size — user scales manually after paste.
+      img.set({
+        left: docW / 2,
+        top: docH / 2,
+        originX: 'center',
+        originY: 'center',
+        scaleX: 1,
+        scaleY: 1,
+      })
+      img.ttSticker = true
+      editor.stickerOpacity = 100
+      editor.stickerFill = ''
+      editor.stickerShape = 'rect'
+      applyStickerAppearance(img)
+      img.set({ selectable: true, evented: true })
+      canvas.add(img)
+
+      const id = `sticker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const name =
+        catalogs[locale.locale]?.['annotate.pasteSticker'] ??
+        catalogs.zh['annotate.pasteSticker']
+      editor.appendStickerToPalette({ id, name, url })
+
+      // Stay on 选择 with the pasted sticker active (detail = 贴图).
+      editor.setAnnotateLayout('select')
+      canvas.setActiveObject(img)
+      syncSelectionDetail()
+      refreshShapeBleed({ allowShrink: false })
+      canvas.requestRenderAll()
+      history.push()
+      workspace.markDirty()
+      return true
+    } catch (err) {
+      console.warn('[tututool] clipboard image paste failed', err)
+      if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+      return false
+    }
+  }
+
+  /**
    * Rasterize the main image into a canvas whose pixels map 1:1 to object local
    * coords (and document space when the main sits at 0,0 scale 1).
    * Avoid FabricImage.toCanvasElement — it centers into getBoundingRect and can
@@ -6638,6 +6724,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     isEditingAnnotationText,
     copyActiveAnnotations,
     pasteAnnotations,
+    pasteClipboardImageAsSticker,
     exportBlob,
     getMainImage,
     dispose,
