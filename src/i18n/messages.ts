@@ -70,7 +70,10 @@ const zh = {
   'matting.failed': '处理失败',
   'matting.removeBg': '移除背景',
   'matting.removeWatermark': '移除水印',
+  'matting.removeWatermark.hint': '清除可见水印与角标',
   'matting.removeDigitalWatermark': '移除数字水印',
+  'matting.removeDigitalWatermark.hint':
+    '移除隐形的数字水印\n\n强抗攻击水印只能削弱\n不保证彻底去掉\n且会轻微改动画质。',
 
   'filter.tone': '色彩',
   'filter.presets': '滤镜',
@@ -395,7 +398,10 @@ const en: Record<MessageKey, string> = {
   'matting.failed': 'Processing failed',
   'matting.removeBg': 'Remove BG',
   'matting.removeWatermark': 'Remove watermark',
+  'matting.removeWatermark.hint': 'Clear visible watermarks and corner badges',
   'matting.removeDigitalWatermark': 'Remove digital mark',
+  'matting.removeDigitalWatermark.hint':
+    'Remove invisible digital watermarks\n\nRobust AI marks may only be weakened\nnot guaranteed fully removed\nand image quality can soften slightly.',
 
   'filter.tone': 'Color',
   'filter.presets': 'Filters',

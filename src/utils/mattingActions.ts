@@ -8,6 +8,8 @@ export type MattingActionDef = {
   id: string
   action: MattingAction
   labelKey: MessageKey
+  /** Hover tooltip with feature description; falls back to labelKey. */
+  hintKey?: MessageKey
   icon: ToolSvgName
 }
 
@@ -22,12 +24,14 @@ export const MATTING_ACTIONS: MattingActionDef[] = [
     id: 'remove-watermark',
     action: 'removeWatermark',
     labelKey: 'matting.removeWatermark',
+    hintKey: 'matting.removeWatermark.hint',
     icon: 'mattingWatermark',
   },
   {
     id: 'remove-digital-watermark',
     action: 'removeDigitalWatermark',
     labelKey: 'matting.removeDigitalWatermark',
+    hintKey: 'matting.removeDigitalWatermark.hint',
     icon: 'mattingDigitalWatermark',
   },
 ]

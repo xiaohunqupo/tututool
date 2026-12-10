@@ -4,6 +4,7 @@ import { MessagePlugin } from 'tdesign-vue-next'
 import { fabricApiKey } from '@/composables/canvasContext'
 import { useI18n } from '@/composables/useI18n'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 import { MATTING_ACTIONS, type MattingActionDef } from '@/utils/mattingActions'
 
 const api = inject(fabricApiKey)
@@ -42,19 +43,20 @@ async function runAction(item: MattingActionDef) {
 
       <div class="matting-group">
         <div class="layout-grid">
-          <button
-            v-for="item in MATTING_ACTIONS"
-            :key="item.id"
-            type="button"
-            class="layout-btn"
-            :class="{ active: activeId === item.id, disabled: busy }"
-            :title="t(item.labelKey)"
-            :disabled="busy"
-            @click="runAction(item)"
-          >
-            <SvgIcon :name="item.icon" :size="22" />
-            <span>{{ t(item.labelKey) }}</span>
-          </button>
+          <div v-for="item in MATTING_ACTIONS" :key="item.id" class="layout-cell">
+            <TtTooltip stretch :content="t(item.hintKey ?? item.labelKey)">
+              <button
+                type="button"
+                class="layout-btn"
+                :class="{ active: activeId === item.id, disabled: busy }"
+                :disabled="busy"
+                @click="runAction(item)"
+              >
+                <SvgIcon :name="item.icon" :size="22" />
+                <span>{{ t(item.labelKey) }}</span>
+              </button>
+            </TtTooltip>
+          </div>
         </div>
       </div>
     </section>
@@ -95,12 +97,16 @@ async function runAction(item: MattingActionDef) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--td-comp-margin-s);
 }
+.layout-cell {
+  min-width: 0;
+}
 .layout-btn {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
+  width: 100%;
   min-height: var(--td-comp-size-xxl);
   padding: 8px 4px;
   border: 1px solid transparent;

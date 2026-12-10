@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 import { snapEnabled, snapToMarks, watchSnapModifier } from '@/utils/snapModifier'
 
 const props = withDefaults(
@@ -192,19 +193,20 @@ function onRailPointerDown(e: PointerEvent) {
       <span class="mark-rail-label">
         <slot name="label" />
       </span>
-      <t-input-number
-        class="mark-rail-input"
-        size="small"
-        theme="normal"
-        align="center"
-        :model-value="modelValue"
-        :min="min"
-        :max="max"
-        :step="1"
-        :decimal-places="0"
-        :title="inputTitle"
-        @change="onNumber"
-      />
+      <TtTooltip :content="inputTitle">
+        <t-input-number
+          class="mark-rail-input"
+          size="small"
+          theme="normal"
+          align="center"
+          :model-value="modelValue"
+          :min="min"
+          :max="max"
+          :step="1"
+          :decimal-places="0"
+          @change="onNumber"
+        />
+      </TtTooltip>
     </div>
     <div
       class="mark-rail"

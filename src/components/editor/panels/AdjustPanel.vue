@@ -8,6 +8,7 @@ import { useI18n } from '@/composables/useI18n'
 import type { MessageKey } from '@/i18n/messages'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 import { buildMarks, snapEnabled, snapToMarks, watchSnapModifier } from '@/utils/snapModifier'
 
 type CropTab = 'size' | 'ratio'
@@ -661,19 +662,20 @@ watch(
             :label="t('adjust.width')"
             @change="onCropDisplayWidth"
           />
-          <t-button
-            size="small"
-            variant="text"
-            shape="square"
-            :theme="lock ? 'primary' : 'default'"
-            :title="t('adjust.lockRatio')"
-            @click="toggleLock"
-          >
-            <template #icon>
-              <link-icon v-if="lock" />
-              <link-unlink-icon v-else />
-            </template>
-          </t-button>
+          <TtTooltip :content="t('adjust.lockRatio')">
+            <t-button
+              size="small"
+              variant="text"
+              shape="square"
+              :theme="lock ? 'primary' : 'default'"
+              @click="toggleLock"
+            >
+              <template #icon>
+                <link-icon v-if="lock" />
+                <link-unlink-icon v-else />
+              </template>
+            </t-button>
+          </TtTooltip>
           <t-input-number
             :model-value="displayHeight"
             class="size-field"
@@ -717,13 +719,12 @@ watch(
             variant="primary-filled"
             @change="pickShape"
           >
-            <t-radio-button
-              v-for="item in shapeOptions"
-              :key="item.id"
-              :value="item.id"
-              :title="t(item.labelKey)"
-            >
-              <SvgIcon :name="item.icon" :size="16" />
+            <t-radio-button v-for="item in shapeOptions" :key="item.id" :value="item.id">
+              <TtTooltip :content="t(item.labelKey)">
+                <span class="shape-icon">
+                  <SvgIcon :name="item.icon" :size="16" />
+                </span>
+              </TtTooltip>
             </t-radio-button>
           </t-radio-group>
         </div>
@@ -830,24 +831,18 @@ watch(
         <div class="adjust-group-label">{{ t('adjust.flip') }}</div>
 
         <div class="flip-grid">
-          <button
-            type="button"
-            class="layout-btn"
-            :title="t('adjust.flipX')"
-            @click="api?.flip('x')"
-          >
-            <SvgIcon name="flipX" :size="22" />
-            <span>{{ t('adjust.flipX') }}</span>
-          </button>
-          <button
-            type="button"
-            class="layout-btn"
-            :title="t('adjust.flipY')"
-            @click="api?.flip('y')"
-          >
-            <SvgIcon name="flipY" :size="22" />
-            <span>{{ t('adjust.flipY') }}</span>
-          </button>
+          <TtTooltip stretch :content="t('adjust.flipX')">
+            <button type="button" class="layout-btn" @click="api?.flip('x')">
+              <SvgIcon name="flipX" :size="22" />
+              <span>{{ t('adjust.flipX') }}</span>
+            </button>
+          </TtTooltip>
+          <TtTooltip stretch :content="t('adjust.flipY')">
+            <button type="button" class="layout-btn" @click="api?.flip('y')">
+              <SvgIcon name="flipY" :size="22" />
+              <span>{{ t('adjust.flipY') }}</span>
+            </button>
+          </TtTooltip>
         </div>
       </div>
     </section>
@@ -1083,12 +1078,18 @@ watch(
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--td-comp-margin-s);
 }
+.shape-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .layout-btn {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
+  width: 100%;
   min-height: var(--td-comp-size-xxl);
   padding: 8px 4px;
   border: 1px solid transparent;

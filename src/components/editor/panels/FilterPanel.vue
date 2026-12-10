@@ -6,6 +6,7 @@ import { useI18n } from '@/composables/useI18n'
 import { fabricApiKey } from '@/composables/canvasContext'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 import { captureMainImageThumb } from '@/utils/mainImageThumb'
 import {
   FILTER_CATEGORIES,
@@ -240,34 +241,38 @@ watch(showDetails, (visible, wasVisible) => {
         <div v-for="cat in FILTER_CATEGORIES" :key="cat.id" class="filter-group">
           <div class="filter-group-label">{{ labelOf(cat.labelKey) }}</div>
           <div class="preset-grid">
-            <button
+            <TtTooltip
               v-for="preset in presetsByCategory(cat.id)"
               :key="preset.id"
-              type="button"
-              class="preset-tile"
-              :data-preset-id="preset.id"
-              :class="{
-                active: editor.activeFilterPreset === preset.id,
-                soon: preset.comingSoon,
-              }"
-              :title="
+              stretch
+              :content="
                 preset.comingSoon
                   ? `${labelOf(preset.labelKey)}（${t('common.comingSoon')}）`
                   : labelOf(preset.labelKey)
               "
-              :disabled="preset.comingSoon"
-              @click="pickPreset(preset)"
             >
-              <span
-                class="preset-preview"
-                :style="{
-                  backgroundImage: thumbUrl ? `url(${thumbUrl})` : undefined,
-                  filter: preset.cssPreview || 'none',
+              <button
+                type="button"
+                class="preset-tile"
+                :data-preset-id="preset.id"
+                :class="{
+                  active: editor.activeFilterPreset === preset.id,
+                  soon: preset.comingSoon,
                 }"
-                aria-hidden="true"
-              />
-              <span class="preset-label">{{ labelOf(preset.labelKey) }}</span>
-            </button>
+                :disabled="preset.comingSoon"
+                @click="pickPreset(preset)"
+              >
+                <span
+                  class="preset-preview"
+                  :style="{
+                    backgroundImage: thumbUrl ? `url(${thumbUrl})` : undefined,
+                    filter: preset.cssPreview || 'none',
+                  }"
+                  aria-hidden="true"
+                />
+                <span class="preset-label">{{ labelOf(preset.labelKey) }}</span>
+              </button>
+            </TtTooltip>
           </div>
         </div>
       </div>
@@ -279,21 +284,22 @@ watch(showDetails, (visible, wasVisible) => {
         <div class="detail-row">
           <div class="detail-head">
             <span>{{ t('filter.intensity') }}</span>
-            <t-input-number
-              class="detail-input"
-              size="small"
-              theme="normal"
-              align="center"
-              :model-value="intensity"
-              :min="INTENSITY_MIN"
-              :max="INTENSITY_MAX"
-              :step="1"
-              :decimal-places="0"
-              :input-props="{ clearable: true }"
-              :title="t('filter.resetSlider')"
-              @change="onIntensityNumber"
-              @dblclick="resetIntensity"
-            />
+            <TtTooltip :content="t('filter.resetSlider')">
+              <t-input-number
+                class="detail-input"
+                size="small"
+                theme="normal"
+                align="center"
+                :model-value="intensity"
+                :min="INTENSITY_MIN"
+                :max="INTENSITY_MAX"
+                :step="1"
+                :decimal-places="0"
+                :input-props="{ clearable: true }"
+                @change="onIntensityNumber"
+                @dblclick="resetIntensity"
+              />
+            </TtTooltip>
           </div>
           <div
             class="detail-rail"
@@ -385,6 +391,7 @@ watch(showDetails, (visible, wasVisible) => {
   gap: 8px;
 }
 .preset-tile {
+  width: 100%;
   position: relative;
   display: block;
   padding: 0;

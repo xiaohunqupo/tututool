@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ChevronDownIcon, LinkIcon, LinkUnlinkIcon } from 'tdesign-icons-vue-next'
 import { useI18n } from '@/composables/useI18n'
+import TtTooltip from '@/components/TtTooltip.vue'
 import {
   ICO_COLOR_OPTIONS,
   ICO_DEFAULT_CUSTOM,
@@ -211,20 +212,21 @@ defineExpose({
                   @change="onCustomWidth"
                 />
                 <span class="unit">px</span>
-                <t-button
-                  size="small"
-                  variant="text"
-                  shape="square"
-                  :theme="lockRatio ? 'primary' : 'default'"
-                  :disabled="!customEnabled"
-                  :title="t('convert.ico.lockRatio')"
-                  @click="toggleLock"
-                >
-                  <template #icon>
-                    <link-icon v-if="lockRatio" />
-                    <link-unlink-icon v-else />
-                  </template>
-                </t-button>
+                <TtTooltip :content="t('convert.ico.lockRatio')">
+                  <t-button
+                    size="small"
+                    variant="text"
+                    shape="square"
+                    :theme="lockRatio ? 'primary' : 'default'"
+                    :disabled="!customEnabled"
+                    @click="toggleLock"
+                  >
+                    <template #icon>
+                      <link-icon v-if="lockRatio" />
+                      <link-unlink-icon v-else />
+                    </template>
+                  </t-button>
+                </TtTooltip>
                 <t-input-number
                   :model-value="customHeight"
                   class="size-field"

@@ -7,6 +7,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 import { captureMainImageThumb } from '@/utils/mainImageThumb'
 import {
   commonFilterShortcuts,
@@ -300,146 +301,169 @@ watch(showDetails, (visible, wasVisible) => {
         <div class="common-group">
           <div class="common-group-head">
             <div class="common-group-label">{{ t('tool.adjust') }}</div>
-            <t-button
-              class="common-more-btn"
-              size="small"
-              variant="text"
-              theme="default"
-              :disabled="busy"
-              :title="t('common.more')"
-              @click="openTool('adjust')"
-            >
-              {{ t('common.more') }}
-              <template #suffix><SvgIcon name="chevronRight" :size="14" /></template>
-            </t-button>
+            <TtTooltip :content="t('common.more')">
+              <t-button
+                class="common-more-btn"
+                size="small"
+                variant="text"
+                theme="default"
+                :disabled="busy"
+                @click="openTool('adjust')"
+              >
+                {{ t('common.more') }}
+                <template #suffix><SvgIcon name="chevronRight" :size="14" /></template>
+              </t-button>
+            </TtTooltip>
           </div>
           <div class="common-layout-grid">
-            <button
+            <div
               v-for="item in COMMON_ADJUST_ACTIONS"
               :key="item.id"
-              type="button"
-              class="common-layout-btn"
-              :class="{ active: activeAdjustId === item.id, disabled: busy }"
-              :title="t(item.labelKey)"
-              :disabled="busy"
-              @click="runAdjust(item)"
+              class="common-layout-cell"
             >
-              <SvgIcon :name="item.icon" :size="22" />
-              <span>{{ t(item.labelKey) }}</span>
-            </button>
+              <TtTooltip stretch :content="t(item.labelKey)">
+                <button
+                  type="button"
+                  class="common-layout-btn"
+                  :class="{ active: activeAdjustId === item.id, disabled: busy }"
+                  :disabled="busy"
+                  @click="runAdjust(item)"
+                >
+                  <SvgIcon :name="item.icon" :size="22" />
+                  <span>{{ t(item.labelKey) }}</span>
+                </button>
+              </TtTooltip>
+            </div>
           </div>
         </div>
 
         <div class="common-group">
           <div class="common-group-head">
             <div class="common-group-label">{{ t('tool.annotate') }}</div>
-            <t-button
-              class="common-more-btn"
-              size="small"
-              variant="text"
-              theme="default"
-              :disabled="busy"
-              :title="t('common.more')"
-              @click="openTool('annotate')"
-            >
-              {{ t('common.more') }}
-              <template #suffix><SvgIcon name="chevronRight" :size="14" /></template>
-            </t-button>
+            <TtTooltip :content="t('common.more')">
+              <t-button
+                class="common-more-btn"
+                size="small"
+                variant="text"
+                theme="default"
+                :disabled="busy"
+                @click="openTool('annotate')"
+              >
+                {{ t('common.more') }}
+                <template #suffix><SvgIcon name="chevronRight" :size="14" /></template>
+              </t-button>
+            </TtTooltip>
           </div>
           <div class="common-layout-grid">
-            <button
+            <div
               v-for="item in COMMON_ANNOTATE_ACTIONS"
               :key="item.id"
-              type="button"
-              class="common-layout-btn"
-              :class="{
-                active: editor.annotateLayout === item.layout,
-                disabled: busy,
-              }"
-              :title="t(item.labelKey)"
-              :disabled="busy"
-              @click="armAnnotate(item)"
+              class="common-layout-cell"
             >
-              <SvgIcon :name="item.icon" :size="22" />
-              <span>{{ t(item.labelKey) }}</span>
-            </button>
+              <TtTooltip stretch :content="t(item.labelKey)">
+                <button
+                  type="button"
+                  class="common-layout-btn"
+                  :class="{
+                    active: editor.annotateLayout === item.layout,
+                    disabled: busy,
+                  }"
+                  :disabled="busy"
+                  @click="armAnnotate(item)"
+                >
+                  <SvgIcon :name="item.icon" :size="22" />
+                  <span>{{ t(item.labelKey) }}</span>
+                </button>
+              </TtTooltip>
+            </div>
           </div>
         </div>
 
         <div class="common-group">
           <div class="common-group-head">
             <div class="common-group-label">{{ t('tool.filter') }}</div>
-            <t-button
-              class="common-more-btn"
-              size="small"
-              variant="text"
-              theme="default"
-              :disabled="busy"
-              :title="t('common.more')"
-              @click="openTool('filter')"
-            >
-              {{ t('common.more') }}
-              <template #suffix><SvgIcon name="chevronRight" :size="14" /></template>
-            </t-button>
+            <TtTooltip :content="t('common.more')">
+              <t-button
+                class="common-more-btn"
+                size="small"
+                variant="text"
+                theme="default"
+                :disabled="busy"
+                @click="openTool('filter')"
+              >
+                {{ t('common.more') }}
+                <template #suffix><SvgIcon name="chevronRight" :size="14" /></template>
+              </t-button>
+            </TtTooltip>
           </div>
           <div class="preview-grid">
-            <button
+            <TtTooltip
               v-for="preset in filterShortcuts"
               :key="preset.id"
-              type="button"
-              class="preview-tile"
-              :data-preset-id="preset.id"
-              :class="{
-                active: editor.activeFilterPreset === preset.id,
-                disabled: preset.comingSoon || busy,
-              }"
-              :title="titleOf(preset)"
-              :disabled="preset.comingSoon || busy"
-              @click="pickFilter(preset)"
+              stretch
+              :content="titleOf(preset)"
             >
-              <span
-                class="preview-media"
-                :style="{
-                  backgroundImage: thumbUrl ? `url(${thumbUrl})` : undefined,
-                  filter: preset.cssPreview || 'none',
+              <button
+                type="button"
+                class="preview-tile"
+                :data-preset-id="preset.id"
+                :class="{
+                  active: editor.activeFilterPreset === preset.id,
+                  disabled: preset.comingSoon || busy,
                 }"
-                aria-hidden="true"
-              />
-              <span class="preview-label">{{ labelOf(preset.labelKey) }}</span>
-            </button>
+                :disabled="preset.comingSoon || busy"
+                @click="pickFilter(preset)"
+              >
+                <span
+                  class="preview-media"
+                  :style="{
+                    backgroundImage: thumbUrl ? `url(${thumbUrl})` : undefined,
+                    filter: preset.cssPreview || 'none',
+                  }"
+                  aria-hidden="true"
+                />
+                <span class="preview-label">{{ labelOf(preset.labelKey) }}</span>
+              </button>
+            </TtTooltip>
           </div>
         </div>
 
         <div class="common-group">
           <div class="common-group-head">
             <div class="common-group-label">{{ t('tool.matting') }}</div>
-            <t-button
-              class="common-more-btn"
-              size="small"
-              variant="text"
-              theme="default"
-              :disabled="busy"
-              :title="t('common.more')"
-              @click="openTool('matting')"
-            >
-              {{ t('common.more') }}
-              <template #suffix><SvgIcon name="chevronRight" :size="14" /></template>
-            </t-button>
+            <TtTooltip :content="t('common.more')">
+              <t-button
+                class="common-more-btn"
+                size="small"
+                variant="text"
+                theme="default"
+                :disabled="busy"
+                @click="openTool('matting')"
+              >
+                {{ t('common.more') }}
+                <template #suffix><SvgIcon name="chevronRight" :size="14" /></template>
+              </t-button>
+            </TtTooltip>
           </div>
           <div class="common-layout-grid">
-            <button
+            <div
               v-for="item in COMMON_MATTING_ACTIONS"
               :key="item.id"
-              type="button"
-              class="common-layout-btn"
-              :class="{ active: activeMattingId === item.id, disabled: busy }"
-              :title="t(item.labelKey)"
-              :disabled="busy"
-              @click="runMatting(item)"
+              class="common-layout-cell"
             >
-              <SvgIcon :name="item.icon" :size="22" />
-              <span>{{ t(item.labelKey) }}</span>
-            </button>
+              <TtTooltip stretch :content="t(item.hintKey ?? item.labelKey)">
+                <button
+                  type="button"
+                  class="common-layout-btn"
+                  :class="{ active: activeMattingId === item.id, disabled: busy }"
+                  :disabled="busy"
+                  @click="runMatting(item)"
+                >
+                  <SvgIcon :name="item.icon" :size="22" />
+                  <span>{{ t(item.labelKey) }}</span>
+                </button>
+              </TtTooltip>
+            </div>
           </div>
         </div>
       </div>
@@ -451,21 +475,22 @@ watch(showDetails, (visible, wasVisible) => {
         <div class="detail-row">
           <div class="detail-head">
             <span>{{ t('filter.intensity') }}</span>
-            <t-input-number
-              class="detail-input"
-              size="small"
-              theme="normal"
-              align="center"
-              :model-value="intensity"
-              :min="0"
-              :max="100"
-              :step="1"
-              :decimal-places="0"
-              :input-props="{ clearable: true }"
-              :title="t('filter.resetSlider')"
-              @change="onIntensityNumber"
-              @dblclick="resetIntensity"
-            />
+            <TtTooltip :content="t('filter.resetSlider')">
+              <t-input-number
+                class="detail-input"
+                size="small"
+                theme="normal"
+                align="center"
+                :model-value="intensity"
+                :min="0"
+                :max="100"
+                :step="1"
+                :decimal-places="0"
+                :input-props="{ clearable: true }"
+                @change="onIntensityNumber"
+                @dblclick="resetIntensity"
+              />
+            </TtTooltip>
           </div>
           <div
             class="detail-rail"
@@ -578,12 +603,16 @@ watch(showDetails, (visible, wasVisible) => {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--td-comp-margin-s);
 }
+.common-layout-cell {
+  min-width: 0;
+}
 .common-layout-btn {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
+  width: 100%;
   min-height: var(--td-comp-size-xxl);
   padding: 8px 4px;
   border: 1px solid transparent;

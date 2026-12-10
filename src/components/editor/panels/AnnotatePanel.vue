@@ -9,6 +9,7 @@ import type { AnnotateLayout, StickerShape } from '@/types'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
 import { normalizeColor } from '@/utils/colorFormat'
 
@@ -396,14 +397,16 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.stickerFill')">
-                  <i
-                    class="color-swatch"
-                    :class="{ 'is-empty': !editor.stickerFill }"
-                    :style="{ '--swatch-color': editor.stickerFill || 'transparent' }"
-                  />
-                  <span class="color-value">{{ editor.stickerFill }}</span>
-                </button>
+                <TtTooltip :content="t('annotate.stickerFill')">
+                  <button type="button" class="color-trigger">
+                    <i
+                      class="color-swatch"
+                      :class="{ 'is-empty': !editor.stickerFill }"
+                      :style="{ '--swatch-color': editor.stickerFill || 'transparent' }"
+                    />
+                    <span class="color-value">{{ editor.stickerFill }}</span>
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <t-color-picker-panel
                     :model-value="editor.stickerFill || '#e34d59'"
@@ -415,15 +418,16 @@ function setTextStrokeWidth(value: number) {
                   />
                 </template>
               </t-popup>
-              <button
-                type="button"
-                class="tool-btn color-clear"
-                :disabled="!editor.stickerFill"
-                :title="t('annotate.clearStickerFill')"
-                @click="setStickerFill('')"
-              >
-                <SvgIcon name="cancel" :size="16" />
-              </button>
+              <TtTooltip :content="t('annotate.clearStickerFill')">
+                <button
+                  type="button"
+                  class="tool-btn color-clear"
+                  :disabled="!editor.stickerFill"
+                  @click="setStickerFill('')"
+                >
+                  <SvgIcon name="cancel" :size="16" />
+                </button>
+              </TtTooltip>
             </div>
           </div>
 
@@ -433,17 +437,20 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.stickerShape') }}
             </span>
             <div class="prop-controls sticker-shape-group" role="group">
-              <button
+              <TtTooltip
                 v-for="item in stickerShapeOptions"
                 :key="item.value"
-                type="button"
-                class="tool-btn"
-                :class="{ active: editor.stickerShape === item.value }"
-                :title="t(item.labelKey)"
-                @click="setStickerShape(item.value)"
+                :content="t(item.labelKey)"
               >
-                <SvgIcon :name="item.icon" :size="18" />
-              </button>
+                <button
+                  type="button"
+                  class="tool-btn"
+                  :class="{ active: editor.stickerShape === item.value }"
+                  @click="setStickerShape(item.value)"
+                >
+                  <SvgIcon :name="item.icon" :size="18" />
+                </button>
+              </TtTooltip>
             </div>
           </div>
 
@@ -482,81 +489,84 @@ function setTextStrokeWidth(value: number) {
       <div class="annotate-group">
         <div class="annotate-group-label">{{ t('annotate.group.select') }}</div>
         <div class="layout-grid">
-          <button
-            v-for="item in selectLayouts"
-            :key="item.key"
-            type="button"
-            class="layout-btn"
-            :class="{ active: layout === item.key }"
-            :title="t(item.labelKey)"
-            @click="pickLayout(item.key)"
-          >
-            <SvgIcon :name="item.icon" :size="22" />
-            <span>{{ t(item.labelKey) }}</span>
-          </button>
+          <div v-for="item in selectLayouts" :key="item.key" class="layout-cell">
+            <TtTooltip stretch :content="t(item.labelKey)">
+              <button
+                type="button"
+                class="layout-btn"
+                :class="{ active: layout === item.key }"
+                @click="pickLayout(item.key)"
+              >
+                <SvgIcon :name="item.icon" :size="22" />
+                <span>{{ t(item.labelKey) }}</span>
+              </button>
+            </TtTooltip>
+          </div>
         </div>
       </div>
 
       <div class="annotate-group">
         <div class="annotate-group-label">{{ t('annotate.group.brush') }}</div>
         <div class="layout-grid">
-          <button
-            v-for="item in brushLayouts"
-            :key="item.key"
-            type="button"
-            class="layout-btn"
-            :class="{ active: layout === item.key }"
-            :title="t(item.labelKey)"
-            @click="pickLayout(item.key)"
-          >
-            <SvgIcon :name="item.icon" :size="22" />
-            <span>{{ t(item.labelKey) }}</span>
-          </button>
+          <div v-for="item in brushLayouts" :key="item.key" class="layout-cell">
+            <TtTooltip stretch :content="t(item.labelKey)">
+              <button
+                type="button"
+                class="layout-btn"
+                :class="{ active: layout === item.key }"
+                @click="pickLayout(item.key)"
+              >
+                <SvgIcon :name="item.icon" :size="22" />
+                <span>{{ t(item.labelKey) }}</span>
+              </button>
+            </TtTooltip>
+          </div>
         </div>
       </div>
 
       <div class="annotate-group">
         <div class="annotate-group-label">{{ t('annotate.group.shape') }}</div>
         <div class="layout-grid">
-          <button
-            v-for="item in shapeLayouts"
-            :key="item.key"
-            type="button"
-            class="layout-btn"
-            :class="{ active: layout === item.key }"
-            :title="t(item.labelKey)"
-            @click="pickLayout(item.key)"
-          >
-            <SvgIcon :name="item.icon" :size="22" />
-            <span>{{ t(item.labelKey) }}</span>
-          </button>
+          <div v-for="item in shapeLayouts" :key="item.key" class="layout-cell">
+            <TtTooltip stretch :content="t(item.labelKey)">
+              <button
+                type="button"
+                class="layout-btn"
+                :class="{ active: layout === item.key }"
+                @click="pickLayout(item.key)"
+              >
+                <SvgIcon :name="item.icon" :size="22" />
+                <span>{{ t(item.labelKey) }}</span>
+              </button>
+            </TtTooltip>
+          </div>
         </div>
       </div>
 
       <div class="annotate-group">
         <div class="annotate-group-label">{{ t('annotate.group.sticker') }}</div>
         <div class="layout-grid sticker-grid">
-          <button
-            type="button"
-            class="layout-btn"
-            :title="t('annotate.addSticker')"
-            @click="pickStickerFile"
-          >
-            <SvgIcon name="sticker" :size="22" />
-            <span>{{ t('annotate.addSticker') }}</span>
-          </button>
-          <button
-            v-for="item in editor.stickerPalette"
-            :key="item.id"
-            type="button"
-            class="layout-btn sticker-thumb"
-            :class="{ active: editor.activeStickerId === item.id }"
-            :title="item.name"
-            :aria-label="item.name"
-            @click="pickSticker(item.id)"
-          >
-            <img :src="item.url" alt="" />
-          </button>
+          <div class="layout-cell">
+            <TtTooltip stretch :content="t('annotate.addSticker')">
+              <button type="button" class="layout-btn" @click="pickStickerFile">
+                <SvgIcon name="sticker" :size="22" />
+                <span>{{ t('annotate.addSticker') }}</span>
+              </button>
+            </TtTooltip>
+          </div>
+          <div v-for="item in editor.stickerPalette" :key="item.id" class="layout-cell">
+            <TtTooltip stretch :content="item.name">
+              <button
+                type="button"
+                class="layout-btn sticker-thumb"
+                :class="{ active: editor.activeStickerId === item.id }"
+                :aria-label="item.name"
+                @click="pickSticker(item.id)"
+              >
+                <img :src="item.url" alt="" />
+              </button>
+            </TtTooltip>
+          </div>
         </div>
         <input
           ref="stickerInput"
@@ -592,53 +602,61 @@ function setTextStrokeWidth(value: number) {
 
           <div class="text-toolbar-row style-row">
             <div class="tool-group" role="group" :aria-label="t('annotate.style')">
-              <button
-                type="button"
-                class="tool-btn"
-                :class="{ active: editor.textBold }"
-                :title="t('annotate.bold')"
-                @click="toggleBold"
-              >
-                <SvgIcon name="bold" :size="18" />
-              </button>
-              <button
-                type="button"
-                class="tool-btn"
-                :class="{ active: editor.textItalic }"
-                :title="t('annotate.italic')"
-                @click="toggleItalic"
-              >
-                <SvgIcon name="italic" :size="18" />
-              </button>
-              <button
-                type="button"
-                class="tool-btn"
-                :class="{ active: editor.textUnderline }"
-                :title="t('annotate.underline')"
-                @click="toggleUnderline"
-              >
-                <SvgIcon name="underline" :size="18" />
-              </button>
+              <TtTooltip :content="t('annotate.bold')">
+                <button
+                  type="button"
+                  class="tool-btn"
+                  :class="{ active: editor.textBold }"
+                  @click="toggleBold"
+                >
+                  <SvgIcon name="bold" :size="18" />
+                </button>
+              </TtTooltip>
+              <TtTooltip :content="t('annotate.italic')">
+                <button
+                  type="button"
+                  class="tool-btn"
+                  :class="{ active: editor.textItalic }"
+                  @click="toggleItalic"
+                >
+                  <SvgIcon name="italic" :size="18" />
+                </button>
+              </TtTooltip>
+              <TtTooltip :content="t('annotate.underline')">
+                <button
+                  type="button"
+                  class="tool-btn"
+                  :class="{ active: editor.textUnderline }"
+                  @click="toggleUnderline"
+                >
+                  <SvgIcon name="underline" :size="18" />
+                </button>
+              </TtTooltip>
             </div>
 
             <div class="tool-group" role="group" :aria-label="t('annotate.align')">
-              <button
+              <TtTooltip
                 v-for="item in alignOptions"
                 :key="item.value"
-                type="button"
-                class="tool-btn"
-                :class="{ active: editor.textAlign === item.value }"
-                :title="t(item.labelKey)"
-                @click="setAlign(item.value)"
+                :content="t(item.labelKey)"
               >
-                <SvgIcon :name="item.icon" :size="18" />
-              </button>
+                <button
+                  type="button"
+                  class="tool-btn"
+                  :class="{ active: editor.textAlign === item.value }"
+                  @click="setAlign(item.value)"
+                >
+                  <SvgIcon :name="item.icon" :size="18" />
+                </button>
+              </TtTooltip>
             </div>
 
             <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '8px 10px' }">
-              <button type="button" class="tool-btn" :title="t('annotate.lineHeight')">
-                <SvgIcon name="lineHeight" :size="18" />
-              </button>
+              <TtTooltip :content="t('annotate.lineHeight')">
+                <button type="button" class="tool-btn">
+                  <SvgIcon name="lineHeight" :size="18" />
+                </button>
+              </TtTooltip>
               <template #content>
                 <div class="popup-col">
                   <button
@@ -665,10 +683,12 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.textColor')">
-                  <i class="color-swatch" :style="{ '--swatch-color': editor.textColor }" />
-                  <span class="color-value">{{ editor.textColor }}</span>
-                </button>
+                <TtTooltip :content="t('annotate.textColor')">
+                  <button type="button" class="color-trigger">
+                    <i class="color-swatch" :style="{ '--swatch-color': editor.textColor }" />
+                    <span class="color-value">{{ editor.textColor }}</span>
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <t-color-picker-panel
                     :model-value="editor.textColor"
@@ -690,14 +710,16 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.textFill')">
-                  <i
-                    class="color-swatch"
-                    :class="{ 'is-empty': !editor.textBackground }"
-                    :style="{ '--swatch-color': editor.textBackground || 'transparent' }"
-                  />
-                  <span class="color-value">{{ editor.textBackground }}</span>
-                </button>
+                <TtTooltip :content="t('annotate.textFill')">
+                  <button type="button" class="color-trigger">
+                    <i
+                      class="color-swatch"
+                      :class="{ 'is-empty': !editor.textBackground }"
+                      :style="{ '--swatch-color': editor.textBackground || 'transparent' }"
+                    />
+                    <span class="color-value">{{ editor.textBackground }}</span>
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <t-color-picker-panel
                     :model-value="editor.textBackground || '#000000'"
@@ -709,15 +731,16 @@ function setTextStrokeWidth(value: number) {
                   />
                 </template>
               </t-popup>
-              <button
-                type="button"
-                class="tool-btn color-clear"
-                :disabled="!editor.textBackground"
-                :title="t('annotate.clearFill')"
-                @click="setTextBackground('')"
-              >
-                <SvgIcon name="cancel" :size="16" />
-              </button>
+              <TtTooltip :content="t('annotate.clearFill')">
+                <button
+                  type="button"
+                  class="tool-btn color-clear"
+                  :disabled="!editor.textBackground"
+                  @click="setTextBackground('')"
+                >
+                  <SvgIcon name="cancel" :size="16" />
+                </button>
+              </TtTooltip>
             </div>
           </div>
 
@@ -728,19 +751,21 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.textStroke')">
-                  <i
-                    class="color-swatch"
-                    :class="{ 'is-empty': editor.textStrokeWidth <= 0 }"
-                    :style="{
-                      '--swatch-color':
-                        editor.textStrokeWidth > 0 ? editor.textStroke : 'transparent',
-                    }"
-                  />
-                  <span class="color-value">
-                    {{ editor.textStrokeWidth > 0 ? editor.textStroke : '' }}
-                  </span>
-                </button>
+                <TtTooltip :content="t('annotate.textStroke')">
+                  <button type="button" class="color-trigger">
+                    <i
+                      class="color-swatch"
+                      :class="{ 'is-empty': editor.textStrokeWidth <= 0 }"
+                      :style="{
+                        '--swatch-color':
+                          editor.textStrokeWidth > 0 ? editor.textStroke : 'transparent',
+                      }"
+                    />
+                    <span class="color-value">
+                      {{ editor.textStrokeWidth > 0 ? editor.textStroke : '' }}
+                    </span>
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <t-color-picker-panel
                     :model-value="editor.textStroke"
@@ -752,15 +777,16 @@ function setTextStrokeWidth(value: number) {
                   />
                 </template>
               </t-popup>
-              <button
-                type="button"
-                class="tool-btn color-clear"
-                :disabled="editor.textStrokeWidth <= 0"
-                :title="t('annotate.clearStroke')"
-                @click="setTextStrokeWidth(0)"
-              >
-                <SvgIcon name="cancel" :size="16" />
-              </button>
+              <TtTooltip :content="t('annotate.clearStroke')">
+                <button
+                  type="button"
+                  class="tool-btn color-clear"
+                  :disabled="editor.textStrokeWidth <= 0"
+                  @click="setTextStrokeWidth(0)"
+                >
+                  <SvgIcon name="cancel" :size="16" />
+                </button>
+              </TtTooltip>
             </div>
           </div>
 
@@ -792,13 +818,15 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
-                <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
-                  <span
-                    class="stroke-preview"
-                    :class="`is-${editor.shapeStrokeStyle}`"
-                    :style="{ borderColor: editor.shapeStroke }"
-                  />
-                </button>
+                <TtTooltip :content="t('annotate.strokeStyle')">
+                  <button type="button" class="tool-chip">
+                    <span
+                      class="stroke-preview"
+                      :class="`is-${editor.shapeStrokeStyle}`"
+                      :style="{ borderColor: editor.shapeStroke }"
+                    />
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <div class="popup-col">
                     <button
@@ -840,14 +868,16 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.fill')">
-                  <i
-                    class="color-swatch"
-                    :class="{ 'is-empty': !editor.shapeFill }"
-                    :style="{ '--swatch-color': editor.shapeFill || 'transparent' }"
-                  />
-                  <span class="color-value">{{ editor.shapeFill }}</span>
-                </button>
+                <TtTooltip :content="t('annotate.fill')">
+                  <button type="button" class="color-trigger">
+                    <i
+                      class="color-swatch"
+                      :class="{ 'is-empty': !editor.shapeFill }"
+                      :style="{ '--swatch-color': editor.shapeFill || 'transparent' }"
+                    />
+                    <span class="color-value">{{ editor.shapeFill }}</span>
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <t-color-picker-panel
                     :model-value="editor.shapeFill || '#000000'"
@@ -859,15 +889,16 @@ function setTextStrokeWidth(value: number) {
                   />
                 </template>
               </t-popup>
-              <button
-                type="button"
-                class="tool-btn color-clear"
-                :disabled="!editor.shapeFill"
-                :title="t('annotate.clearShapeFill')"
-                @click="setShapeFill('')"
-              >
-                <SvgIcon name="cancel" :size="16" />
-              </button>
+              <TtTooltip :content="t('annotate.clearShapeFill')">
+                <button
+                  type="button"
+                  class="tool-btn color-clear"
+                  :disabled="!editor.shapeFill"
+                  @click="setShapeFill('')"
+                >
+                  <SvgIcon name="cancel" :size="16" />
+                </button>
+              </TtTooltip>
             </div>
           </div>
 
@@ -878,14 +909,16 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.stroke')">
-                  <i
-                    class="color-swatch"
-                    :class="{ 'is-empty': !editor.shapeStroke }"
-                    :style="{ '--swatch-color': editor.shapeStroke || 'transparent' }"
-                  />
-                  <span class="color-value">{{ editor.shapeStroke }}</span>
-                </button>
+                <TtTooltip :content="t('annotate.stroke')">
+                  <button type="button" class="color-trigger">
+                    <i
+                      class="color-swatch"
+                      :class="{ 'is-empty': !editor.shapeStroke }"
+                      :style="{ '--swatch-color': editor.shapeStroke || 'transparent' }"
+                    />
+                    <span class="color-value">{{ editor.shapeStroke }}</span>
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <t-color-picker-panel
                     :model-value="editor.shapeStroke || '#000000'"
@@ -897,15 +930,16 @@ function setTextStrokeWidth(value: number) {
                   />
                 </template>
               </t-popup>
-              <button
-                type="button"
-                class="tool-btn color-clear"
-                :disabled="!editor.shapeStroke"
-                :title="t('annotate.clearStroke')"
-                @click="setShapeStroke('')"
-              >
-                <SvgIcon name="cancel" :size="16" />
-              </button>
+              <TtTooltip :content="t('annotate.clearStroke')">
+                <button
+                  type="button"
+                  class="tool-btn color-clear"
+                  :disabled="!editor.shapeStroke"
+                  @click="setShapeStroke('')"
+                >
+                  <SvgIcon name="cancel" :size="16" />
+                </button>
+              </TtTooltip>
             </div>
           </div>
 
@@ -938,13 +972,15 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
-                <button type="button" class="tool-chip" :title="t('annotate.strokeStyle')">
-                  <span
-                    class="stroke-preview"
-                    :class="`is-${editor.brushStrokeStyle}`"
-                    :style="{ borderColor: editor.brushColor || 'transparent' }"
-                  />
-                </button>
+                <TtTooltip :content="t('annotate.strokeStyle')">
+                  <button type="button" class="tool-chip">
+                    <span
+                      class="stroke-preview"
+                      :class="`is-${editor.brushStrokeStyle}`"
+                      :style="{ borderColor: editor.brushColor || 'transparent' }"
+                    />
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <div class="popup-col">
                     <button
@@ -986,14 +1022,16 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.color')">
-                  <i
-                    class="color-swatch"
-                    :class="{ 'is-empty': !editor.brushColor }"
-                    :style="{ '--swatch-color': editor.brushColor || 'transparent' }"
-                  />
-                  <span class="color-value">{{ editor.brushColor }}</span>
-                </button>
+                <TtTooltip :content="t('annotate.color')">
+                  <button type="button" class="color-trigger">
+                    <i
+                      class="color-swatch"
+                      :class="{ 'is-empty': !editor.brushColor }"
+                      :style="{ '--swatch-color': editor.brushColor || 'transparent' }"
+                    />
+                    <span class="color-value">{{ editor.brushColor }}</span>
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <t-color-picker-panel
                     :model-value="editor.brushColor || '#000000'"
@@ -1035,10 +1073,12 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.color')">
-                  <i class="color-swatch" :style="{ '--swatch-color': editor.brushColor }" />
-                  <span class="color-value">{{ editor.brushColor }}</span>
-                </button>
+                <TtTooltip :content="t('annotate.color')">
+                  <button type="button" class="color-trigger">
+                    <i class="color-swatch" :style="{ '--swatch-color': editor.brushColor }" />
+                    <span class="color-value">{{ editor.brushColor }}</span>
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <t-color-picker-panel
                     :model-value="editor.brushColor"
@@ -1080,14 +1120,16 @@ function setTextStrokeWidth(value: number) {
             </span>
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom">
-                <button type="button" class="color-trigger" :title="t('annotate.stickerFill')">
-                  <i
-                    class="color-swatch"
-                    :class="{ 'is-empty': !editor.stickerFill }"
-                    :style="{ '--swatch-color': editor.stickerFill || 'transparent' }"
-                  />
-                  <span class="color-value">{{ editor.stickerFill }}</span>
-                </button>
+                <TtTooltip :content="t('annotate.stickerFill')">
+                  <button type="button" class="color-trigger">
+                    <i
+                      class="color-swatch"
+                      :class="{ 'is-empty': !editor.stickerFill }"
+                      :style="{ '--swatch-color': editor.stickerFill || 'transparent' }"
+                    />
+                    <span class="color-value">{{ editor.stickerFill }}</span>
+                  </button>
+                </TtTooltip>
                 <template #content>
                   <t-color-picker-panel
                     :model-value="editor.stickerFill || '#e34d59'"
@@ -1099,15 +1141,16 @@ function setTextStrokeWidth(value: number) {
                   />
                 </template>
               </t-popup>
-              <button
-                type="button"
-                class="tool-btn color-clear"
-                :disabled="!editor.stickerFill"
-                :title="t('annotate.clearStickerFill')"
-                @click="setStickerFill('')"
-              >
-                <SvgIcon name="cancel" :size="16" />
-              </button>
+              <TtTooltip :content="t('annotate.clearStickerFill')">
+                <button
+                  type="button"
+                  class="tool-btn color-clear"
+                  :disabled="!editor.stickerFill"
+                  @click="setStickerFill('')"
+                >
+                  <SvgIcon name="cancel" :size="16" />
+                </button>
+              </TtTooltip>
             </div>
           </div>
 
@@ -1117,17 +1160,20 @@ function setTextStrokeWidth(value: number) {
               {{ t('annotate.stickerShape') }}
             </span>
             <div class="prop-controls sticker-shape-group" role="group">
-              <button
+              <TtTooltip
                 v-for="item in stickerShapeOptions"
                 :key="item.value"
-                type="button"
-                class="tool-btn"
-                :class="{ active: editor.stickerShape === item.value }"
-                :title="t(item.labelKey)"
-                @click="setStickerShape(item.value)"
+                :content="t(item.labelKey)"
               >
-                <SvgIcon :name="item.icon" :size="18" />
-              </button>
+                <button
+                  type="button"
+                  class="tool-btn"
+                  :class="{ active: editor.stickerShape === item.value }"
+                  @click="setStickerShape(item.value)"
+                >
+                  <SvgIcon :name="item.icon" :size="18" />
+                </button>
+              </TtTooltip>
             </div>
           </div>
 
@@ -1219,6 +1265,9 @@ function setTextStrokeWidth(value: number) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--td-comp-margin-s);
 }
+.layout-cell {
+  min-width: 0;
+}
 .sticker-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -1228,6 +1277,7 @@ function setTextStrokeWidth(value: number) {
   align-items: center;
   justify-content: center;
   gap: 4px;
+  width: 100%;
   min-height: var(--td-comp-size-xxl);
   padding: 8px 4px;
   border: 1px solid transparent;

@@ -6,6 +6,7 @@ import type { EditorTool } from '@/types'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 import AdjustPanel from '@/components/editor/panels/AdjustPanel.vue'
 import AnnotatePanel from '@/components/editor/panels/AnnotatePanel.vue'
 import MaskPanel from '@/components/editor/panels/MaskPanel.vue'
@@ -46,20 +47,19 @@ const tools = computed(() =>
       </div>
     </div>
     <nav class="rail" :aria-label="t('tool.rail')">
-      <t-button
-        v-for="tool in tools"
-        :key="tool.key"
-        class="rail-item"
-        variant="text"
-        :theme="editor.activeTool === tool.key ? 'primary' : 'default'"
-        :title="tool.label"
-        @click="editor.setTool(tool.key)"
-      >
-        <span class="rail-inner">
-          <SvgIcon :name="tool.icon" :size="28" />
-          <span>{{ tool.label }}</span>
-        </span>
-      </t-button>
+      <TtTooltip v-for="tool in tools" :key="tool.key" stretch :content="tool.label">
+        <t-button
+          class="rail-item"
+          variant="text"
+          :theme="editor.activeTool === tool.key ? 'primary' : 'default'"
+          @click="editor.setTool(tool.key)"
+        >
+          <span class="rail-inner">
+            <SvgIcon :name="tool.icon" :size="28" />
+            <span>{{ tool.label }}</span>
+          </span>
+        </t-button>
+      </TtTooltip>
     </nav>
   </aside>
 </template>

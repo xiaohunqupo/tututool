@@ -6,6 +6,7 @@ import { fabricApiKey } from '@/composables/canvasContext'
 import type { MessageKey } from '@/i18n/messages'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 import { buildMarks, snapEnabled, snapToMarks, watchSnapModifier } from '@/utils/snapModifier'
 
 const editor = useEditorStore()
@@ -335,16 +336,17 @@ function clearAll() {
           <SvgIcon name="tone" :size="18" />
           {{ t('filter.tone') }}
         </span>
-        <t-button
-          size="small"
-          variant="text"
-          :title="t('filter.reset')"
-          :aria-label="t('filter.reset')"
-          @click="clearAll"
-        >
-          <template #icon><SvgIcon name="reset" :size="16" /></template>
-          {{ t('filter.reset') }}
-        </t-button>
+        <TtTooltip :content="t('filter.reset')">
+          <t-button
+            size="small"
+            variant="text"
+            :aria-label="t('filter.reset')"
+            @click="clearAll"
+          >
+            <template #icon><SvgIcon name="reset" :size="16" /></template>
+            {{ t('filter.reset') }}
+          </t-button>
+        </TtTooltip>
       </div>
 
       <div v-for="group in toneGroups" :key="group.labelKey" class="tone-group">
@@ -358,21 +360,22 @@ function clearAll() {
               <SvgIcon :name="def.icon" :size="15" />
               {{ t(def.labelKey) }}
             </span>
-            <t-input-number
-              class="tone-input"
-              size="small"
-              theme="normal"
-              align="center"
-              :model-value="tone[def.key]"
-              :min="def.min"
-              :max="def.max"
-              :step="1"
-              :decimal-places="0"
-              :input-props="{ clearable: true }"
-              :title="t('filter.resetSlider')"
-              @change="(v) => onToneNumber(def.key, v)"
-              @dblclick="resetTone(def.key)"
-            />
+            <TtTooltip :content="t('filter.resetSlider')">
+              <t-input-number
+                class="tone-input"
+                size="small"
+                theme="normal"
+                align="center"
+                :model-value="tone[def.key]"
+                :min="def.min"
+                :max="def.max"
+                :step="1"
+                :decimal-places="0"
+                :input-props="{ clearable: true }"
+                @change="(v) => onToneNumber(def.key, v)"
+                @dblclick="resetTone(def.key)"
+              />
+            </TtTooltip>
           </div>
           <div
             class="tone-rail"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { LinkIcon, LinkUnlinkIcon } from 'tdesign-icons-vue-next'
+import TtTooltip from '@/components/TtTooltip.vue'
 import type { CompressMethod, TargetSizeUnit } from '@/utils/imageCompress'
 
 const method = defineModel<CompressMethod>('method', { default: 'standard' })
@@ -144,20 +145,21 @@ const methods: Array<{
           label="宽"
           @change="onWidthChange"
         />
-        <t-button
-          size="small"
-          variant="text"
-          shape="square"
-          :theme="lockRatio ? 'primary' : 'default'"
-          :title="lockRatio ? '已锁定比例' : '未锁定比例'"
-          :disabled="!enabled"
-          @click="lockRatio = !lockRatio"
-        >
-          <template #icon>
-            <link-icon v-if="lockRatio" />
-            <link-unlink-icon v-else />
-          </template>
-        </t-button>
+        <TtTooltip :content="lockRatio ? '已锁定比例' : '未锁定比例'">
+          <t-button
+            size="small"
+            variant="text"
+            shape="square"
+            :theme="lockRatio ? 'primary' : 'default'"
+            :disabled="!enabled"
+            @click="lockRatio = !lockRatio"
+          >
+            <template #icon>
+              <link-icon v-if="lockRatio" />
+              <link-unlink-icon v-else />
+            </template>
+          </t-button>
+        </TtTooltip>
         <t-input-number
           :model-value="outHeight"
           class="size-field"

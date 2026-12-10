@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { InfoCircleIcon, LogoGithubIcon } from 'tdesign-icons-vue-next'
 import { useI18n } from '@/composables/useI18n'
+import TtTooltip from '@/components/TtTooltip.vue'
 import iconUrl from '@/assets/brand/icon-64.png'
 
 const REPO_URL = 'https://github.com/xiaohunqupo/tututool'
@@ -23,15 +24,16 @@ function openRepo() {
     :destroy-on-close="false"
     :overlay-inner-style="{ padding: '0', borderRadius: '12px' }"
   >
-    <t-button
-      class="tt-chrome-btn"
-      variant="text"
-      shape="square"
-      :title="t('about.title')"
-      :aria-label="t('about.title')"
-    >
-      <template #icon><info-circle-icon /></template>
-    </t-button>
+    <TtTooltip :content="t('about.title')">
+      <t-button
+        class="tt-chrome-btn"
+        variant="text"
+        shape="square"
+        :aria-label="t('about.title')"
+      >
+        <template #icon><info-circle-icon /></template>
+      </t-button>
+    </TtTooltip>
     <template #content>
       <div class="panel" @click.stop>
         <div class="brand">

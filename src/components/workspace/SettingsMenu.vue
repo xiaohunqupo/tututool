@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { SettingIcon } from 'tdesign-icons-vue-next'
 import { useI18n } from '@/composables/useI18n'
 import { useThemeStore } from '@/stores/theme'
+import TtTooltip from '@/components/TtTooltip.vue'
 import type { LocaleCode } from '@/types'
 
 const visible = ref(false)
@@ -28,15 +29,16 @@ const localeValue = computed<LocaleCode>({
     :destroy-on-close="false"
     :overlay-inner-style="{ padding: '0', borderRadius: '12px' }"
   >
-    <t-button
-      class="tt-chrome-btn"
-      variant="text"
-      shape="square"
-      :title="t('settings.title')"
-      :aria-label="t('settings.title')"
-    >
-      <template #icon><setting-icon /></template>
-    </t-button>
+    <TtTooltip :content="t('settings.title')">
+      <t-button
+        class="tt-chrome-btn"
+        variant="text"
+        shape="square"
+        :aria-label="t('settings.title')"
+      >
+        <template #icon><setting-icon /></template>
+      </t-button>
+    </TtTooltip>
     <template #content>
       <div class="panel" @click.stop>
         <div class="section">
