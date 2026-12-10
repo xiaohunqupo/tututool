@@ -9,7 +9,6 @@ import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import AdjustPanel from '@/components/editor/panels/AdjustPanel.vue'
 import AnnotatePanel from '@/components/editor/panels/AnnotatePanel.vue'
-import MaskPanel from '@/components/editor/panels/MaskPanel.vue'
 import TonePanel from '@/components/editor/panels/TonePanel.vue'
 import FilterPanel from '@/components/editor/panels/FilterPanel.vue'
 import CommonPanel from '@/components/editor/panels/CommonPanel.vue'
@@ -22,7 +21,6 @@ const toolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: To
   { key: 'common', labelKey: 'tool.common', icon: 'common' },
   { key: 'adjust', labelKey: 'tool.adjust', icon: 'adjust' },
   { key: 'annotate', labelKey: 'tool.annotate', icon: 'annotate' },
-  { key: 'mask', labelKey: 'tool.mask', icon: 'mask' },
   { key: 'filter', labelKey: 'tool.filter', icon: 'filter' },
   { key: 'tone', labelKey: 'tool.tone', icon: 'tone' },
   { key: 'matting', labelKey: 'tool.matting', icon: 'matting' },
@@ -39,7 +37,6 @@ const tools = computed(() =>
       <div class="panel-body" @contextmenu.prevent>
         <AdjustPanel v-if="editor.activeTool === 'adjust'" />
         <AnnotatePanel v-else-if="editor.activeTool === 'annotate'" />
-        <MaskPanel v-else-if="editor.activeTool === 'mask'" />
         <TonePanel v-else-if="editor.activeTool === 'tone'" />
         <FilterPanel v-else-if="editor.activeTool === 'filter'" />
         <CommonPanel v-else-if="editor.activeTool === 'common'" />

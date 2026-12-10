@@ -197,6 +197,11 @@ function pickSticker(id: string) {
   editor.setActiveSticker(id)
 }
 
+function clearStickerPalette() {
+  if (editor.stickerPalette.length === 0) return
+  editor.clearStickerPalette()
+}
+
 async function onStickerFile(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
@@ -614,7 +619,20 @@ function setTextStrokeWidth(value: number) {
         </div>
 
         <div class="annotate-group">
-          <div class="annotate-group-label">{{ t('annotate.group.sticker') }}</div>
+          <div class="annotate-group-label sticker-group-label">
+            <span>{{ t('annotate.group.sticker') }}</span>
+            <TtTooltip :content="t('annotate.clearStickersHint')">
+              <t-button
+                size="small"
+                variant="text"
+                class="sticker-clear-btn"
+                :disabled="editor.stickerPalette.length === 0"
+                @click="clearStickerPalette"
+              >
+                {{ t('annotate.clearStickers') }}
+              </t-button>
+            </TtTooltip>
+          </div>
           <div class="layout-grid sticker-grid">
             <div class="layout-cell">
               <TtTooltip stretch :content="t('annotate.addSticker')">
@@ -1443,6 +1461,18 @@ function setTextStrokeWidth(value: number) {
   font: var(--td-font-body-medium);
   color: var(--td-text-color-secondary);
 }
+.sticker-group-label {
+  width: 100%;
+  justify-content: space-between;
+}
+.sticker-clear-btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--td-text-color-secondary) !important;
+}
+.sticker-clear-btn:hover:not(:disabled) {
+  color: var(--td-error-color) !important;
+}
 .layout-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1456,11 +1486,7 @@ function setTextStrokeWidth(value: number) {
 }
 .sticker-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  /* Cap growth: ~2 rows visible; more stickers scroll inside the grid. */
-  max-height: calc(2 * var(--td-comp-size-xxl) + var(--td-comp-margin-s) + 48px);
-  overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--td-scrollbar-color) transparent;
+  /* Grow with palette; scroll only via .annotate-tools (no nested scrollbar). */
   align-content: start;
 }
 .layout-btn {

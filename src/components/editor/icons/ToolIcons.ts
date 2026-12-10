@@ -9,7 +9,6 @@ import {
   ClearFormattingIcon,
   ClearIcon,
   CloseIcon,
-  ColorInvertIcon,
   CombinationIcon,
   ComponentGridIcon,
   ContrastIcon,
@@ -104,7 +103,6 @@ export const toolIcons = {
   stickerEdit: { component: ImageEditIcon, source: 'tdesign' },
 
   text: { component: TextIcon, source: 'tdesign' },
-  mask: { component: ColorInvertIcon, source: 'tdesign' },
   filter: { component: FilterIcon, source: 'tdesign' },
   tone: { component: TextformatColorIcon, source: 'tdesign' },
   toneLight: { component: SunnyIcon, source: 'tdesign' },

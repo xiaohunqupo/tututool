@@ -31,7 +31,7 @@ export const EXPORT_FORMAT_OPTIONS: ExportFormatOption[] = [
 
 export const EXPORT_FORMATS = EXPORT_FORMAT_OPTIONS.map((o) => o.mime)
 
-/** File input accept list (open / convert / mask). */
+/** File input accept list (open / convert). */
 export const OPEN_ACCEPT = [
   'image/png',
   'image/jpeg',

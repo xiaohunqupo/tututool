@@ -6,7 +6,6 @@ export type LocaleCode = 'zh' | 'en'
 export type EditorTool =
   | 'adjust'
   | 'annotate'
-  | 'mask'
   | 'tone'
   | 'filter'
   | 'common'

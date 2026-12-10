@@ -92,6 +92,15 @@ export const useEditorStore = defineStore('editor', () => {
     stickerPalette.value = [...stickerPalette.value, sticker]
   }
 
+  /** Clear session sticker strip; revoke blob URLs and leave stamp mode. */
+  function clearStickerPalette() {
+    for (const item of stickerPalette.value) {
+      if (item.url.startsWith('blob:')) URL.revokeObjectURL(item.url)
+    }
+    stickerPalette.value = []
+    cancelStickerMode()
+  }
+
   function beginStickerEdit() {
     stickerEditing.value = true
     annotateLayout.value = 'sticker'
@@ -161,6 +170,7 @@ export const useEditorStore = defineStore('editor', () => {
     cancelStickerMode,
     addStickerToPalette,
     appendStickerToPalette,
+    clearStickerPalette,
     beginStickerEdit,
     endStickerEdit,
     setTool,

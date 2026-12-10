@@ -51,7 +51,6 @@ const zh = {
 
   'tool.adjust': '调整',
   'tool.annotate': '添加',
-  'tool.mask': '遮罩',
   'tool.tone': '色彩',
   'tool.filter': '滤镜',
   'tool.common': '常用',
@@ -216,6 +215,8 @@ const zh = {
   'annotate.addArrow': '添加箭头',
   'annotate.addSticker': '添加贴图',
   'annotate.cutoutSticker': '选区',
+  'annotate.clearStickers': '清理',
+  'annotate.clearStickersHint': '清空贴图条（不影响画布上已落定的贴图）',
   'annotate.stickerLoadFailed': '贴图加载失败',
   'annotate.stickerOpacity': '透明度',
   'annotate.stickerFill': '填充',
@@ -405,7 +406,6 @@ const en: Record<MessageKey, string> = {
 
   'tool.adjust': 'Adjust',
   'tool.annotate': 'Add',
-  'tool.mask': 'Mask',
   'tool.tone': 'Color',
   'tool.filter': 'Filters',
   'tool.common': 'Common',
@@ -570,6 +570,8 @@ const en: Record<MessageKey, string> = {
   'annotate.addArrow': 'Add arrow',
   'annotate.addSticker': 'Add sticker',
   'annotate.cutoutSticker': 'Selection',
+  'annotate.clearStickers': 'Clear',
+  'annotate.clearStickersHint': 'Clear the sticker strip (placed stickers on the canvas stay)',
   'annotate.stickerLoadFailed': 'Failed to load sticker',
   'annotate.stickerOpacity': 'Opacity',
   'annotate.stickerFill': 'Fill',
