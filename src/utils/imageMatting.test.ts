@@ -78,6 +78,23 @@ describe('imageMatting', () => {
     assert.ok(same / (48 * 48) > 0.9, 'quiet image mostly unchanged')
   })
 
+  it('removeWatermark clears soft gray label on white edge margin', () => {
+    // White canvas + black card inset; soft gray “百度AI” style marks in BR gutter.
+    const src = makeImage(80, 80, (x, y) => {
+      if (x >= 8 && x < 58 && y >= 8 && y < 58) return [12, 12, 12, 255]
+      if (x >= 62 && y >= 68 && x <= 76 && y <= 76) {
+        const onStroke = (x + y) % 3 !== 0
+        return onStroke ? [210, 210, 210, 255] : [255, 255, 255, 255]
+      }
+      return [255, 255, 255, 255]
+    })
+    const out = removeWatermark(src)
+    const mark = (72 * 80 + 70) * 4
+    const card = (30 * 80 + 30) * 4
+    assert.ok(out.data[mark]! > 245, `margin mark should be whitened, got ${out.data[mark]}`)
+    assert.ok(out.data[card]! < 30, 'black card must stay')
+  })
+
   it('removeDigitalWatermark breaks LSB checker and stays near original luma', () => {
     const src = makeImage(24, 24, (x, y) => {
       const bit = (x + y) & 1

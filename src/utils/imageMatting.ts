@@ -356,14 +356,140 @@ function inpaintCornerAiBadges(out: ImageData) {
   }
 }
 
+function lumaOf(p: Rgba) {
+  return 0.299 * p.r + 0.587 * p.g + 0.114 * p.b
+}
+
+function paperCornerRects(w: number, h: number) {
+  // Larger than badge ROIs — AI labels often sit on an inner paper gutter,
+  // not on the outermost frame pixels (screenshots / dark letterbox).
+  const bw = Math.max(48, Math.round(w * 0.36))
+  const bh = Math.max(48, Math.round(h * 0.3))
+  return [
+    { x0: 0, y0: 0, x1: bw, y1: bh },
+    { x0: w - bw, y0: 0, x1: w, y1: bh },
+    { x0: 0, y0: h - bh, x1: bw, y1: h },
+    { x0: w - bw, y0: h - bh, x1: w, y1: h },
+  ]
+}
+
 /**
- * Remove watermarks: corner AI badges first, then common semi-transparent
- * overlays (pale logos / tiled marks) via low-sat residual detection + inpaint.
+ * Per-corner “paper” ground (bright flat field), then restore soft gray
+ * labels on that paper. Works when the true image border is a dark frame.
+ */
+function inpaintEdgeMarginMarks(out: ImageData) {
+  const { width: w, height: h, data } = out
+  const mask = buildMask(w, h)
+  const grounds: { rect: ReturnType<typeof paperCornerRects>[number]; ground: Rgba; gLuma: number }[] =
+    []
+
+  for (const rect of paperCornerRects(w, h)) {
+    const paper: Rgba[] = []
+    let area = 0
+    let brightEnough = 0
+    for (let y = rect.y0; y < rect.y1; y++) {
+      for (let x = rect.x0; x < rect.x1; x++) {
+        const i = idx(x, y, w)
+        if (data[i + 3]! < 8) continue
+        area++
+        const px = readPixel(data, i)
+        const L = lumaOf(px)
+        if (L >= 200) brightEnough++
+        // Ground from near-white only so soft labels don't pull the median down.
+        if (L >= 248) paper.push(px)
+      }
+    }
+    // Need a visible paper island in the corner (not only a dark card).
+    if (brightEnough < 80 || brightEnough / Math.max(1, area) < 0.06) continue
+    if (paper.length < 40) continue
+    const rs = paper.map((p) => p.r).sort((a, b) => a - b)
+    const gs = paper.map((p) => p.g).sort((a, b) => a - b)
+    const bs = paper.map((p) => p.b).sort((a, b) => a - b)
+    const m = Math.floor(paper.length * 0.75)
+    const ground = { r: rs[m]!, g: gs[m]!, b: bs[m]!, a: 255 }
+    grounds.push({ rect, ground, gLuma: lumaOf(ground) })
+  }
+
+  if (!grounds.length) return
+
+  for (const { rect, ground, gLuma } of grounds) {
+    for (let y = rect.y0; y < rect.y1; y++) {
+      for (let x = rect.x0; x < rect.x1; x++) {
+        const i = idx(x, y, w)
+        if (data[i + 3]! < 8) continue
+        const px = readPixel(data, i)
+        const L = lumaOf(px)
+        const maxC = Math.max(px.r, px.g, px.b)
+        const minC = Math.min(px.r, px.g, px.b)
+        const sat = maxC === 0 ? 0 : (maxC - minC) / maxC
+        // Soft marks are slightly darker than paper, low-sat (incl. very faint AA).
+        if (L >= gLuma - 1) continue
+        if (gLuma - L > 88) continue
+        if (sat > 0.22) continue
+
+        let paperN = 0
+        let strongN = 0
+        let n = 0
+        for (let dy = -4; dy <= 4; dy++) {
+          for (let dx = -4; dx <= 4; dx++) {
+            if (!dx && !dy) continue
+            const nx = x + dx
+            const ny = y + dy
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue
+            const j = idx(nx, ny, w)
+            if (data[j + 3]! < 8) continue
+            n++
+            const nL = lumaOf(readPixel(data, j))
+            if (Math.abs(nL - gLuma) <= 10) paperN++
+            else if (gLuma - nL > 90) strongN++
+          }
+        }
+        if (!n) continue
+        if (strongN / n > 0.28) continue
+        const paperLikelihood = paperN / n
+        const drop = gLuma - L
+        // Dense soft text can locally outnumber pure paper pixels.
+        const denseSoft = strongN / n <= 0.12 && drop < 80
+        const need = drop < 12 ? 0.38 : drop < 28 ? 0.28 : 0.22
+        if (paperLikelihood >= need || denseSoft) mask[y * w + x] = 1
+      }
+    }
+  }
+
+  const grown = dilateMask(mask, w, h, 2)
+  let flagged = 0
+  for (let i = 0; i < grown.length; i++) if (grown[i]) flagged++
+  if (flagged < 8) return
+
+  // Paint each flagged pixel toward its nearest corner paper ground.
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!grown[y * w + x]) continue
+      let best = grounds[0]!
+      let bestD = Infinity
+      for (const g of grounds) {
+        const cx = (g.rect.x0 + g.rect.x1) / 2
+        const cy = (g.rect.y0 + g.rect.y1) / 2
+        const d = (x - cx) * (x - cx) + (y - cy) * (y - cy)
+        if (d < bestD) {
+          bestD = d
+          best = g
+        }
+      }
+      writePixel(data, idx(x, y, w), { ...best.ground, a: 255 })
+    }
+  }
+}
+
+/**
+ * Remove watermarks: corner AI badges, edge-margin soft labels, then common
+ * semi-transparent overlays via low-sat residual detection + inpaint.
  */
 export function removeWatermark(imageData: ImageData): ImageData {
   const { width: w, height: h, data } = imageData
   const out = new ImageData(new Uint8ClampedArray(data), w, h)
   inpaintCornerAiBadges(out)
+  inpaintEdgeMarginMarks(out)
 
   const mask = buildMask(w, h)
   for (let y = 1; y < h - 1; y++) {
