@@ -302,10 +302,9 @@ function startCropMode(opts: {
   }
 }
 
-function pickShape(shape: string | number | boolean | CropShape) {
-  const next = (typeof shape === 'string' ? shape : cropShape.value) as CropShape
-  if (next !== 'rect' && next !== 'roundRect' && next !== 'ellipse') return
-  cropShape.value = next
+function pickShape(shape: CropShape) {
+  if (shape !== 'rect' && shape !== 'roundRect' && shape !== 'ellipse') return
+  cropShape.value = shape
   // Shape-only: do NOT pass width/height/ratio — those defeat preserveImage in
   // startCrop and would relock the frame as a size preset (A.5).
   startCropMode({ preserveImage: true })
@@ -718,22 +717,23 @@ watch(
         </div>
 
         <div class="shape-row">
-          <span class="shape-label">{{ t('adjust.cropShape') }}</span>
-          <t-radio-group
-            v-model="cropShape"
-            class="shape-seg"
-            size="medium"
-            variant="primary-filled"
-            @change="pickShape"
-          >
-            <t-radio-button v-for="item in shapeOptions" :key="item.id" :value="item.id">
-              <TtTooltip :content="t(item.labelKey)">
-                <span class="shape-icon">
-                  <SvgIcon :name="item.icon" :size="16" />
-                </span>
-              </TtTooltip>
-            </t-radio-button>
-          </t-radio-group>
+          <span class="shape-label with-icon">
+            <SvgIcon name="shape" :size="15" />
+            {{ t('adjust.cropShape') }}
+          </span>
+          <div class="shape-tools" role="group" :aria-label="t('adjust.cropShape')">
+            <TtTooltip v-for="item in shapeOptions" :key="item.id" :content="t(item.labelKey)">
+              <button
+                type="button"
+                class="shape-tool-btn"
+                :class="{ active: cropShape === item.id }"
+                :aria-pressed="cropShape === item.id"
+                @click="pickShape(item.id)"
+              >
+                <SvgIcon :name="item.icon" :size="18" />
+              </button>
+            </TtTooltip>
+          </div>
         </div>
 
         <div v-if="cropShape === 'roundRect'" class="tt-range-block radius-block">
@@ -941,23 +941,43 @@ watch(
   color: var(--td-text-color-secondary);
   white-space: nowrap;
 }
-.shape-seg {
-  flex: 0 0 auto;
-  width: auto !important;
-  max-width: 100%;
-  display: inline-flex !important;
-}
-.shape-seg :deep(.t-radio-button) {
-  flex: 0 0 auto;
-  width: var(--td-comp-size-m);
-  min-width: var(--td-comp-size-m);
-  padding-inline: 0;
-  justify-content: center;
-}
-.shape-seg :deep(.t-radio-button__label) {
+.shape-label.with-icon {
   display: inline-flex;
-  justify-content: center;
   align-items: center;
+  gap: 6px;
+}
+.shape-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.shape-tool-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--td-radius-default);
+  background: transparent;
+  color: var(--tt-text-secondary);
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.shape-tool-btn:hover {
+  color: var(--tt-text);
+  background: var(--td-bg-color-container-hover);
+}
+.shape-tool-btn.active {
+  color: var(--tt-brand);
+  background: color-mix(in srgb, var(--tt-brand) 12%, transparent);
+  border-color: color-mix(in srgb, var(--tt-brand) 35%, transparent);
 }
 .scale-mode-row {
   margin-top: var(--td-comp-margin-xs);
@@ -1125,11 +1145,6 @@ watch(
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--td-comp-margin-s);
-}
-.shape-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
 }
 .layout-btn {
   display: inline-flex;
