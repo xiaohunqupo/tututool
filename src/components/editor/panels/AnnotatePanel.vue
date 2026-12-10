@@ -118,6 +118,12 @@ const strokeStyleOptions = [
   { value: 'dotted' as const, labelKey: 'annotate.strokeDotted' as MessageKey },
 ]
 
+function strokeStyleLabelKey(style: 'solid' | 'dashed' | 'dotted'): MessageKey {
+  return (
+    strokeStyleOptions.find((item) => item.value === style)?.labelKey ?? 'annotate.strokeSolid'
+  )
+}
+
 const layout = computed(() => editor.annotateLayout)
 /** Detail toolbar: selected annotation wins; select+empty → none; else armed tool. */
 const detailLayout = computed<AnnotateLayout | null>(() => {
@@ -852,12 +858,13 @@ function setTextStrokeWidth(value: number) {
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
                 <TtTooltip :content="t('annotate.strokeStyle')">
-                  <button type="button" class="tool-chip">
+                  <button type="button" class="color-trigger stroke-trigger">
                     <span
                       class="stroke-preview"
                       :class="`is-${editor.shapeStrokeStyle}`"
-                      :style="{ borderColor: editor.shapeStroke }"
+                      :style="{ borderColor: editor.shapeStroke || 'currentColor' }"
                     />
+                    <span class="color-value">{{ t(strokeStyleLabelKey(editor.shapeStrokeStyle)) }}</span>
                   </button>
                 </TtTooltip>
                 <template #content>
@@ -1006,12 +1013,13 @@ function setTextStrokeWidth(value: number) {
             <div class="prop-controls">
               <t-popup trigger="click" placement="bottom" :overlay-inner-style="{ padding: '6px' }">
                 <TtTooltip :content="t('annotate.strokeStyle')">
-                  <button type="button" class="tool-chip">
+                  <button type="button" class="color-trigger stroke-trigger">
                     <span
                       class="stroke-preview"
                       :class="`is-${editor.brushStrokeStyle}`"
-                      :style="{ borderColor: editor.brushColor || 'transparent' }"
+                      :style="{ borderColor: editor.brushColor || 'currentColor' }"
                     />
+                    <span class="color-value">{{ t(strokeStyleLabelKey(editor.brushStrokeStyle)) }}</span>
                   </button>
                 </TtTooltip>
                 <template #content>
@@ -1547,27 +1555,28 @@ function setTextStrokeWidth(value: number) {
   color: var(--tt-brand);
   background: color-mix(in srgb, var(--tt-brand) 12%, transparent);
 }
-.tool-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 56px;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: var(--td-radius-default);
-  background: var(--td-bg-color-container);
-  color: var(--tt-text-secondary);
-  cursor: pointer;
-}
-.tool-chip:hover {
-  background: var(--td-bg-color-container-hover);
-}
 .stroke-preview {
   display: block;
   width: 36px;
   height: 0;
-  border-top: 2px solid var(--tt-text);
+  flex: 0 0 auto;
+  /* currentColor: popup may teleport outside .tt-page where --tt-text is unset;
+     an invalid var() drops the whole border-top, so solid vanished while
+     dashed/dotted still painted via border-top-style + initial currentColor. */
+  border-top: 2px solid currentColor;
+}
+/* Trigger: longer sample than dropdown (36px) so line vs name balance in 132px. */
+.stroke-trigger {
+  padding-left: 12px;
+  gap: 10px;
+}
+.stroke-trigger > .stroke-preview {
+  width: 56px;
+}
+.stroke-trigger > .color-value {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
 }
 .stroke-preview.is-dashed {
   border-top-style: dashed;
