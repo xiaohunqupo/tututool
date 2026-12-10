@@ -48,6 +48,77 @@ export function toleranceToMaxDistance(tolerance: number): number {
   return (t / 100) * 220
 }
 
+export type FloodSelectResult = {
+  /** 1 = in region; length = width * height. */
+  mask: Uint8Array
+  bounds: { left: number; top: number; width: number; height: number }
+  selected: number
+}
+
+/**
+ * Collect a 4-connected same-color region from (sx, sy) using the paint-bucket
+ * distance metric. Used by fill (paint) and magic-wand cut (punch).
+ */
+export function floodSelectRegion(
+  source: ImageData,
+  sx: number,
+  sy: number,
+  maxDistance: number,
+): FloodSelectResult | null {
+  const { width, height, data } = source
+  const x0 = Math.floor(sx)
+  const y0 = Math.floor(sy)
+  if (x0 < 0 || y0 < 0 || x0 >= width || y0 >= height) return null
+
+  const startIdx = (y0 * width + x0) * 4
+  const tr = data[startIdx]
+  const tg = data[startIdx + 1]
+  const tb = data[startIdx + 2]
+  const ta = data[startIdx + 3]
+
+  const mask = new Uint8Array(width * height)
+  const stack: number[] = [x0, y0]
+  let selected = 0
+  let minX = x0
+  let minY = y0
+  let maxX = x0
+  let maxY = y0
+
+  const matches = (idx: number) => colorDistance(data, idx, tr, tg, tb, ta) <= maxDistance
+
+  while (stack.length) {
+    const y = stack.pop()!
+    const x = stack.pop()!
+    const i = y * width + x
+    if (mask[i]) continue
+    const idx = i * 4
+    if (!matches(idx)) continue
+    mask[i] = 1
+    selected++
+    if (x < minX) minX = x
+    if (y < minY) minY = y
+    if (x > maxX) maxX = x
+    if (y > maxY) maxY = y
+    if (x > 0) stack.push(x - 1, y)
+    if (x + 1 < width) stack.push(x + 1, y)
+    if (y > 0) stack.push(x, y - 1)
+    if (y + 1 < height) stack.push(x, y + 1)
+  }
+
+  if (selected < 4) return null
+
+  return {
+    mask,
+    bounds: {
+      left: minX,
+      top: minY,
+      width: maxX - minX + 1,
+      height: maxY - minY + 1,
+    },
+    selected,
+  }
+}
+
 /**
  * Flood-fill a copy of `source` from (sx, sy) with `fillRgba`.
  * Returns null when the start pixel is out of bounds or nothing useful is painted.
@@ -76,51 +147,24 @@ export function floodFill(
     return null
   }
 
+  const region = floodSelectRegion(source, x0, y0, maxDistance)
+  if (!region) return null
+
   const out = createImageDataBuffer(width, height)
-  const visited = new Uint8Array(width * height)
-  const stack: number[] = [x0, y0]
-  let painted = 0
-  let minX = x0
-  let minY = y0
-  let maxX = x0
-  let maxY = y0
-
-  const matches = (idx: number) => colorDistance(data, idx, tr, tg, tb, ta) <= maxDistance
-
-  while (stack.length) {
-    const y = stack.pop()!
-    const x = stack.pop()!
-    const i = y * width + x
-    if (visited[i]) continue
+  const { mask, bounds, selected } = region
+  for (let i = 0; i < mask.length; i++) {
+    if (!mask[i]) continue
     const idx = i * 4
-    if (!matches(idx)) continue
-    visited[i] = 1
     out.data[idx] = fr
     out.data[idx + 1] = fg
     out.data[idx + 2] = fb
     out.data[idx + 3] = fa
-    painted++
-    if (x < minX) minX = x
-    if (y < minY) minY = y
-    if (x > maxX) maxX = x
-    if (y > maxY) maxY = y
-    if (x > 0) stack.push(x - 1, y)
-    if (x + 1 < width) stack.push(x + 1, y)
-    if (y > 0) stack.push(x, y - 1)
-    if (y + 1 < height) stack.push(x, y + 1)
   }
-
-  if (painted < 4) return null
 
   return {
     imageData: out,
-    bounds: {
-      left: minX,
-      top: minY,
-      width: maxX - minX + 1,
-      height: maxY - minY + 1,
-    },
-    painted,
+    bounds,
+    painted: selected,
   }
 }
 

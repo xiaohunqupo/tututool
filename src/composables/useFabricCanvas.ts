@@ -28,6 +28,7 @@ import { isBrushLayout } from '@/utils/brushLayouts'
 import {
   cropFloodFillResult,
   floodFill,
+  floodSelectRegion,
   parseCssColorToRgba,
   toleranceToMaxDistance,
 } from '@/utils/floodFill'
@@ -67,6 +68,7 @@ import { useLocaleStore } from '@/stores/locale'
 import {
   canvasToPngDataUrl,
   extractAndPunchCutout,
+  extractAndPunchMaskCutout,
   type CutoutPoint,
   type CutoutRegion,
 } from '@/utils/selectionCutout'
@@ -5429,6 +5431,108 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return true
   }
 
+  /**
+   * Magic-wand cut: flood-select same-color pixels on the main image (fill
+   * tolerance), punch them out, and drop a sticker — same outcome as rect/free.
+   */
+  async function commitWandCutout(sceneX: number, sceneY: number) {
+    const canvas = canvasRef.value
+    const main = getMainImage()
+    if (!canvas || !main || isCropping()) return false
+
+    const srcEl = mainImagePixelCanvas(main)
+    if (!srcEl) return false
+    const srcW = srcEl.width
+    const srcH = srcEl.height
+    const scaleX = Math.abs(main.scaleX || 1) || 1
+    const scaleY = Math.abs(main.scaleY || 1) || 1
+    const localX = (sceneX - (main.left ?? 0)) / scaleX
+    const localY = (sceneY - (main.top ?? 0)) / scaleY
+    const x = Math.floor(localX)
+    const y = Math.floor(localY)
+    if (x < 0 || y < 0 || x >= srcW || y >= srcH) return false
+
+    const ctx = srcEl.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return false
+    let source: ImageData
+    try {
+      source = ctx.getImageData(0, 0, srcW, srcH)
+    } catch {
+      return false
+    }
+
+    const startA = source.data[(y * srcW + x) * 4 + 3] ?? 0
+    // Already empty — punching transparency yields nothing useful.
+    if (startA < 8) return false
+
+    const region = floodSelectRegion(
+      source,
+      x,
+      y,
+      toleranceToMaxDistance(editor.fillTolerance),
+    )
+    if (!region) return false
+
+    const result = extractAndPunchMaskCutout(srcEl, srcW, srcH, region.mask, region.bounds)
+    if (!result) return false
+
+    const cutoutUrl = canvasToPngDataUrl(result.cutout)
+    const punchedUrl = canvasToPngDataUrl(result.punched)
+    const { bounds } = result
+    const sceneLeft = (main.left ?? 0) + bounds.left * scaleX
+    const sceneTop = (main.top ?? 0) + bounds.top * scaleY
+
+    const nextMain = await FabricImage.fromURL(punchedUrl)
+    ;(nextMain as FabricObject & { ttMain?: boolean }).ttMain = true
+    lockMainImage(nextMain)
+    nextMain.set({
+      originX: 'left',
+      originY: 'top',
+      left: main.left ?? 0,
+      top: main.top ?? 0,
+      scaleX: main.scaleX ?? 1,
+      scaleY: main.scaleY ?? 1,
+      angle: main.angle ?? 0,
+      flipX: Boolean(main.flipX),
+      flipY: Boolean(main.flipY),
+    })
+    canvas.remove(main)
+    canvas.add(nextMain)
+    canvas.sendObjectToBack(nextMain)
+
+    const sticker = (await FabricImage.fromURL(cutoutUrl, {
+      crossOrigin: 'anonymous',
+    })) as StickerObject
+    sticker.set({
+      left: sceneLeft,
+      top: sceneTop,
+      originX: 'left',
+      originY: 'top',
+      scaleX,
+      scaleY,
+    })
+    sticker.ttSticker = true
+    editor.stickerOpacity = 100
+    editor.stickerFill = ''
+    editor.stickerShape = 'rect'
+    applyStickerAppearance(sticker)
+    canvas.add(sticker)
+
+    const id = `sticker-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const name =
+      catalogs[locale.locale]?.['annotate.cutoutSticker'] ??
+      catalogs.zh['annotate.cutoutSticker']
+    editor.appendStickerToPalette({ id, name, url: cutoutUrl })
+    sticker.set({ selectable: true, evented: true })
+    canvas.setActiveObject(sticker)
+    syncSelectionDetail()
+    refreshShapeBleed({ allowShrink: false })
+    canvas.requestRenderAll()
+    history.push()
+    workspace.markDirty()
+    return true
+  }
+
   function freePathData(points: CutoutPoint[], closed = false) {
     if (points.length === 0) return ''
     let d = `M ${points[0].x} ${points[0].y}`
@@ -6091,6 +6195,41 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           if (!draft || !canvas.getObjects().includes(draft)) return
           canvas.remove(draft)
           void commitCutoutSelection({ kind: 'free', points }).then((ok) => {
+            if (!ok) canvas.requestRenderAll()
+          })
+        })
+        return
+      }
+
+      // Magic-wand cut: click connected same-color on main → sticker (fill tolerance).
+      if (layout === 'selectWand') {
+        canvas.selection = false
+        canvas.defaultCursor = 'crosshair'
+        canvas.hoverCursor = 'move'
+        canvas.on('mouse:move', (opt) => {
+          trackCutoutDrawHover(canvas, opt.e, false)
+        })
+        canvas.on('mouse:down', (opt) => {
+          if (isAnnotateCreateRightClick(opt.e)) {
+            opt.e.preventDefault()
+            returnToAnnotateSelect()
+            return
+          }
+          if ((opt.e as MouseEvent).button !== 0) return
+          if (pointerOnAnnotation(canvas, opt.e, opt.target)) {
+            clearAnnotateHoverHighlight()
+            const hit = opt.target
+            if (hit && !(hit as { ttMain?: boolean }).ttMain) {
+              canvas.setActiveObject(hit)
+              syncSelectionDetail()
+              canvas.requestRenderAll()
+            }
+            return
+          }
+          clearAnnotateHoverHighlight()
+          const p = documentScenePointFromEvent(opt.e)
+          canvas.discardActiveObject()
+          void commitWandCutout(p.x, p.y).then((ok) => {
             if (!ok) canvas.requestRenderAll()
           })
         })

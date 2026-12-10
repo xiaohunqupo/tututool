@@ -73,6 +73,7 @@ import {
   Squircle,
   ThermometerSun,
   Triangle,
+  WandSparkles,
   Waves,
 } from '@lucide/vue'
 
@@ -98,6 +99,7 @@ export const toolIcons = {
   select: { component: CursorIcon, source: 'tdesign' },
   selectRect: { component: SquareDashed, source: 'lucide' },
   selectFree: { component: Lasso, source: 'lucide' },
+  selectWand: { component: WandSparkles, source: 'lucide' },
   sticker: { component: ImageAddIcon, source: 'tdesign' },
   removeBg: { component: FilterClearIcon, source: 'tdesign' },
   stickerEdit: { component: ImageEditIcon, source: 'tdesign' },

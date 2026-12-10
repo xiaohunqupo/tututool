@@ -18,6 +18,7 @@ export type AnnotateLayout =
   | 'select'
   | 'selectRect'
   | 'selectFree'
+  | 'selectWand'
   | 'text'
   | 'rect'
   | 'circle'

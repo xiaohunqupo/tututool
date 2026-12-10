@@ -131,6 +131,60 @@ export function extractAndPunchCutout(
   return { cutout, punched, bounds }
 }
 
+/**
+ * Magic-wand cut: keep only mask==1 pixels in the cutout tile, punch those
+ * pixels out of a full-size copy. `mask` is row-major srcW*srcH (1 = selected).
+ */
+export function extractAndPunchMaskCutout(
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  mask: Uint8Array,
+  rawBounds: CutoutBounds,
+): { cutout: HTMLCanvasElement; punched: HTMLCanvasElement; bounds: CutoutBounds } | null {
+  if (mask.length !== srcW * srcH) return null
+  const bounds = clipRectToImage(rawBounds, srcW, srcH)
+  if (!bounds) return null
+
+  const punched = document.createElement('canvas')
+  punched.width = srcW
+  punched.height = srcH
+  const punchCtx = punched.getContext('2d')
+  if (!punchCtx) return null
+  punchCtx.drawImage(source, 0, 0)
+  const punchedData = punchCtx.getImageData(0, 0, srcW, srcH)
+
+  const cutout = document.createElement('canvas')
+  cutout.width = bounds.width
+  cutout.height = bounds.height
+  const cutCtx = cutout.getContext('2d')
+  if (!cutCtx) return null
+  const cutData = cutCtx.createImageData(bounds.width, bounds.height)
+
+  let kept = 0
+  for (let y = 0; y < bounds.height; y++) {
+    for (let x = 0; x < bounds.width; x++) {
+      const sx = bounds.left + x
+      const sy = bounds.top + y
+      const mi = sy * srcW + sx
+      if (!mask[mi]) continue
+      const srcIdx = mi * 4
+      const dstIdx = (y * bounds.width + x) * 4
+      cutData.data[dstIdx] = punchedData.data[srcIdx]!
+      cutData.data[dstIdx + 1] = punchedData.data[srcIdx + 1]!
+      cutData.data[dstIdx + 2] = punchedData.data[srcIdx + 2]!
+      cutData.data[dstIdx + 3] = punchedData.data[srcIdx + 3]!
+      punchedData.data[srcIdx + 3] = 0
+      kept++
+    }
+  }
+  if (kept < 4) return null
+
+  cutCtx.putImageData(cutData, 0, 0)
+  punchCtx.putImageData(punchedData, 0, 0)
+  return { cutout, punched, bounds }
+}
+
 export function canvasToPngDataUrl(canvas: HTMLCanvasElement): string {
   return canvas.toDataURL('image/png')
 }

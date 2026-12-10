@@ -7,19 +7,21 @@ import {
 } from './annotateCreateMode.ts'
 
 describe('isCutoutAnnotateLayout', () => {
-  it('recognizes only the two cut tools', () => {
+  it('recognizes rect / free / wand cut tools', () => {
     assert.equal(isCutoutAnnotateLayout('selectRect'), true)
     assert.equal(isCutoutAnnotateLayout('selectFree'), true)
+    assert.equal(isCutoutAnnotateLayout('selectWand'), true)
     assert.equal(isCutoutAnnotateLayout('select'), false)
     assert.equal(isCutoutAnnotateLayout('sticker'), false)
   })
 })
 
 describe('isContinuousAnnotateCreate', () => {
-  it('excludes select and both cut tools', () => {
+  it('excludes select and cut tools', () => {
     assert.equal(isContinuousAnnotateCreate('select'), false)
     assert.equal(isContinuousAnnotateCreate('selectRect'), false)
     assert.equal(isContinuousAnnotateCreate('selectFree'), false)
+    assert.equal(isContinuousAnnotateCreate('selectWand'), false)
   })
 
   it('keeps brush / shape / stamp / fill in continuous mode', () => {

@@ -4,6 +4,7 @@ import {
   createImageDataBuffer,
   cropFloodFillResult,
   floodFill,
+  floodSelectRegion,
   toleranceToMaxDistance,
 } from './floodFill.ts'
 
@@ -107,6 +108,40 @@ describe('floodFill', () => {
     assert.ok(result)
     assert.equal(result!.painted, 9)
     assert.equal(result!.bounds.width, 3)
+  })
+})
+
+describe('floodSelectRegion', () => {
+  it('selects a solid region without painting', () => {
+    const src = solidImage(8, 8, [255, 255, 255, 255])
+    const region = floodSelectRegion(src, 2, 2, 10)
+    assert.ok(region)
+    assert.equal(region!.selected, 64)
+    assert.equal(region!.mask[0], 1)
+    assert.equal(src.data[0], 255)
+    assert.equal(src.data[1], 255)
+  })
+
+  it('stops at a hard color boundary', () => {
+    const src = solidImage(6, 2, [0, 0, 0, 255])
+    for (let x = 3; x < 6; x++) {
+      for (let y = 0; y < 2; y++) {
+        setPixel(src, x, y, [255, 255, 255, 255])
+      }
+    }
+    const region = floodSelectRegion(src, 0, 0, 8)
+    assert.ok(region)
+    assert.equal(region!.selected, 6)
+    assert.deepEqual(region!.bounds, { left: 0, top: 0, width: 3, height: 2 })
+    assert.equal(region!.mask[0], 1)
+    assert.equal(region!.mask[3], 0)
+  })
+
+  it('still selects when the region matches a paint color (no fill skip)', () => {
+    const src = solidImage(6, 6, [255, 0, 0, 255])
+    const region = floodSelectRegion(src, 2, 2, 2)
+    assert.ok(region)
+    assert.equal(region!.selected, 36)
   })
 })
 

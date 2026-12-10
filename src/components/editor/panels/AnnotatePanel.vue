@@ -53,6 +53,7 @@ const selectLayouts: LayoutItem[] = [
 const cutLayouts: LayoutItem[] = [
   { key: 'selectRect', icon: 'selectRect', labelKey: 'annotate.layout.selectRect' },
   { key: 'selectFree', icon: 'selectFree', labelKey: 'annotate.layout.selectFree' },
+  { key: 'selectWand', icon: 'selectWand', labelKey: 'annotate.layout.selectWand' },
 ]
 
 const brushLayouts: LayoutItem[] = [
@@ -137,7 +138,8 @@ const layout = computed(() => editor.annotateLayout)
 /** Detail toolbar: selected annotation wins; select+empty → none; else armed tool. */
 const detailLayout = computed<AnnotateLayout | null>(() => {
   if (editor.selectedDetailLayout) return editor.selectedDetailLayout
-  // Pointer / cutout tools: no “next stroke” defaults until something is selected.
+  // Pointer / drag-cut tools: no “next stroke” defaults until something is selected.
+  // Magic-wand cut keeps tolerance as its own next-action detail when idle.
   if (
     layout.value === 'select' ||
     layout.value === 'selectRect' ||
@@ -147,6 +149,7 @@ const detailLayout = computed<AnnotateLayout | null>(() => {
   }
   return layout.value
 })
+const isWandDetail = computed(() => detailLayout.value === 'selectWand')
 const isText = computed(() => detailLayout.value === 'text')
 const isRect = computed(() => detailLayout.value === 'rect')
 const isShapeToolbar = computed(
@@ -543,12 +546,12 @@ function setTextStrokeWidth(value: number) {
         <div class="annotate-group-row">
           <div class="annotate-group annotate-group--compact">
             <div class="annotate-group-label">{{ t('annotate.group.select') }}</div>
-            <div class="layout-grid layout-grid--compact">
+            <div class="layout-grid layout-grid--select">
               <div v-for="item in selectLayouts" :key="item.key" class="layout-cell">
                 <TtTooltip stretch :content="t(item.labelKey)">
                   <button
                     type="button"
-                    class="layout-btn"
+                    class="layout-btn layout-btn--compact"
                     :class="{ active: layout === item.key }"
                     @click="pickLayout(item.key)"
                   >
@@ -562,12 +565,12 @@ function setTextStrokeWidth(value: number) {
 
           <div class="annotate-group annotate-group--compact">
             <div class="annotate-group-label">{{ t('annotate.group.cut') }}</div>
-            <div class="layout-grid layout-grid--compact">
+            <div class="layout-grid layout-grid--cut">
               <div v-for="item in cutLayouts" :key="item.key" class="layout-cell">
                 <TtTooltip stretch :content="t(item.labelKey)">
                   <button
                     type="button"
-                    class="layout-btn"
+                    class="layout-btn layout-btn--compact"
                     :class="{ active: layout === item.key }"
                     @click="pickLayout(item.key)"
                   >
@@ -668,7 +671,7 @@ function setTextStrokeWidth(value: number) {
 
       <!-- Detail stays pinned under the tool rail (own scroll if tall). -->
       <div
-        v-if="isText || isShapeToolbar || isStrokeToolbar || brushDetails.showDetail || isSticker"
+        v-if="isText || isShapeToolbar || isStrokeToolbar || brushDetails.showDetail || isSticker || isWandDetail"
         class="annotate-detail"
       >
       <div v-if="isText" class="annotate-group">
@@ -1144,6 +1147,26 @@ function setTextStrokeWidth(value: number) {
         </div>
       </div>
 
+      <div v-else-if="isWandDetail" class="annotate-group">
+        <div class="annotate-group-label">{{ detailTitle }}</div>
+        <div class="prop-list" role="group" :aria-label="detailTitle">
+          <MarkRailSlider
+            :model-value="editor.fillTolerance"
+            :min="0"
+            :max="100"
+            :mark-step="10"
+            :snap-threshold="2"
+            :aria-label="t('annotate.fillTolerance')"
+            @change="(v: number) => setBrushParam('fillTolerance', v)"
+          >
+            <template #label>
+              <SvgIcon name="fillTolerance" :size="15" />
+              {{ t('annotate.fillTolerance') }}
+            </template>
+          </MarkRailSlider>
+        </div>
+      </div>
+
       <div v-else-if="brushDetails.showDetail" class="annotate-group">
         <div class="annotate-group-label">{{ detailTitle }}</div>
         <div class="prop-list" role="group" :aria-label="detailTitle">
@@ -1440,8 +1463,9 @@ function setTextStrokeWidth(value: number) {
 }
 .annotate-group-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-  gap: var(--td-comp-margin-s);
+  /* One select cell + three cut cells share one visual row. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
+  gap: 6px;
 }
 .annotate-group {
   display: flex;
@@ -1453,6 +1477,8 @@ function setTextStrokeWidth(value: number) {
 }
 .annotate-group--compact {
   min-width: 0;
+  gap: 6px;
+  padding: 8px 6px;
 }
 .annotate-group-label {
   display: flex;
@@ -1478,8 +1504,13 @@ function setTextStrokeWidth(value: number) {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--td-comp-margin-s);
 }
-.layout-grid--compact {
-  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+.layout-grid--select {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.layout-grid--cut {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
 }
 .layout-cell {
   min-width: 0;
@@ -1520,6 +1551,16 @@ function setTextStrokeWidth(value: number) {
   color: var(--tt-brand);
   border-color: color-mix(in srgb, var(--tt-brand) 45%, transparent);
   background: color-mix(in srgb, var(--tt-brand) 12%, var(--tt-panel-bg));
+}
+.layout-btn--compact {
+  padding-left: 2px;
+  padding-right: 2px;
+}
+.layout-btn--compact span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: nowrap;
 }
 .sticker-thumb {
   aspect-ratio: 1;
