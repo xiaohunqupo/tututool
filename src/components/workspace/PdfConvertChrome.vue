@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronLeftIcon, DownloadIcon } from 'tdesign-icons-vue-next'
+import { ChevronLeftIcon, ClearIcon, DownloadIcon } from 'tdesign-icons-vue-next'
 import AboutMenu from '@/components/workspace/AboutMenu.vue'
 import BrandLockup from '@/components/workspace/BrandLockup.vue'
 import SettingsMenu from '@/components/workspace/SettingsMenu.vue'
@@ -10,6 +10,7 @@ defineProps<{ embedded?: boolean }>()
 
 const emit = defineEmits<{
   back: []
+  reset: []
   export: []
 }>()
 
@@ -25,6 +26,15 @@ const { t } = useI18n()
       <t-button class="tt-chrome-btn" variant="outline" @click="emit('back')">
         <template #icon><chevron-left-icon /></template>
         {{ t('chrome.back') }}
+      </t-button>
+      <t-button
+        class="tt-chrome-btn"
+        variant="outline"
+        :disabled="pdf.busy"
+        @click="emit('reset')"
+      >
+        <template #icon><clear-icon /></template>
+        {{ t('convert.pdf.clearWorkspace') }}
       </t-button>
     </div>
     <div class="center">{{ t('convert.menu.pdf') }}</div>
@@ -62,6 +72,9 @@ const { t } = useI18n()
   display: flex;
   align-items: center;
   gap: 2px;
+}
+.left {
+  gap: 8px;
 }
 .right {
   justify-content: flex-end;

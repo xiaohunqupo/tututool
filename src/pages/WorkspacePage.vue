@@ -111,10 +111,14 @@ async function openFile(file: File) {
     if (!isOpenableImageFile(file)) throw new Error('不支持的图片格式')
     if (workspace.mode === 'pdf') {
       const page = await pdfConvert.addFromBlob(file, file.name)
-      pdfConvert.setActiveSourceId(page.id)
-      const index = pdfConvert.pages.findIndex((item) => item.id === page.id)
-      if (index >= 0 && pdfConvert.cellsPerPage) {
-        pdfConvert.setOutputPageIndex(Math.floor(index / pdfConvert.cellsPerPage))
+      if (pdfConvert.stitchMode === 'free') {
+        pdfConvert.addSourceToCurrentSheet(page.id)
+      } else {
+        pdfConvert.setActiveSourceId(page.id)
+        const index = pdfConvert.pages.findIndex((item) => item.id === page.id)
+        if (index >= 0 && pdfConvert.cellsPerPage) {
+          pdfConvert.setOutputPageIndex(Math.floor(index / pdfConvert.cellsPerPage))
+        }
       }
       return
     }
@@ -191,7 +195,7 @@ async function enterEdit() {
 }
 
 async function refreshPdfCompose() {
-  if (workspace.mode !== 'pdf' || !pdfConvert.pageCount) return
+  if (workspace.mode !== 'pdf' || !pdfConvert.outputPageCount) return
   const seq = ++pdfComposeSeq
   const sheet = buildPdfComposeSheet(pdfConvert.pages, {
     paper: pdfConvert.paper,
@@ -202,6 +206,7 @@ async function refreshPdfCompose() {
     exportMode: pdfConvert.exportMode,
     outputPageIndex: pdfConvert.outputPageIndex,
     freePoses: pdfConvert.freePoses,
+    freeSheets: pdfConvert.freeSheets,
   })
   await api.composePdfSheet(sheet.paperW, sheet.paperH, sheet.items)
   if (seq !== pdfComposeSeq) return
@@ -227,6 +232,21 @@ async function leavePdfMode() {
   api.fitToView()
 }
 
+/** Re-initialize the PDF tool in place: clear sources, sheets, and layout settings. */
+async function resetPdfWorkspace() {
+  if (pdfConvert.busy || workspace.mode !== 'pdf') return
+  pdfConvert.resetAll()
+  editor.activeTool = 'pdfLayout'
+  workspace.markDirty(false)
+  const canvas = api.canvas.value
+  if (canvas) {
+    canvas.clear()
+    canvas.backgroundColor = ''
+    canvas.requestRenderAll()
+  }
+  await nextTick()
+}
+
 async function enterPdfMode() {
   pdfConvert.clearPages()
   if (workspace.hasImage) {
@@ -240,6 +260,7 @@ async function enterPdfMode() {
   workspace.setMode('pdf')
   editor.activeTool = 'pdfLayout'
   api.setInteractive(true)
+  if (pdfConvert.stitchMode === 'free') pdfConvert.ensureFreeSheets()
   await refreshPdfCompose()
 }
 
@@ -258,7 +279,10 @@ async function runPdfExport() {
       pdfConvert.setOutputPageIndex(i)
       await refreshPdfCompose()
       const blob = await api.exportBlob('image/jpeg', 0.92)
-      const first = pdfConvert.pages[i * pdfConvert.cellsPerPage]
+      const first =
+        pdfConvert.stitchMode === 'free'
+          ? pdfConvert.pages.find((page) => pdfConvert.freeSheets[i]?.includes(page.id))
+          : pdfConvert.pages[i * pdfConvert.cellsPerPage]
       sheets.push({ blob, name: first?.name })
     }
     const result = await exportPdfFromSheetImages(sheets, {
@@ -633,10 +657,11 @@ watch(
       pdfConvert.layoutId,
       pdfConvert.exportMode,
       pdfConvert.outputPageIndex,
+      pdfConvert.freeSheets.map((sheet) => sheet.join('+')).join('|'),
     ] as const,
   () => {
     if (workspace.mode !== 'pdf') return
-    if (!pdfConvert.pageCount) return
+    if (!pdfConvert.outputPageCount) return
     void refreshPdfCompose()
   },
 )
@@ -728,6 +753,7 @@ watch(
       v-else-if="isPdf"
       :embedded="embedded"
       @back="leavePdfMode"
+      @reset="resetPdfWorkspace"
       @export="runPdfExport"
     />
     <EditChrome

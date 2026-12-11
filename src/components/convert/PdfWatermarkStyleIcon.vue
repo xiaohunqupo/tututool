@@ -159,11 +159,11 @@ defineProps<{
 
 <style scoped>
 .icon {
-  width: 40px;
-  height: 40px;
+  width: 48px;
+  height: 48px;
   display: inline-grid;
   place-items: center;
-  border-radius: 6px;
+  border-radius: 8px;
   border: 1px solid var(--tt-border);
   background: var(--tt-workspace-bg);
   color: color-mix(in srgb, var(--tt-text) 70%, transparent);
@@ -176,8 +176,8 @@ defineProps<{
   background: color-mix(in srgb, var(--tt-brand) 12%, var(--tt-workspace-bg));
 }
 .icon svg {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   display: block;
   overflow: visible;
 }

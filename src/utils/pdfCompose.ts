@@ -27,6 +27,8 @@ export type PdfComposeSheetOptions = {
   exportMode: PdfExportMode
   outputPageIndex: number
   freePoses: Record<string, PdfFreePose>
+  /** Free-stitch: source ids per output sheet. Ignored in template mode. */
+  freeSheets?: string[][]
   scale?: number
 }
 
@@ -34,6 +36,29 @@ export type PdfComposeSheet = {
   paperW: number
   paperH: number
   items: PdfComposeItem[]
+}
+
+function sheetPagesForCompose(
+  pages: PdfPageItem[],
+  options: PdfComposeSheetOptions,
+): PdfPageItem[] {
+  if (options.stitchMode === 'free') {
+    const ids = options.freeSheets?.[options.outputPageIndex] ?? []
+    const byId = new Map(pages.map((page) => [page.id, page]))
+    const sheet: PdfPageItem[] = []
+    for (const id of ids) {
+      const page = byId.get(id)
+      if (page) sheet.push(page)
+    }
+    return sheet
+  }
+  const perPage = cellsPerOutputPage({
+    stitchMode: options.stitchMode,
+    layoutId: options.layoutId,
+    exportMode: options.exportMode,
+  })
+  const sheets = chunkPages(pages, perPage)
+  return sheets[options.outputPageIndex] ?? []
 }
 
 export function buildPdfComposeSheet(
@@ -46,13 +71,7 @@ export function buildPdfComposeSheet(
   const marginPx = marginPt * scale
   const innerW = Math.max(1, paper.width - marginPx * 2)
   const innerH = Math.max(1, paper.height - marginPx * 2)
-  const perPage = cellsPerOutputPage({
-    stitchMode: options.stitchMode,
-    layoutId: options.layoutId,
-    exportMode: options.exportMode,
-  })
-  const sheets = chunkPages(pages, perPage)
-  const sheet = sheets[options.outputPageIndex] ?? []
+  const sheet = sheetPagesForCompose(pages, options)
   const free =
     options.stitchMode === 'free' || options.exportMode === 'perPage'
   const layoutId =
@@ -63,8 +82,10 @@ export function buildPdfComposeSheet(
   const items: PdfComposeItem[] = []
 
   if (free) {
+    const sheetIndex = options.outputPageIndex
     for (const page of sheet) {
-      const pose = options.freePoses[page.id]
+      const pose =
+        options.freePoses[`${sheetIndex}:${page.id}`] ?? options.freePoses[page.id]
       if (pose) {
         items.push({
           id: page.id,

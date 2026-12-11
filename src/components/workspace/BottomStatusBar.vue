@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ZoomInIcon,
   ZoomOutIcon,
   FullscreenIcon,
   Fullscreen1Icon,
+  RemoveIcon,
 } from 'tdesign-icons-vue-next'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
@@ -53,6 +56,8 @@ const canPrev = computed(() => currentPage.value > 1)
 const canNext = computed(
   () => currentPage.value > 0 && currentPage.value < pdf.outputPageCount,
 )
+const freeStitch = computed(() => isPdf.value && pdf.stitchMode === 'free')
+const canRemoveFreeSheet = computed(() => freeStitch.value && pdf.outputPageCount > 0)
 
 const zoomEnabled = computed(() =>
   isPdf.value ? pdf.outputPageCount > 0 : workspace.hasImage,
@@ -130,6 +135,43 @@ function onPageKeydown(e: KeyboardEvent) {
       </template>
     </div>
     <div v-if="isPdf" class="center">
+      <template v-if="freeStitch">
+        <t-tooltip :content="t('convert.pdf.addOutputPageBefore')">
+          <t-button
+            variant="text"
+            shape="square"
+            size="small"
+            :aria-label="t('convert.pdf.addOutputPageBefore')"
+            @click="pdf.insertFreeSheet('before')"
+          >
+            <template #icon><arrow-up-icon /></template>
+          </t-button>
+        </t-tooltip>
+        <t-tooltip :content="t('convert.pdf.addOutputPageAfter')">
+          <t-button
+            variant="text"
+            shape="square"
+            size="small"
+            :aria-label="t('convert.pdf.addOutputPageAfter')"
+            @click="pdf.insertFreeSheet('after')"
+          >
+            <template #icon><arrow-down-icon /></template>
+          </t-button>
+        </t-tooltip>
+        <t-tooltip :content="t('convert.pdf.removeOutputPage')">
+          <t-button
+            variant="text"
+            shape="square"
+            size="small"
+            :disabled="!canRemoveFreeSheet"
+            :aria-label="t('convert.pdf.removeOutputPage')"
+            @click="pdf.removeFreeSheet()"
+          >
+            <template #icon><remove-icon /></template>
+          </t-button>
+        </t-tooltip>
+        <span class="page-actions-sep" />
+      </template>
       <t-tooltip :content="t('convert.pdf.prevPage')">
         <t-button
           variant="text"
@@ -291,6 +333,13 @@ function onPageKeydown(e: KeyboardEvent) {
   justify-content: center;
   align-items: center;
   font-size: 12px;
+}
+.page-actions-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--tt-border);
+  flex-shrink: 0;
 }
 .page-field {
   display: inline-flex;

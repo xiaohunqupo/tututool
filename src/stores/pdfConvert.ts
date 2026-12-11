@@ -88,6 +88,11 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   /** 0-based index into composed PDF output sheets. */
   const outputPageIndex = ref(0)
   const freePoses = ref<Record<string, PdfFreePose>>({})
+  /**
+   * Free-stitch output pages: each entry is the ordered list of source ids on that sheet.
+   * Empty until free mode is used; then always ≥1 sheet while free stitch stays active.
+   */
+  const freeSheets = ref<string[][]>([])
   const activeSourceId = ref<string | null>(null)
   const editScope = ref<PdfEditScope>(DEFAULTS.editScope)
 
@@ -100,9 +105,16 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     }),
   )
   const outputPageCount = computed(() => {
+    if (stitchMode.value === 'free') return freeSheets.value.length
     const n = pages.value.length
     if (!n) return 0
     return Math.ceil(n / cellsPerPage.value)
+  })
+
+  /** Source ids placed on the currently viewed free-stitch sheet. */
+  const currentFreeSheetIds = computed(() => {
+    if (stitchMode.value !== 'free') return [] as string[]
+    return freeSheets.value[outputPageIndex.value] ?? []
   })
 
   function revokePage(page: PdfPageItem) {
@@ -114,6 +126,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     pages.value = []
     outputPageIndex.value = 0
     freePoses.value = {}
+    freeSheets.value = []
     activeSourceId.value = null
   }
 
@@ -122,8 +135,60 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     outputPageIndex.value = Math.min(max, Math.max(0, Math.round(next)))
   }
 
-  function setFreePose(id: string, pose: PdfFreePose) {
-    freePoses.value = { ...freePoses.value, [id]: pose }
+  /** Pose key is `${sheetIndex}:${sourceId}` so one source can differ per page. */
+  function freePoseKey(sheetIndex: number, sourceId: string) {
+    return `${sheetIndex}:${sourceId}`
+  }
+
+  function setFreePose(id: string, pose: PdfFreePose, sheetIndex = outputPageIndex.value) {
+    const key = freePoseKey(sheetIndex, id)
+    freePoses.value = { ...freePoses.value, [key]: pose }
+  }
+
+  function getFreePose(id: string, sheetIndex = outputPageIndex.value): PdfFreePose | undefined {
+    return freePoses.value[freePoseKey(sheetIndex, id)]
+  }
+
+  function stripPosesForSource(id: string) {
+    if (!Object.keys(freePoses.value).length) return
+    const next: Record<string, PdfFreePose> = {}
+    const suffix = `:${id}`
+    for (const [key, pose] of Object.entries(freePoses.value)) {
+      if (key.endsWith(suffix)) continue
+      next[key] = pose
+    }
+    freePoses.value = next
+  }
+
+  function remapFreePosesAfterSheetRemoved(removedIndex: number) {
+    if (!Object.keys(freePoses.value).length) return
+    const next: Record<string, PdfFreePose> = {}
+    for (const [key, pose] of Object.entries(freePoses.value)) {
+      const sep = key.indexOf(':')
+      if (sep < 0) continue
+      const sheet = Number(key.slice(0, sep))
+      if (!Number.isFinite(sheet)) continue
+      if (sheet === removedIndex) continue
+      const sourceId = key.slice(sep + 1)
+      const newSheet = sheet > removedIndex ? sheet - 1 : sheet
+      next[freePoseKey(newSheet, sourceId)] = pose
+    }
+    freePoses.value = next
+  }
+
+  function remapFreePosesAfterSheetInserted(insertedIndex: number) {
+    if (!Object.keys(freePoses.value).length) return
+    const next: Record<string, PdfFreePose> = {}
+    for (const [key, pose] of Object.entries(freePoses.value)) {
+      const sep = key.indexOf(':')
+      if (sep < 0) continue
+      const sheet = Number(key.slice(0, sep))
+      if (!Number.isFinite(sheet)) continue
+      const sourceId = key.slice(sep + 1)
+      const newSheet = sheet >= insertedIndex ? sheet + 1 : sheet
+      next[freePoseKey(newSheet, sourceId)] = pose
+    }
+    freePoses.value = next
   }
 
   function setActiveSourceId(id: string | null) {
@@ -132,6 +197,78 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
 
   function setEditScope(scope: PdfEditScope) {
     editScope.value = scope === 'all' ? 'all' : 'page'
+  }
+
+  /** Ensure freeSheets exists when entering / staying in free stitch. */
+  function ensureFreeSheets() {
+    if (freeSheets.value.length) return
+    freeSheets.value = pages.value.length
+      ? pages.value.map((page) => [page.id])
+      : [[]]
+    outputPageIndex.value = Math.min(
+      outputPageIndex.value,
+      Math.max(0, freeSheets.value.length - 1),
+    )
+  }
+
+  function setStitchMode(mode: PdfStitchMode) {
+    stitchMode.value = mode
+    if (mode === 'free') ensureFreeSheets()
+  }
+
+  /** Insert an empty sheet before or after the current page, then jump to it. */
+  function insertFreeSheet(where: 'before' | 'after') {
+    ensureFreeSheets()
+    const cur = Math.min(outputPageIndex.value, Math.max(0, freeSheets.value.length - 1))
+    const insertAt = where === 'before' ? cur : cur + 1
+    const sheets = [...freeSheets.value]
+    sheets.splice(insertAt, 0, [])
+    freeSheets.value = sheets
+    remapFreePosesAfterSheetInserted(insertAt)
+    outputPageIndex.value = insertAt
+  }
+
+  /** Remove an output sheet; keeps at least one (possibly empty) sheet. */
+  function removeFreeSheet(index = outputPageIndex.value) {
+    ensureFreeSheets()
+    if (freeSheets.value.length <= 1) {
+      freeSheets.value = [[]]
+      freePoses.value = {}
+      outputPageIndex.value = 0
+      return
+    }
+    const clamped = Math.min(Math.max(0, index), freeSheets.value.length - 1)
+    const next = freeSheets.value.filter((_, i) => i !== clamped)
+    freeSheets.value = next
+    remapFreePosesAfterSheetRemoved(clamped)
+    if (outputPageIndex.value >= next.length) {
+      outputPageIndex.value = next.length - 1
+    } else if (outputPageIndex.value > clamped) {
+      outputPageIndex.value -= 1
+    }
+  }
+
+  /**
+   * Place a source on the current free sheet. The same source may sit on multiple
+   * sheets; each sheet keeps its own pose. Already-on-page click only activates it.
+   */
+  function addSourceToCurrentSheet(id: string) {
+    if (!pages.value.some((page) => page.id === id)) return
+    ensureFreeSheets()
+    const idx = Math.min(outputPageIndex.value, freeSheets.value.length - 1)
+    if (freeSheets.value[idx]?.includes(id)) {
+      activeSourceId.value = id
+      return
+    }
+    const sheets = freeSheets.value.map((sheet) => [...sheet])
+    sheets[idx] = [...sheets[idx], id]
+    freeSheets.value = sheets
+    activeSourceId.value = id
+  }
+
+  function stripSourceFromFreeSheets(id: string) {
+    if (!freeSheets.value.length) return
+    freeSheets.value = freeSheets.value.map((sheet) => sheet.filter((sid) => sid !== id))
   }
 
   function resetSettings() {
@@ -220,6 +357,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
       else next.push(page)
     }
     pages.value = next
+    stripSourceFromFreeSheets(id)
+    stripPosesForSource(id)
   }
 
   function reversePages() {
@@ -254,11 +393,13 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     busy,
     outputPageIndex,
     freePoses,
+    freeSheets,
     activeSourceId,
     editScope,
     pageCount,
     cellsPerPage,
     outputPageCount,
+    currentFreeSheetIds,
     clearPages,
     resetSettings,
     resetAll,
@@ -268,8 +409,15 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     sortPagesByName,
     setOutputPageIndex,
     setFreePose,
+    getFreePose,
+    freePoseKey,
     setActiveSourceId,
     setEditScope,
+    setStitchMode,
+    ensureFreeSheets,
+    insertFreeSheet,
+    removeFreeSheet,
+    addSourceToCurrentSheet,
     setMarginPreset,
     setMarginPt,
     effectiveMarginPt,

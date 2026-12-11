@@ -31,11 +31,13 @@ async function onFiles(files: FileList | File[] | null) {
   if (!files?.length) return
   let added = 0
   let lastId: string | null = null
+  const addedIds: string[] = []
   for (const file of Array.from(files)) {
     if (!isOpenableImageFile(file)) continue
     try {
       const page = await pdf.addFromBlob(file, file.name)
       lastId = page.id
+      addedIds.push(page.id)
       added += 1
     } catch (e) {
       MessagePlugin.error(e instanceof Error ? e.message : t('convert.pdf.addFailed'))
@@ -43,7 +45,11 @@ async function onFiles(files: FileList | File[] | null) {
   }
   if (!added) MessagePlugin.warning(t('convert.pdf.noValidImage'))
   else {
-    if (lastId) selectSource(lastId)
+    if (pdf.stitchMode === 'free') {
+      for (const id of addedIds) pdf.addSourceToCurrentSheet(id)
+    } else if (lastId) {
+      selectSource(lastId)
+    }
     emit('change')
   }
 }
@@ -102,10 +108,19 @@ function removeOne(id: string) {
 }
 
 function selectSource(id: string) {
+  if (pdf.stitchMode === 'free') {
+    pdf.addSourceToCurrentSheet(id)
+    emit('change')
+    return
+  }
   pdf.setActiveSourceId(id)
   const index = pdf.pages.findIndex((page) => page.id === id)
   if (index < 0 || !pdf.cellsPerPage) return
   pdf.setOutputPageIndex(Math.floor(index / pdf.cellsPerPage))
+}
+
+function isOnCurrentFreeSheet(id: string) {
+  return pdf.stitchMode === 'free' && pdf.currentFreeSheetIds.includes(id)
 }
 </script>
 
@@ -157,7 +172,15 @@ function selectSource(id: string) {
         :key="page.id"
         type="button"
         class="list-item"
-        :class="{ active: pdf.activeSourceId === page.id }"
+        :class="{
+          active: pdf.activeSourceId === page.id,
+          onPage: isOnCurrentFreeSheet(page.id),
+        }"
+        :title="
+          pdf.stitchMode === 'free'
+            ? t('convert.pdf.addToPage')
+            : undefined
+        "
         @click="selectSource(page.id)"
       >
         <span class="index">{{ index + 1 }}</span>
@@ -170,12 +193,12 @@ function selectSource(id: string) {
           </TtTooltip>
           <span class="size">{{ page.width }}×{{ page.height }}</span>
         </span>
-        <TtTooltip :content="t('convert.pdf.removePage')">
+        <TtTooltip :content="t('convert.pdf.removeImage')">
           <span
             class="remove"
             role="button"
             tabindex="0"
-            :aria-label="t('convert.pdf.removePage')"
+            :aria-label="t('convert.pdf.removeImage')"
             @click.stop="removeOne(page.id)"
             @keydown.enter.stop="removeOne(page.id)"
           >
@@ -295,6 +318,14 @@ function selectSource(id: string) {
 .list-item.active {
   background: color-mix(in srgb, var(--tt-brand) 10%, var(--tt-workspace-bg));
   border-color: color-mix(in srgb, var(--tt-brand) 28%, transparent);
+}
+.list-item.onPage:not(.active) {
+  background: color-mix(in srgb, var(--tt-brand) 6%, var(--tt-workspace-bg));
+  border-color: color-mix(in srgb, var(--tt-brand) 18%, transparent);
+}
+.list-item.onPage .thumb {
+  outline: 2px solid color-mix(in srgb, var(--tt-brand) 70%, transparent);
+  outline-offset: -1px;
 }
 .index {
   font-size: 11px;

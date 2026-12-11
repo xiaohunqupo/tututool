@@ -98,6 +98,15 @@ function onMarginMm(value: unknown) {
   if (!Number.isFinite(n)) return
   marginMm.value = n
 }
+
+function onStitchMode(value: string | number | boolean) {
+  if (value !== 'template' && value !== 'free') return
+  pdf.setStitchMode(value)
+}
+
+const canRemoveFreeSheet = computed(
+  () => pdf.stitchMode === 'free' && pdf.outputPageCount > 0,
+)
 </script>
 
 <template>
@@ -108,24 +117,16 @@ function onMarginMm(value: unknown) {
           <SvgIcon name="pdfLayout" :size="18" />
           {{ t('tool.pdfLayout') }}
         </span>
-        <div class="section-title-actions">
-          <TtTooltip :content="t('convert.pdf.reset')">
-            <t-button
-              size="small"
-              variant="text"
-              :aria-label="t('convert.pdf.reset')"
-              @click="pdf.resetSettings()"
-            >
-              <template #icon><SvgIcon name="reset" :size="16" /></template>
-              {{ t('convert.pdf.reset') }}
-            </t-button>
-          </TtTooltip>
-        </div>
       </div>
 
       <div class="pdf-group">
         <div class="pdf-group-label">{{ t('convert.pdf.advanced') }}</div>
-        <t-radio-group v-model="pdf.stitchMode" variant="primary-filled" class="mode-tabs">
+        <t-radio-group
+          :model-value="pdf.stitchMode"
+          variant="primary-filled"
+          class="mode-tabs"
+          @change="onStitchMode"
+        >
           <t-radio-button value="template">{{ t('convert.pdf.stitch.template') }}</t-radio-button>
           <t-radio-button value="free">{{ t('convert.pdf.stitch.free') }}</t-radio-button>
         </t-radio-group>
@@ -147,7 +148,24 @@ function onMarginMm(value: unknown) {
             </button>
           </TtTooltip>
         </div>
-        <p v-else class="hint">{{ t('convert.pdf.stitch.freeHint') }}</p>
+        <div v-else class="free-stitch">
+          <div class="free-page-actions">
+            <t-button size="small" variant="outline" @click="pdf.insertFreeSheet('before')">
+              {{ t('convert.pdf.addOutputPageBefore') }}
+            </t-button>
+            <t-button size="small" variant="outline" @click="pdf.insertFreeSheet('after')">
+              {{ t('convert.pdf.addOutputPageAfter') }}
+            </t-button>
+            <t-button
+              size="small"
+              variant="outline"
+              :disabled="!canRemoveFreeSheet"
+              @click="pdf.removeFreeSheet()"
+            >
+              {{ t('convert.pdf.removeOutputPage') }}
+            </t-button>
+          </div>
+        </div>
       </div>
 
       <div class="pdf-group">
@@ -364,13 +382,6 @@ function onMarginMm(value: unknown) {
   gap: var(--td-comp-margin-s);
   min-width: 0;
 }
-.section-title-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  min-width: 0;
-}
 .pdf-section {
   gap: var(--td-comp-margin-l);
 }
@@ -415,11 +426,18 @@ function onMarginMm(value: unknown) {
   display: grid;
   place-items: center;
 }
-.hint {
-  margin: 0;
-  font: var(--td-font-body-small);
-  color: var(--td-text-color-secondary);
-  line-height: 1.5;
+.free-stitch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--td-comp-margin-s);
+}
+.free-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--td-comp-margin-s);
+}
+.free-page-actions > :deep(.t-button) {
+  flex: 1 1 auto;
 }
 .field {
   display: flex;
