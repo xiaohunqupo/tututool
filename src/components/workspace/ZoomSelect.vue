@@ -7,10 +7,13 @@ const props = withDefaults(
   defineProps<{
     disabled?: boolean
     size?: 'small' | 'medium'
+    /** When set, use this zoom instead of workspace / crop zoom. */
+    zoom?: number
   }>(),
   {
     disabled: false,
     size: 'small',
+    zoom: undefined,
   },
 )
 
@@ -37,9 +40,10 @@ const presets = [
   { label: '400%', value: 4 },
 ]
 
-const activeZoom = computed(() =>
-  workspace.cropping ? workspace.cropImageZoom : workspace.zoom,
-)
+const activeZoom = computed(() => {
+  if (typeof props.zoom === 'number' && Number.isFinite(props.zoom)) return props.zoom
+  return workspace.cropping ? workspace.cropImageZoom : workspace.zoom
+})
 const displayPercent = computed(() => Math.round(activeZoom.value * 100))
 
 watch(

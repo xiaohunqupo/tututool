@@ -2,7 +2,6 @@
 import {
   EditIcon,
   PrintIcon,
-  SwapIcon,
   ChartIcon,
   FileCopyIcon,
   DeleteIcon,
@@ -10,16 +9,17 @@ import {
 } from 'tdesign-icons-vue-next'
 import AboutMenu from '@/components/workspace/AboutMenu.vue'
 import BrandLockup from '@/components/workspace/BrandLockup.vue'
+import ConvertMenu, { type BrowseConvertAction } from '@/components/workspace/ConvertMenu.vue'
 import SettingsMenu from '@/components/workspace/SettingsMenu.vue'
 import { useI18n } from '@/composables/useI18n'
 import { useWorkspaceStore } from '@/stores/workspace'
 
-defineProps<{ embedded?: boolean }>()
+defineProps<{ embedded?: boolean; convertBusy?: boolean }>()
 
 const emit = defineEmits<{
   edit: []
   print: []
-  convert: []
+  convertAction: [action: BrowseConvertAction]
   compress: []
   copy: []
   remove: []
@@ -46,56 +46,45 @@ const { t } = useI18n()
         {{ t('chrome.edit') }}
       </t-button>
       <span class="tt-divider" />
-      <t-tooltip :content="t('chrome.print')">
-        <t-button
-          variant="text"
-          shape="square"
-          :disabled="!workspace.hasImage"
-          @click="emit('print')"
-        >
-          <template #icon><print-icon /></template>
-        </t-button>
-      </t-tooltip>
-      <t-tooltip :content="t('chrome.convert')">
-        <t-button
-          variant="text"
-          shape="square"
-          :disabled="!workspace.hasImage"
-          @click="emit('convert')"
-        >
-          <template #icon><swap-icon /></template>
-        </t-button>
-      </t-tooltip>
-      <t-tooltip :content="t('chrome.compress')">
-        <t-button
-          variant="text"
-          shape="square"
-          :disabled="!workspace.hasImage"
-          @click="emit('compress')"
-        >
-          <template #icon><chart-icon /></template>
-        </t-button>
-      </t-tooltip>
-      <t-tooltip :content="t('chrome.copy')">
-        <t-button
-          variant="text"
-          shape="square"
-          :disabled="!workspace.hasImage"
-          @click="emit('copy')"
-        >
-          <template #icon><file-copy-icon /></template>
-        </t-button>
-      </t-tooltip>
-      <t-tooltip :content="t('chrome.remove')">
-        <t-button
-          variant="text"
-          shape="square"
-          :disabled="!workspace.hasImage"
-          @click="emit('remove')"
-        >
-          <template #icon><delete-icon /></template>
-        </t-button>
-      </t-tooltip>
+      <t-button
+        class="tt-chrome-btn"
+        variant="text"
+        :disabled="!workspace.hasImage"
+        @click="emit('print')"
+      >
+        <template #icon><print-icon /></template>
+        {{ t('chrome.print') }}
+      </t-button>
+      <ConvertMenu
+        :disabled="!!convertBusy"
+        @select="emit('convertAction', $event)"
+      />
+      <t-button
+        class="tt-chrome-btn"
+        variant="text"
+        @click="emit('compress')"
+      >
+        <template #icon><chart-icon /></template>
+        {{ t('chrome.compress') }}
+      </t-button>
+      <t-button
+        class="tt-chrome-btn"
+        variant="text"
+        :disabled="!workspace.hasImage"
+        @click="emit('copy')"
+      >
+        <template #icon><file-copy-icon /></template>
+        {{ t('chrome.copy') }}
+      </t-button>
+      <t-button
+        class="tt-chrome-btn"
+        variant="text"
+        :disabled="!workspace.hasImage"
+        @click="emit('remove')"
+      >
+        <template #icon><delete-icon /></template>
+        {{ t('chrome.remove') }}
+      </t-button>
       <span class="tt-divider" />
       <t-button class="tt-chrome-btn" variant="outline" @click="emit('open')">
         <template #icon><folder-open-icon /></template>

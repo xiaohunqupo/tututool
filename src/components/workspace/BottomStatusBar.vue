@@ -1,7 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { ZoomInIcon, ZoomOutIcon, FullscreenIcon, Fullscreen1Icon } from 'tdesign-icons-vue-next'
+import { computed, ref, watch } from 'vue'
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+  FullscreenIcon,
+  Fullscreen1Icon,
+} from 'tdesign-icons-vue-next'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { formatBytes } from '@/composables/useImageIO'
 import { useI18n } from '@/composables/useI18n'
 import type { ViewScaleMode } from '@/types'
@@ -17,7 +25,12 @@ const emit = defineEmits<{
 }>()
 
 const workspace = useWorkspaceStore()
+const pdf = usePdfConvertStore()
 const { t } = useI18n()
+
+const isPdf = computed(() => workspace.mode === 'pdf')
+const pageDrafting = ref(false)
+const pageInput = ref('1')
 
 const sizeText = computed(() => {
   if (!workspace.meta) return '—'
@@ -27,21 +40,133 @@ const sizeText = computed(() => {
 const bytesText = computed(() => (workspace.meta ? formatBytes(workspace.meta.size) : '—'))
 
 /** Display-only scale mode sits beside zoom; hide during crop (panel owns result scale). */
-const showViewScaleMode = computed(() => workspace.hasImage && !workspace.cropping)
+const showViewScaleMode = computed(
+  () => !isPdf.value && workspace.hasImage && !workspace.cropping,
+)
+
+const currentPage = computed(() => {
+  if (!pdf.outputPageCount) return 0
+  return Math.min(pdf.outputPageCount, Math.max(1, pdf.outputPageIndex + 1))
+})
+
+const canPrev = computed(() => currentPage.value > 1)
+const canNext = computed(
+  () => currentPage.value > 0 && currentPage.value < pdf.outputPageCount,
+)
+
+const zoomEnabled = computed(() =>
+  isPdf.value ? pdf.outputPageCount > 0 : workspace.hasImage,
+)
+
+watch(currentPage, (page) => {
+  if (!pageDrafting.value) pageInput.value = page > 0 ? String(page) : ''
+})
 
 function pickViewScaleMode(mode: string | number | boolean | ViewScaleMode) {
   const next = (typeof mode === 'string' ? mode : workspace.viewScaleMode) as ViewScaleMode
   if (next !== 'smooth' && next !== 'nearest') return
   workspace.setViewScaleMode(next)
 }
+
+function goToPage(page: number) {
+  if (!pdf.outputPageCount) return
+  const next = Math.min(pdf.outputPageCount, Math.max(1, Math.round(page)))
+  pdf.setOutputPageIndex(next - 1)
+}
+
+function prevPage() {
+  if (canPrev.value) goToPage(currentPage.value - 1)
+}
+
+function nextPage() {
+  if (canNext.value) goToPage(currentPage.value + 1)
+}
+
+function onPageFocus() {
+  if (!pdf.outputPageCount) return
+  pageDrafting.value = true
+  pageInput.value = String(currentPage.value)
+}
+
+function commitPageInput() {
+  pageDrafting.value = false
+  if (!pdf.outputPageCount) {
+    pageInput.value = ''
+    return
+  }
+  const n = Number(String(pageInput.value).trim())
+  if (!Number.isFinite(n)) {
+    pageInput.value = String(currentPage.value)
+    return
+  }
+  goToPage(n)
+  pageInput.value = String(currentPage.value)
+}
+
+function onPageBlur() {
+  commitPageInput()
+}
+
+function onPageKeydown(e: KeyboardEvent) {
+  if (e.key === 'Enter') {
+    e.preventDefault()
+    commitPageInput()
+    ;(e.target as HTMLInputElement).blur()
+  } else if (e.key === 'Escape') {
+    pageDrafting.value = false
+    pageInput.value = String(currentPage.value)
+    ;(e.target as HTMLInputElement).blur()
+  }
+}
 </script>
 
 <template>
-  <footer class="status">
+  <footer class="status" :class="{ pdf: isPdf }">
     <div class="left">
-      <span class="chip">{{ sizeText }}</span>
-      <span class="sep">·</span>
-      <span class="chip">{{ bytesText }}</span>
+      <template v-if="!isPdf">
+        <span class="chip">{{ sizeText }}</span>
+        <span class="sep">·</span>
+        <span class="chip">{{ bytesText }}</span>
+      </template>
+    </div>
+    <div v-if="isPdf" class="center">
+      <t-tooltip :content="t('convert.pdf.prevPage')">
+        <t-button
+          variant="text"
+          shape="square"
+          size="small"
+          :disabled="!canPrev"
+          @click="prevPage"
+        >
+          <template #icon><chevron-left-icon /></template>
+        </t-button>
+      </t-tooltip>
+      <div class="page-field" :class="{ disabled: !pdf.outputPageCount }">
+        <input
+          class="page-input"
+          :value="pageInput"
+          :disabled="!pdf.outputPageCount"
+          inputmode="numeric"
+          :aria-label="t('convert.pdf.currentPage')"
+          @focus="onPageFocus"
+          @blur="onPageBlur"
+          @keydown="onPageKeydown"
+          @input="pageInput = ($event.target as HTMLInputElement).value"
+        />
+        <span class="page-sep">/</span>
+        <span class="page-total">{{ pdf.outputPageCount || 0 }}</span>
+      </div>
+      <t-tooltip :content="t('convert.pdf.nextPage')">
+        <t-button
+          variant="text"
+          shape="square"
+          size="small"
+          :disabled="!canNext"
+          @click="nextPage"
+        >
+          <template #icon><chevron-right-icon /></template>
+        </t-button>
+      </t-tooltip>
     </div>
     <div class="right">
       <t-radio-group
@@ -69,14 +194,14 @@ function pickViewScaleMode(mode: string | number | boolean | ViewScaleMode) {
           variant="text"
           shape="square"
           size="small"
-          :disabled="!workspace.hasImage"
+          :disabled="!zoomEnabled"
           @click="emit('zoom-out')"
         >
           <template #icon><zoom-out-icon /></template>
         </t-button>
       </t-tooltip>
       <ZoomSelect
-        :disabled="!workspace.hasImage"
+        :disabled="!zoomEnabled"
         @change="(z) => emit('zoom-to', z)"
         @fit="emit('fit')"
       />
@@ -85,7 +210,7 @@ function pickViewScaleMode(mode: string | number | boolean | ViewScaleMode) {
           variant="text"
           shape="square"
           size="small"
-          :disabled="!workspace.hasImage"
+          :disabled="!zoomEnabled"
           @click="emit('zoom-in')"
         >
           <template #icon><zoom-in-icon /></template>
@@ -96,7 +221,7 @@ function pickViewScaleMode(mode: string | number | boolean | ViewScaleMode) {
           variant="text"
           shape="square"
           size="small"
-          :disabled="!workspace.hasImage"
+          :disabled="!zoomEnabled"
           @click="emit('fit')"
         >
           <template #icon><fullscreen1-icon /></template>
@@ -124,11 +249,23 @@ function pickViewScaleMode(mode: string | number | boolean | ViewScaleMode) {
   font-size: 12px;
   flex-shrink: 0;
 }
+.status.pdf {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+}
 .left,
+.center,
 .right {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.center {
+  justify-content: center;
+}
+.right {
+  justify-content: flex-end;
 }
 .sep {
   opacity: 0.5;
@@ -154,5 +291,35 @@ function pickViewScaleMode(mode: string | number | boolean | ViewScaleMode) {
   justify-content: center;
   align-items: center;
   font-size: 12px;
+}
+.page-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--tt-border);
+  border-radius: 6px;
+  background: var(--tt-workspace-bg);
+  font-variant-numeric: tabular-nums;
+}
+.page-field.disabled {
+  opacity: 0.55;
+}
+.page-input {
+  width: 36px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--tt-text);
+  font: inherit;
+  text-align: center;
+}
+.page-sep {
+  opacity: 0.55;
+}
+.page-total {
+  min-width: 1.5em;
+  text-align: center;
 }
 </style>

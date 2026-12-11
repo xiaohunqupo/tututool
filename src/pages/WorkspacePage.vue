@@ -2,17 +2,21 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import PreviewChrome from '@/components/workspace/PreviewChrome.vue'
+import type { BrowseConvertAction } from '@/components/workspace/ConvertMenu.vue'
 import EditChrome from '@/components/workspace/EditChrome.vue'
+import PdfConvertChrome from '@/components/workspace/PdfConvertChrome.vue'
 import BottomStatusBar from '@/components/workspace/BottomStatusBar.vue'
 import EmptyDropzone from '@/components/workspace/EmptyDropzone.vue'
 import CanvasStage from '@/components/editor/CanvasStage.vue'
 import RightMenu from '@/components/editor/RightMenu.vue'
 import ConvertDialog from '@/components/convert/ConvertDialog.vue'
+import PdfSourceList from '@/components/convert/PdfSourceList.vue'
 import { useFabricCanvas } from '@/composables/useFabricCanvas'
 import { fabricApiKey } from '@/composables/canvasContext'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useEditorStore } from '@/stores/editor'
 import { useConvertStore } from '@/stores/convert'
+import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useThemeStore } from '@/stores/theme'
 import { useI18n } from '@/composables/useI18n'
 import {
@@ -23,7 +27,17 @@ import {
   renameWithExt,
 } from '@/composables/useImageIO'
 import { isOpenableImageFile } from '@/utils/imageFormats'
-import type { ExportFormat, ThemePreference } from '@/types'
+import { ConvertActionError, type ConvertErrorCode } from '@/utils/convertErrors'
+import { extractCardBlob } from '@/utils/cardExtract'
+import { blobToFlatCanvas } from '@/utils/flatCanvas'
+import { tableToLines } from '@/utils/ocrTable'
+import { recognizeImage } from '@/utils/ocrRecognize'
+import { imageToPpt, linesToDocx, tableToXlsx } from '@/utils/officeExport'
+import { exportPdfFromSheetImages } from '@/utils/pdfExport'
+import { buildPdfComposeSheet } from '@/utils/pdfCompose'
+import { scanImageBlob } from '@/utils/scanImage'
+import type { ExportFormat, ImageMeta, ThemePreference } from '@/types'
+import type { MessageKey } from '@/i18n/messages'
 
 const props = withDefaults(
   defineProps<{
@@ -50,17 +64,27 @@ const stageBox = ref<HTMLElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const leaveVisible = ref(false)
 const leaveBusy = ref(false)
+const convertBusy = ref(false)
+const textVisible = ref(false)
+const extractedText = ref('')
 /** Image blob captured when entering edit; “不保存” restores this cache. */
 const editBaseline = ref<Blob | null>(null)
+/** Browse-mode meta while PDF compose temporarily patches paper size onto meta. */
+const pdfBrowseMeta = ref<ImageMeta | null>(null)
+let pdfComposeSeq = 0
 const workspace = useWorkspaceStore()
 const editor = useEditorStore()
 const convert = useConvertStore()
+const pdfConvert = usePdfConvertStore()
 const themeStore = useThemeStore()
 const { t } = useI18n()
 const api = useFabricCanvas(stageBox)
 provide(fabricApiKey, api)
 
 const isEdit = computed(() => workspace.mode === 'edit')
+const isPdf = computed(() => workspace.mode === 'pdf')
+const isPreview = computed(() => workspace.mode === 'preview')
+const showRightMenu = computed(() => isEdit.value || isPdf.value)
 
 watch(
   () => props.theme,
@@ -85,6 +109,15 @@ watch(
 async function openFile(file: File) {
   try {
     if (!isOpenableImageFile(file)) throw new Error('不支持的图片格式')
+    if (workspace.mode === 'pdf') {
+      const page = await pdfConvert.addFromBlob(file, file.name)
+      pdfConvert.setActiveSourceId(page.id)
+      const index = pdfConvert.pages.findIndex((item) => item.id === page.id)
+      if (index >= 0 && pdfConvert.cellsPerPage) {
+        pdfConvert.setOutputPageIndex(Math.floor(index / pdfConvert.cellsPerPage))
+      }
+      return
+    }
     const { url, width, height, mime, displayBlob } = await fileToBitmapMeta(file)
     workspace.setImage(
       {
@@ -131,12 +164,21 @@ async function onFileChange(e: Event) {
 
 function onDrop(e: DragEvent) {
   e.preventDefault()
+  if (workspace.mode === 'pdf') {
+    const files = Array.from(e.dataTransfer?.files ?? []).filter(isOpenableImageFile)
+    for (const file of files) void openFile(file)
+    return
+  }
   const file = e.dataTransfer?.files?.[0]
   if (file && isOpenableImageFile(file)) openFile(file)
 }
 
 async function enterEdit() {
   if (!workspace.hasImage || !workspace.objectUrl) return
+  if (workspace.mode === 'pdf') {
+    pdfConvert.clearPages()
+    pdfBrowseMeta.value = null
+  }
   try {
     const res = await fetch(workspace.objectUrl)
     editBaseline.value = await res.blob()
@@ -146,6 +188,100 @@ async function enterEdit() {
   workspace.setMode('edit')
   editor.activeTool = 'common'
   api.setInteractive(true)
+}
+
+async function refreshPdfCompose() {
+  if (workspace.mode !== 'pdf' || !pdfConvert.pageCount) return
+  const seq = ++pdfComposeSeq
+  const sheet = buildPdfComposeSheet(pdfConvert.pages, {
+    paper: pdfConvert.paper,
+    orientation: pdfConvert.orientation,
+    margin: pdfConvert.margin,
+    stitchMode: pdfConvert.stitchMode,
+    layoutId: pdfConvert.layoutId,
+    exportMode: pdfConvert.exportMode,
+    outputPageIndex: pdfConvert.outputPageIndex,
+    freePoses: pdfConvert.freePoses,
+  })
+  await api.composePdfSheet(sheet.paperW, sheet.paperH, sheet.items)
+  if (seq !== pdfComposeSeq) return
+}
+
+async function leavePdfMode() {
+  pdfConvert.clearPages()
+  editor.activeTool = null
+  workspace.setMode('preview')
+  api.setInteractive(false)
+  const snap = pdfBrowseMeta.value
+  pdfBrowseMeta.value = null
+  if (snap && workspace.objectUrl) {
+    workspace.updateMeta({
+      width: snap.width,
+      height: snap.height,
+      size: snap.size,
+      type: snap.type,
+    })
+    await api.loadFromUrl(workspace.objectUrl)
+  }
+  await nextTick()
+  api.fitToView()
+}
+
+async function enterPdfMode() {
+  pdfConvert.clearPages()
+  if (workspace.hasImage) {
+    const png = await api.exportBlob('image/png', 1)
+    pdfBrowseMeta.value = workspace.meta ? { ...workspace.meta } : null
+    const page = await pdfConvert.addFromBlob(png, workspace.fileName || 'image.png')
+    pdfConvert.setActiveSourceId(page.id)
+  } else {
+    pdfBrowseMeta.value = null
+  }
+  workspace.setMode('pdf')
+  editor.activeTool = 'pdfLayout'
+  api.setInteractive(true)
+  await refreshPdfCompose()
+}
+
+async function runPdfExport() {
+  if (!pdfConvert.pageCount || pdfConvert.busy) return
+  pdfConvert.busy = true
+  const loading = MessagePlugin.loading({
+    content: t('convert.pdf.exporting'),
+    duration: 0,
+  })
+  const prevIndex = pdfConvert.outputPageIndex
+  try {
+    const sheets: { blob: Blob; name?: string }[] = []
+    const total = pdfConvert.outputPageCount
+    for (let i = 0; i < total; i++) {
+      pdfConvert.setOutputPageIndex(i)
+      await refreshPdfCompose()
+      const blob = await api.exportBlob('image/jpeg', 0.92)
+      const first = pdfConvert.pages[i * pdfConvert.cellsPerPage]
+      sheets.push({ blob, name: first?.name })
+    }
+    const result = await exportPdfFromSheetImages(sheets, {
+      paper: pdfConvert.paper,
+      orientation: pdfConvert.orientation,
+      exportMode: pdfConvert.exportMode,
+      exportKind: pdfConvert.exportKind,
+      fileStem: fileStem(workspace.fileName || pdfConvert.pages[0]?.name || 'images'),
+    })
+    if (result.mode === 'merge') downloadBlob(result.blob, result.name)
+    else for (const file of result.files) downloadBlob(file.blob, file.name)
+    MessagePlugin.success(t('convert.pdf.exported'))
+  } catch (e) {
+    console.error(e)
+    const msg = e instanceof Error && e.message ? e.message : t('convert.pdf.exportFailed')
+    MessagePlugin.error(msg)
+    emit('error', msg)
+  } finally {
+    pdfConvert.setOutputPageIndex(prevIndex)
+    await refreshPdfCompose()
+    MessagePlugin.close(loading)
+    pdfConvert.busy = false
+  }
 }
 
 async function backToPreview() {
@@ -250,7 +386,122 @@ function printImage() {
   w.print()
 }
 
+const CONVERT_ERROR_KEY: Record<ConvertErrorCode, MessageKey> = {
+  'ocr-empty': 'convert.ocr.empty',
+  'ocr-failed': 'convert.ocr.failed',
+  'card-miss': 'convert.card.miss',
+  'card-failed': 'convert.card.failed',
+}
+
+function fileStem(name: string) {
+  return name.replace(/\.[^.]+$/, '') || 'image'
+}
+
+function convertBusyText(action: BrowseConvertAction): MessageKey {
+  if (action === 'pdf') return 'convert.busy.pdf'
+  if (action === 'ppt') return 'convert.busy.ppt'
+  if (action === 'card') return 'convert.busy.card'
+  if (action === 'scan') return 'convert.busy.scan'
+  return 'convert.busy.ocr'
+}
+
+async function onConvertAction(action: BrowseConvertAction) {
+  if (action === 'format') {
+    convert.open('convert')
+    return
+  }
+  if (action === 'pdf') {
+    if (convertBusy.value || workspace.mode === 'pdf') return
+    convertBusy.value = true
+    try {
+      await enterPdfMode()
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : t('convert.failed')
+      MessagePlugin.error(msg)
+      emit('error', msg)
+    } finally {
+      convertBusy.value = false
+    }
+    return
+  }
+  if (!workspace.hasImage || convertBusy.value || workspace.mode === 'pdf') return
+  convertBusy.value = true
+  const loading = MessagePlugin.loading({
+    content: t(convertBusyText(action)),
+    duration: 0,
+  })
+  let done = ''
+  try {
+    await new Promise((resolve) => {
+      requestAnimationFrame(() => setTimeout(resolve, 0))
+    })
+    const png = await api.exportBlob('image/png', 1)
+    const stem = fileStem(workspace.fileName || 'image')
+    if (action === 'ppt') {
+      const canvas = await blobToFlatCanvas(png, 3200)
+      downloadBlob(await imageToPpt(canvas), `${stem}.pptx`)
+      done = t('convert.done.ppt')
+    } else if (action === 'excel' || action === 'word' || action === 'text') {
+      const canvas = await blobToFlatCanvas(png, 2400)
+      const recognized = await recognizeImage(canvas)
+      if (action === 'text') {
+        const body = (recognized.text || tableToLines(recognized.rows).join('\n')).trim()
+        if (!body) throw new ConvertActionError('ocr-empty')
+        extractedText.value = body
+        textVisible.value = true
+      } else {
+        const lines = tableToLines(recognized.rows)
+        if (!lines.length) throw new ConvertActionError('ocr-empty')
+        if (action === 'excel') {
+          downloadBlob(await tableToXlsx(recognized.rows), `${stem}.xlsx`)
+          done = t('convert.done.excel')
+        } else {
+          downloadBlob(await linesToDocx(lines), `${stem}.docx`)
+          done = t('convert.done.word')
+        }
+      }
+    } else if (action === 'card') {
+      await applyCacheBlob(await extractCardBlob(png))
+      api.fitToView()
+      done = t('convert.done.card')
+    } else if (action === 'scan') {
+      await applyCacheBlob(await scanImageBlob(png))
+      api.fitToView()
+      done = t('convert.done.scan')
+    }
+  } catch (e) {
+    if (!(e instanceof ConvertActionError)) console.error(e)
+    const msg =
+      e instanceof ConvertActionError
+        ? t(CONVERT_ERROR_KEY[e.code])
+        : e instanceof Error && e.message
+          ? e.message
+          : t('convert.failed')
+    MessagePlugin.error(msg)
+    emit('error', msg)
+  } finally {
+    MessagePlugin.close(loading)
+    convertBusy.value = false
+  }
+  if (done) MessagePlugin.success(done)
+}
+
+async function copyExtractedText() {
+  try {
+    await navigator.clipboard.writeText(extractedText.value)
+    MessagePlugin.success(t('convert.text.copied'))
+  } catch {
+    MessagePlugin.error(t('convert.failed'))
+  }
+}
+
+function downloadExtractedText() {
+  const blob = new Blob([extractedText.value], { type: 'text/plain;charset=utf-8' })
+  downloadBlob(blob, `${fileStem(workspace.fileName || 'image')}.txt`)
+}
+
 function removeImage() {
+  pdfConvert.resetAll()
   workspace.clearImage()
   api.canvas.value?.clear()
 }
@@ -315,7 +566,7 @@ async function imageBlobFromSystemClipboard(): Promise<Blob | null> {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (workspace.mode !== 'edit') return
+  if (workspace.mode !== 'edit' && workspace.mode !== 'pdf') return
   const meta = e.ctrlKey || e.metaKey
   const key = e.key.toLowerCase()
   if (meta && key === 'z' && !e.shiftKey) {
@@ -351,8 +602,8 @@ async function onPaste(e: ClipboardEvent) {
   if (image) {
     e.preventDefault()
     const file = clipboardImageAsFile(image)
-    // Browse: open as the document. Edit: paste as a sticker.
-    if (workspace.mode === 'preview') {
+    // Browse: open as the document. PDF: append a page. Edit: paste as a sticker.
+    if (workspace.mode === 'preview' || workspace.mode === 'pdf') {
       await openFile(file)
       return
     }
@@ -363,11 +614,68 @@ async function onPaste(e: ClipboardEvent) {
   }
 
   // Separate path: duplicate in-app annotations (Ctrl+C selection), annotate tool only.
-  if (workspace.mode !== 'edit') return
+  if (workspace.mode !== 'edit' && workspace.mode !== 'pdf') return
   if (editor.activeTool !== 'annotate' || !api.hasAnnotationClipboard()) return
   e.preventDefault()
   void api.pasteAnnotations()
 }
+
+watch(
+  () =>
+    [
+      workspace.mode,
+      pdfConvert.pages.map((page) => page.id).join(','),
+      pdfConvert.paper,
+      pdfConvert.orientation,
+      pdfConvert.margin,
+      pdfConvert.stitchMode,
+      pdfConvert.layoutId,
+      pdfConvert.exportMode,
+      pdfConvert.outputPageIndex,
+    ] as const,
+  () => {
+    if (workspace.mode !== 'pdf') return
+    if (!pdfConvert.pageCount) return
+    void refreshPdfCompose()
+  },
+)
+
+let watermarkTimer: ReturnType<typeof setTimeout> | null = null
+watch(
+  () =>
+    [
+      workspace.mode,
+      pdfConvert.watermarkStyle,
+      pdfConvert.watermarkText,
+      pdfConvert.watermarkColor,
+      pdfConvert.watermarkOpacity,
+      pdfConvert.watermarkAngle,
+      pdfConvert.watermarkSize,
+      pdfConvert.watermarkPattern,
+    ] as const,
+  () => {
+    if (watermarkTimer) clearTimeout(watermarkTimer)
+    watermarkTimer = setTimeout(() => {
+      watermarkTimer = null
+      if (workspace.mode !== 'pdf') return
+      void api.setPdfWatermarkOverlay(pdfConvert.watermarkRecipe())
+    }, 80)
+  },
+)
+
+watch(
+  () => pdfConvert.outputPageCount,
+  (count) => {
+    if (workspace.mode !== 'pdf') return
+    if (!count) {
+      pdfConvert.setOutputPageIndex(0)
+      return
+    }
+    if (pdfConvert.outputPageIndex > count - 1) {
+      pdfConvert.setOutputPageIndex(count - 1)
+    }
+  },
+)
 
 onMounted(async () => {
   syncThemeScope()
@@ -379,6 +687,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  if (watermarkTimer) clearTimeout(watermarkTimer)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('paste', onPaste)
   if (props.embedded) themeStore.setDomScope(null)
@@ -402,15 +711,22 @@ watch(
     @drop="onDrop"
   >
     <PreviewChrome
-      v-if="!isEdit"
+      v-if="isPreview"
       :embedded="embedded"
+      :convert-busy="convertBusy || pdfConvert.busy"
       @edit="enterEdit"
       @print="printImage"
-      @convert="convert.open('convert')"
+      @convert-action="onConvertAction"
       @compress="convert.open('compress')"
       @copy="copyImage"
       @remove="removeImage"
       @open="onPick"
+    />
+    <PdfConvertChrome
+      v-else-if="isPdf"
+      :embedded="embedded"
+      @back="leavePdfMode"
+      @export="runPdfExport"
     />
     <EditChrome
       v-else
@@ -423,10 +739,11 @@ watch(
     />
 
     <div class="body">
+      <PdfSourceList v-if="isPdf" @empty="leavePdfMode" />
       <div class="main-column">
         <div ref="stageBox" class="stage-wrap">
           <CanvasStage />
-          <EmptyDropzone v-if="!workspace.hasImage" @open="onPick" />
+          <EmptyDropzone v-if="!workspace.hasImage && !isPdf" @open="onPick" />
         </div>
         <BottomStatusBar
           @zoom-in="zoomBy(1.1)"
@@ -436,7 +753,7 @@ watch(
           @zoom-to="zoomTo"
         />
       </div>
-      <RightMenu v-if="isEdit" />
+      <RightMenu v-if="showRightMenu" />
     </div>
 
     <t-dialog
@@ -465,6 +782,21 @@ watch(
       </div>
     </t-dialog>
     <ConvertDialog />
+    <t-dialog
+      v-model:visible="textVisible"
+      :header="t('convert.text.title')"
+      width="560px"
+      :footer="false"
+    >
+      <textarea class="text-out" readonly :value="extractedText" />
+      <p class="text-hint">{{ t('convert.text.hint') }}</p>
+      <div class="leave-actions">
+        <t-button theme="primary" @click="copyExtractedText">{{ t('convert.text.copy') }}</t-button>
+        <t-button variant="outline" @click="downloadExtractedText">
+          {{ t('convert.text.download') }}
+        </t-button>
+      </div>
+    </t-dialog>
     <input ref="fileInput" type="file" :accept="OPEN_ACCEPT" hidden @change="onFileChange" />
   </div>
 </template>
@@ -508,5 +840,24 @@ watch(
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+.text-out {
+  width: 100%;
+  min-height: 220px;
+  resize: vertical;
+  box-sizing: border-box;
+  border: 1px solid var(--tt-border);
+  border-radius: 8px;
+  background: var(--tt-workspace-bg);
+  color: var(--tt-text);
+  padding: 10px 12px;
+  font: inherit;
+  line-height: 1.55;
+}
+.text-hint {
+  margin: 8px 0 16px;
+  color: var(--tt-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 </style>

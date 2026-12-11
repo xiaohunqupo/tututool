@@ -5,6 +5,24 @@ import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { TDesignResolver } from '@tdesign-vue-next/auto-import-resolver'
 
+function stubNodeBuiltinsFromOpencv() {
+  const stub = '\0opencv-node-stub'
+  const builtins = new Set(['fs', 'path', 'crypto', 'node:fs', 'node:path', 'node:crypto'])
+  return {
+    name: 'stub-node-builtins-from-opencv',
+    enforce: 'pre' as const,
+    resolveId(id: string, importer?: string) {
+      if (!importer || !importer.includes('opencv-js')) return null
+      if (!builtins.has(id)) return null
+      return stub
+    },
+    load(id: string) {
+      if (id !== stub) return null
+      return 'export default {}'
+    },
+  }
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const base = env.VITE_BASE || '/'
@@ -13,6 +31,7 @@ export default defineConfig(({ mode }) => {
     base,
     plugins: [
       vue(),
+      stubNodeBuiltinsFromOpencv(),
       AutoImport({
         resolvers: [TDesignResolver({ library: 'vue-next' })],
         dts: 'src/auto-imports.d.ts',
@@ -26,6 +45,9 @@ export default defineConfig(({ mode }) => {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),
       },
+    },
+    optimizeDeps: {
+      exclude: ['@techstark/opencv-js'],
     },
     build: {
       outDir: 'dist',

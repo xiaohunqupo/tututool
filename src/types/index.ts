@@ -1,4 +1,4 @@
-export type WorkspaceMode = 'preview' | 'edit'
+export type WorkspaceMode = 'preview' | 'edit' | 'pdf'
 
 export type ThemePreference = 'light' | 'dark' | 'system'
 
@@ -11,6 +11,7 @@ export type EditorTool =
   | 'filter'
   | 'common'
   | 'matting'
+  | 'pdfLayout'
   | null
 
 /** Sub-layouts inside the unified annotate tool. */

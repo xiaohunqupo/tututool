@@ -71,10 +71,8 @@ test.describe('image open / save formats', () => {
     await loadFixtureViaInput(page)
     await expect(page.getByRole('button', { name: '编辑' })).toBeVisible({ timeout: 15_000 })
 
-    // Preview chrome: print / convert / compress / copy / remove are icon-only squares.
-    const iconButtons = page.locator('header.chrome .left button.t-button--shape-square')
-    await expect(iconButtons).toHaveCount(5)
-    await iconButtons.nth(1).click() // convert
+    await page.getByRole('button', { name: '转换' }).click()
+    await page.getByRole('menuitem', { name: '转换格式' }).click()
 
     // Scope to the convert dialog (a leave-edit dialog may also exist in DOM).
     const dialog = page.locator('.t-dialog').filter({ hasText: '格式转换' })

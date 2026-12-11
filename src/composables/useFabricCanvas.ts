@@ -35,6 +35,7 @@ import {
 } from '@/utils/floodFill'
 import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { createHistory, type HistoryApi } from '@/composables/useHistory'
 import type { AnnotateLayout, ExportFormat, StickerShape } from '@/types'
 import { getFilterPreset, type FilterOp } from '@/utils/filterPresets'
@@ -73,6 +74,8 @@ import {
   type CutoutPoint,
   type CutoutRegion,
 } from '@/utils/selectionCutout'
+import { renderPdfWatermarkDataUrl } from '@/utils/pdfWatermark'
+import type { PdfWatermarkRecipe } from '@/utils/pdfLayouts'
 
 export { SHAPE_CANVAS_BLEED }
 
@@ -246,9 +249,30 @@ export interface FabricCanvasApi {
    * switch to select, and select the new sticker.
    */
   pasteClipboardImageAsSticker: (blob: Blob) => Promise<boolean>
+  /** Build a white PDF paper and place sheet images (template or free stitch). */
+  composePdfSheet: (
+    paperW: number,
+    paperH: number,
+    items: PdfComposeItem[],
+  ) => Promise<void>
+  /** Preview overlay for PDF watermark recipe (non-destructive). */
+  setPdfWatermarkOverlay: (recipe: PdfWatermarkRecipe) => Promise<void>
   exportBlob: (mime: ExportFormat, quality?: number) => Promise<Blob>
   getMainImage: () => FabricImage | null
   dispose: () => void
+}
+
+export type PdfComposeItem = {
+  id: string
+  url: string
+  left: number
+  top: number
+  boxW: number
+  boxH: number
+  angle?: number
+  scaleX?: number
+  scaleY?: number
+  locked?: boolean
 }
 
 let cropSession: CropSession | null = null
@@ -348,6 +372,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   const canvasRef = shallowRef<Canvas | null>(null)
   const workspace = useWorkspaceStore()
   const editor = useEditorStore()
+  const pdfConvert = usePdfConvertStore()
+
+  function isInteractiveMode() {
+    return workspace.mode === 'edit' || workspace.mode === 'pdf'
+  }
   const locale = useLocaleStore()
   let afterHistoryRestore: (() => void) | null = null
   const history = createHistory(() => canvasRef.value, {
@@ -393,10 +422,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     ttMain?: boolean
     ttGhost?: boolean
     ttSticker?: boolean
+    /** PDF watermark preview overlay — not an annotation, never baked on flatten. */
+    ttWatermark?: boolean
     /** Which detail toolbar this annotation maps to (survives undo). */
     ttAnnotateKind?: AnnotateLayout
     /** Brush/fill color for image-backed strokes (survives select). */
     ttBrushColor?: string
+  }
+
+  function watermarkObjects() {
+    const canvas = canvasRef.value
+    if (!canvas) return [] as OverlayObject[]
+    return canvas.getObjects().filter((obj) => Boolean((obj as OverlayObject).ttWatermark)) as OverlayObject[]
   }
 
   function annotationObjects() {
@@ -404,7 +441,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas) return [] as FabricObject[]
     return canvas.getObjects().filter((obj) => {
       const o = obj as OverlayObject
-      return !o.ttMain && !o.ttGhost
+      return !o.ttMain && !o.ttGhost && !o.ttWatermark
     })
   }
 
@@ -607,6 +644,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       )
 
       canvas.discardActiveObject()
+      // Keep watermark out of the baked bitmap; restore after flatten.
+      const marks = watermarkObjects()
+      for (const mark of marks) mark.set({ visible: false })
       canvas.requestRenderAll()
 
       const crop = exportCropFromCanvasSize(
@@ -637,11 +677,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         scaleY: 1,
       })
 
-      canvas.getObjects().slice().forEach((obj) => canvas.remove(obj))
+      canvas.getObjects().slice().forEach((obj) => {
+        if ((obj as OverlayObject).ttWatermark) return
+        canvas.remove(obj)
+      })
       workspace.setShapeBleed(SHAPE_CANVAS_BLEED)
       syncDocumentSize(docW, docH)
       canvas.add(next)
       canvas.sendObjectToBack(next)
+      for (const mark of marks) {
+        mark.set({ visible: true })
+        canvas.bringObjectToFront(mark)
+      }
       workspace.updateMeta({ width: docW, height: docH })
       canvas.requestRenderAll()
       // Overlays are pixels now — in-app annotation clipboard is stale.
@@ -2484,6 +2531,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         guardAnnotationNearDocument(opt.target, opt.e)
         unlockEditViewportScrollForAnnotationDrag()
       }
+      if (workspace.mode === 'pdf' && isStickerObject(opt.target as FabricObject)) {
+        const sticker = opt.target as StickerObject
+        if (sticker.ttPdfSourceId) {
+          pdfConvert.setFreePose(sticker.ttPdfSourceId, {
+            left: sticker.left ?? 0,
+            top: sticker.top ?? 0,
+            scaleX: sticker.scaleX ?? 1,
+            scaleY: sticker.scaleY ?? 1,
+            angle: sticker.angle ?? 0,
+          })
+        }
+      }
       history.push()
       workspace.markDirty()
     })
@@ -3291,7 +3350,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       lockCanvasInteraction()
       return
     }
-    if (workspace.mode === 'edit' && !isCropping()) {
+    if (isInteractiveMode() && !isCropping()) {
       setInteractive(true)
     }
     if (isAnnotateToolActive() && isContinuousAnnotateCreate(layout)) {
@@ -4031,7 +4090,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
 
     canvas.discardActiveObject()
-    setInteractive(workspace.mode === 'edit')
+    setInteractive(isInteractiveMode())
     fitToView()
     scheduleFitToView()
     canvas.requestRenderAll()
@@ -4881,6 +4940,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     ttStickerFill?: string
     ttAnnotateKind?: AnnotateLayout
     ttBrushColor?: string
+    /** Source id when this sticker is a PDF compose sheet image. */
+    ttPdfSourceId?: string
   }
 
   function isStickerObject(obj: FabricObject | null | undefined): obj is StickerObject {
@@ -5310,13 +5371,125 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.markDirty()
   }
 
+  async function composePdfSheet(
+    paperW: number,
+    paperH: number,
+    items: PdfComposeItem[],
+  ) {
+    const canvas = canvasRef.value
+    if (!canvas) return
+
+    const paper = document.createElement('canvas')
+    paper.width = Math.max(1, Math.round(paperW))
+    paper.height = Math.max(1, Math.round(paperH))
+    const ctx = paper.getContext('2d')
+    if (!ctx) throw new Error('Canvas 不可用')
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, paper.width, paper.height)
+    const paperUrl = paper.toDataURL('image/png')
+    await loadFromUrl(paperUrl)
+    // Export crop follows meta; keep it aligned with the paper raster.
+    workspace.updateMeta({ width: paper.width, height: paper.height })
+
+    const live = canvasRef.value
+    if (!live) return
+
+    for (const item of items) {
+      const img = (await FabricImage.fromURL(item.url, {
+        crossOrigin: 'anonymous',
+      })) as StickerObject
+      const natW = Math.max(1, img.width || 1)
+      const natH = Math.max(1, img.height || 1)
+      let scaleX = item.scaleX
+      let scaleY = item.scaleY
+      if (scaleX == null || scaleY == null) {
+        const fit = Math.min(item.boxW / natW, item.boxH / natH)
+        scaleX = fit
+        scaleY = fit
+      }
+      img.set({
+        left: item.left,
+        top: item.top,
+        originX: 'center',
+        originY: 'center',
+        scaleX,
+        scaleY,
+        angle: item.angle ?? 0,
+        selectable: !item.locked,
+        evented: !item.locked,
+        hasControls: !item.locked,
+        lockMovementX: Boolean(item.locked),
+        lockMovementY: Boolean(item.locked),
+        lockRotation: Boolean(item.locked),
+        lockScalingX: Boolean(item.locked),
+        lockScalingY: Boolean(item.locked),
+      })
+      img.ttSticker = true
+      img.ttPdfSourceId = item.id
+      applyStickerAppearance(img)
+      live.add(img)
+    }
+
+    live.discardActiveObject()
+    live.requestRenderAll()
+    history.reset(history.snapshot(live))
+    setInteractive(isInteractiveMode())
+    fitToView()
+    await setPdfWatermarkOverlay(pdfConvert.watermarkRecipe())
+  }
+
+  async function setPdfWatermarkOverlay(recipe: PdfWatermarkRecipe) {
+    const canvas = canvasRef.value
+    if (!canvas) return
+
+    for (const mark of watermarkObjects()) canvas.remove(mark)
+
+    if (workspace.mode !== 'pdf') {
+      canvas.requestRenderAll()
+      return
+    }
+
+    const width = Math.max(
+      1,
+      Math.round(workspace.meta?.width || workspace.canvasWidth || canvas.getWidth()),
+    )
+    const height = Math.max(
+      1,
+      Math.round(workspace.meta?.height || workspace.canvasHeight || canvas.getHeight()),
+    )
+    const dataUrl = renderPdfWatermarkDataUrl(width, height, recipe)
+    if (!dataUrl) {
+      canvas.requestRenderAll()
+      return
+    }
+
+    const img = await FabricImage.fromURL(dataUrl)
+    const overlay = img as OverlayObject
+    overlay.ttWatermark = true
+    overlay.set({
+      left: 0,
+      top: 0,
+      originX: 'left',
+      originY: 'top',
+      selectable: false,
+      evented: false,
+      hasControls: false,
+      hasBorders: false,
+      hoverCursor: 'default',
+      moveCursor: 'default',
+    })
+    canvas.add(overlay)
+    canvas.bringObjectToFront(overlay)
+    canvas.requestRenderAll()
+  }
+
   /**
    * System clipboard / screenshot → sticker on the document.
    * Opens 添加, lands on 选择, and selects the pasted sticker.
    */
   async function pasteClipboardImageAsSticker(blob: Blob) {
     const canvas = canvasRef.value
-    if (!canvas || !blob || workspace.mode !== 'edit') return false
+    if (!canvas || !blob || !isInteractiveMode()) return false
     if (isEditingAnnotationText()) return false
 
     // Finish crop before overlays land (§0 / A).
@@ -5871,7 +6044,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function isAnnotationObject(obj: FabricObject) {
-    return !(obj as FabricObject & { ttMain?: boolean }).ttMain
+    const tag = obj as OverlayObject
+    return !tag.ttMain && !tag.ttWatermark
   }
 
   function isEditingAnnotationText() {
@@ -6727,6 +6901,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     copyActiveAnnotations,
     pasteAnnotations,
     pasteClipboardImageAsSticker,
+    composePdfSheet,
+    setPdfWatermarkOverlay,
     exportBlob,
     getMainImage,
     dispose,

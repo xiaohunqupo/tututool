@@ -59,6 +59,13 @@ export default defineConfig({
         /^tdesign-vue-next\//,
         /^tdesign-icons-vue-next\//,
         /^@lucide\/vue\//,
+        'pdf-lib',
+        'docx',
+        'pptxgenjs',
+        'tesseract.js',
+        'write-excel-file',
+        'write-excel-file/browser',
+        '@techstark/opencv-js',
       ],
       output: {
         assetFileNames: 'tututool.[ext]',

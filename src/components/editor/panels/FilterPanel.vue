@@ -7,6 +7,7 @@ import { fabricApiKey } from '@/composables/canvasContext'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
+import PdfEditScopeSeg from '@/components/convert/PdfEditScopeSeg.vue'
 import { captureMainImageThumb } from '@/utils/mainImageThumb'
 import {
   FILTER_CATEGORIES,
@@ -22,6 +23,7 @@ const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
+const isPdf = computed(() => workspace.mode === 'pdf')
 
 const INTENSITY_MIN = 0
 const INTENSITY_MAX = 100
@@ -233,8 +235,11 @@ watch(showDetails, (visible, wasVisible) => {
   <div class="tt-submenu filter-panel">
     <section class="tt-submenu-section filter-section">
       <div class="section-title">
-        <SvgIcon name="filter" :size="18" />
-        {{ t('tool.filter') }}
+        <span class="section-title-main">
+          <SvgIcon name="filter" :size="18" />
+          {{ t('tool.filter') }}
+        </span>
+        <PdfEditScopeSeg v-if="isPdf" />
       </div>
 
       <div ref="filterScrollEl" class="filter-scroll">
@@ -369,9 +374,16 @@ watch(showDetails, (visible, wasVisible) => {
 .section-title {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--td-comp-margin-s);
   font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
+}
+.section-title-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  min-width: 0;
 }
 .filter-group {
   display: flex;

@@ -2,6 +2,7 @@
 import { computed, inject, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { useEditorStore } from '@/stores/editor'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
 import { fabricApiKey } from '@/composables/canvasContext'
 import { decodeToDisplayBlob, OPEN_ACCEPT } from '@/composables/useImageIO'
@@ -12,6 +13,7 @@ import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
 import ColorField from '@/components/editor/ColorField.vue'
+import PdfEditScopeSeg from '@/components/convert/PdfEditScopeSeg.vue'
 import { normalizeColor } from '@/utils/colorFormat'
 import { brushDetailControls } from '@/utils/brushLayouts'
 
@@ -38,8 +40,10 @@ const CORNER_RADIUS_MARK_STEP = WIDTH_MARK_STEP
 const CORNER_RADIUS_SNAP = WIDTH_SNAP
 
 const editor = useEditorStore()
+const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
+const isPdf = computed(() => workspace.mode === 'pdf')
 
 type LayoutItem = {
   key: AnnotateLayout
@@ -519,8 +523,11 @@ function setTextStrokeWidth(value: number) {
 
     <section v-else class="tt-submenu-section annotate-section">
       <div class="section-title">
-        <SvgIcon name="annotate" :size="18" />
-        {{ t('tool.annotate') }}
+        <span class="section-title-main">
+          <SvgIcon name="annotate" :size="18" />
+          {{ t('tool.annotate') }}
+        </span>
+        <PdfEditScopeSeg v-if="isPdf" />
       </div>
 
       <!-- Tool rail: one scroll region so a long sticker strip never pushes 细节 away. -->
@@ -1226,9 +1233,16 @@ function setTextStrokeWidth(value: number) {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--td-comp-margin-s);
   font: var(--td-font-title-medium);
   color: var(--td-text-color-primary);
+}
+.section-title-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  min-width: 0;
 }
 .annotate-tools {
   flex: 1 1 auto;

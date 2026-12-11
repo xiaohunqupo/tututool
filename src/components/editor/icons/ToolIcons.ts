@@ -132,6 +132,7 @@ export const toolIcons = {
   commonMoire: { component: ImageEditIcon, source: 'tdesign' },
   commonDenoise: { component: FilterClearIcon, source: 'tdesign' },
   matting: { component: ClearIcon, source: 'tdesign' },
+  pdfLayout: { component: ComponentGridIcon, source: 'tdesign' },
   mattingRemoveBg: { component: AiCutIcon, source: 'tdesign' },
   mattingWatermark: { component: ClearFormattingIcon, source: 'tdesign' },
   mattingDigitalWatermark: { component: FingerprintIcon, source: 'tdesign' },

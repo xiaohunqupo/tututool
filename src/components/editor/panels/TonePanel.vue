@@ -1,17 +1,21 @@
 <script setup lang="ts">
-import { inject, reactive, ref } from 'vue'
+import { computed, inject, reactive, ref } from 'vue'
 import { useEditorStore } from '@/stores/editor'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
 import { fabricApiKey } from '@/composables/canvasContext'
 import type { MessageKey } from '@/i18n/messages'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
+import PdfEditScopeSeg from '@/components/convert/PdfEditScopeSeg.vue'
 import { buildMarks, snapEnabled, snapToMarks, watchSnapModifier } from '@/utils/snapModifier'
 
 const editor = useEditorStore()
+const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
+const isPdf = computed(() => workspace.mode === 'pdf')
 
 type ToneKey =
   | 'brightness'
@@ -336,17 +340,20 @@ function clearAll() {
           <SvgIcon name="tone" :size="18" />
           {{ t('filter.tone') }}
         </span>
-        <TtTooltip :content="t('filter.reset')">
-          <t-button
-            size="small"
-            variant="text"
-            :aria-label="t('filter.reset')"
-            @click="clearAll"
-          >
-            <template #icon><SvgIcon name="reset" :size="16" /></template>
-            {{ t('filter.reset') }}
-          </t-button>
-        </TtTooltip>
+        <div class="section-title-actions">
+          <PdfEditScopeSeg v-if="isPdf" />
+          <TtTooltip :content="t('filter.reset')">
+            <t-button
+              size="small"
+              variant="text"
+              :aria-label="t('filter.reset')"
+              @click="clearAll"
+            >
+              <template #icon><SvgIcon name="reset" :size="16" /></template>
+              {{ t('filter.reset') }}
+            </t-button>
+          </TtTooltip>
+        </div>
       </div>
 
       <div v-for="group in toneGroups" :key="group.labelKey" class="tone-group">
@@ -428,6 +435,16 @@ function clearAll() {
   align-items: center;
   gap: var(--td-comp-margin-s);
   min-width: 0;
+}
+.section-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+}
+.section-title-actions :deep(.pdf-scope-seg) {
+  margin-left: 0;
 }
 .tone-section {
   gap: var(--td-comp-margin-l);

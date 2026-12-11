@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useEditorStore } from '@/stores/editor'
+import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
 import type { EditorTool } from '@/types'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
@@ -13,29 +14,41 @@ import TonePanel from '@/components/editor/panels/TonePanel.vue'
 import FilterPanel from '@/components/editor/panels/FilterPanel.vue'
 import CommonPanel from '@/components/editor/panels/CommonPanel.vue'
 import MattingPanel from '@/components/editor/panels/MattingPanel.vue'
+import PdfLayoutPanel from '@/components/editor/panels/PdfLayoutPanel.vue'
 
 const editor = useEditorStore()
+const workspace = useWorkspaceStore()
 const { t } = useI18n()
 
-const toolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: ToolSvgName }[] = [
-  { key: 'common', labelKey: 'tool.common', icon: 'common' },
-  { key: 'adjust', labelKey: 'tool.adjust', icon: 'adjust' },
+const editToolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: ToolSvgName }[] =
+  [
+    { key: 'common', labelKey: 'tool.common', icon: 'common' },
+    { key: 'adjust', labelKey: 'tool.adjust', icon: 'adjust' },
+    { key: 'annotate', labelKey: 'tool.annotate', icon: 'annotate' },
+    { key: 'filter', labelKey: 'tool.filter', icon: 'filter' },
+    { key: 'tone', labelKey: 'tool.tone', icon: 'tone' },
+    { key: 'matting', labelKey: 'tool.matting', icon: 'matting' },
+  ]
+
+const pdfToolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: ToolSvgName }[] = [
+  { key: 'pdfLayout', labelKey: 'tool.pdfLayout', icon: 'pdfLayout' },
   { key: 'annotate', labelKey: 'tool.annotate', icon: 'annotate' },
   { key: 'filter', labelKey: 'tool.filter', icon: 'filter' },
   { key: 'tone', labelKey: 'tool.tone', icon: 'tone' },
-  { key: 'matting', labelKey: 'tool.matting', icon: 'matting' },
 ]
 
-const tools = computed(() =>
-  toolDefs.map((item) => ({ ...item, label: t(item.labelKey) })),
-)
+const tools = computed(() => {
+  const defs = workspace.mode === 'pdf' ? pdfToolDefs : editToolDefs
+  return defs.map((item) => ({ ...item, label: t(item.labelKey) }))
+})
 </script>
 
 <template>
   <aside class="right">
     <div v-if="editor.activeTool" class="panel">
       <div class="panel-body" @contextmenu.prevent>
-        <AdjustPanel v-if="editor.activeTool === 'adjust'" />
+        <PdfLayoutPanel v-if="editor.activeTool === 'pdfLayout'" />
+        <AdjustPanel v-else-if="editor.activeTool === 'adjust'" />
         <AnnotatePanel v-else-if="editor.activeTool === 'annotate'" />
         <TonePanel v-else-if="editor.activeTool === 'tone'" />
         <FilterPanel v-else-if="editor.activeTool === 'filter'" />
