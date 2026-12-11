@@ -196,7 +196,7 @@ async function refreshPdfCompose() {
   const sheet = buildPdfComposeSheet(pdfConvert.pages, {
     paper: pdfConvert.paper,
     orientation: pdfConvert.orientation,
-    margin: pdfConvert.margin,
+    marginPt: pdfConvert.effectiveMarginPt(),
     stitchMode: pdfConvert.stitchMode,
     layoutId: pdfConvert.layoutId,
     exportMode: pdfConvert.exportMode,
@@ -628,6 +628,7 @@ watch(
       pdfConvert.paper,
       pdfConvert.orientation,
       pdfConvert.margin,
+      pdfConvert.marginPt,
       pdfConvert.stitchMode,
       pdfConvert.layoutId,
       pdfConvert.exportMode,
@@ -651,6 +652,7 @@ watch(
       pdfConvert.watermarkOpacity,
       pdfConvert.watermarkAngle,
       pdfConvert.watermarkSize,
+      pdfConvert.watermarkSpacing,
       pdfConvert.watermarkPattern,
     ] as const,
   () => {

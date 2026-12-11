@@ -52,10 +52,10 @@ defineProps<{
       </text>
     </svg>
 
-    <!-- serrated seal -->
+    <!-- serrated seal — geometrically centered on 16,16 -->
     <svg v-else-if="styleId === 'seal'" viewBox="0 0 32 32" aria-hidden="true">
       <path
-        d="M16 3.2 L17.1 5.2 L19.3 4.5 L19.5 6.8 L21.8 6.8 L21.2 9 L23.3 9.8 L22 11.7 L23.8 13.1 L21.9 14.3 L23.1 16.3 L20.9 16.7 L21.5 18.9 L19.2 18.6 L19.1 20.9 L16.9 19.9 L16 22 L15.1 19.9 L12.9 20.9 L12.8 18.6 L10.5 18.9 L11.1 16.7 L8.9 16.3 L10.1 14.3 L8.2 13.1 L10 11.7 L8.7 9.8 L10.8 9 L10.2 6.8 L12.5 6.8 L12.7 4.5 L14.9 5.2 Z"
+        d="M16 4 L17.99 6 L20.59 4.91 L21.67 7.52 L24.49 7.51 L24.48 10.33 L27.09 11.41 L26 14.01 L28 16 L26 17.99 L27.09 20.59 L24.48 21.67 L24.49 24.49 L21.67 24.48 L20.59 27.09 L17.99 26 L16 28 L14.01 26 L11.41 27.09 L10.33 24.48 L7.51 24.49 L7.52 21.67 L4.91 20.59 L6 17.99 L4 16 L6 14.01 L4.91 11.41 L7.52 10.33 L7.51 7.51 L10.33 7.52 L11.41 4.91 L14.01 6 Z"
         fill="none"
         stroke="currentColor"
         stroke-width="1.1"
@@ -64,7 +64,16 @@ defineProps<{
       <circle cx="16" cy="16" r="7.2" fill="none" stroke="currentColor" stroke-width="1" />
       <circle cx="16" cy="16" r="5.6" fill="none" stroke="currentColor" stroke-width="0.9" />
       <path d="M10.4 13.2 H21.6 M10.4 18.8 H21.6" fill="none" stroke="currentColor" stroke-width="0.9" />
-      <text x="16" y="17.2" text-anchor="middle" font-size="5.5" fill="currentColor">资料</text>
+      <text
+        x="16"
+        y="16"
+        text-anchor="middle"
+        dominant-baseline="central"
+        font-size="5.5"
+        fill="currentColor"
+      >
+        资料
+      </text>
     </svg>
 
     <!-- arc + banner -->
@@ -100,21 +109,33 @@ defineProps<{
         stroke-width="1.1"
         stroke-linejoin="round"
       />
-      <text x="16" y="17.1" text-anchor="middle" font-size="5" fill="currentColor">复制</text>
+      <text
+        x="16"
+        y="16"
+        text-anchor="middle"
+        dominant-baseline="central"
+        font-size="5"
+        fill="currentColor"
+      >
+        复制
+      </text>
     </svg>
 
-    <!-- bracket + dashed box -->
+    <!-- solid outer frame + dashed inner box -->
     <svg v-else viewBox="0 0 32 32" aria-hidden="true">
-      <path
-        d="M6 24 V9 H26 V24"
+      <rect
+        x="6"
+        y="8"
+        width="20"
+        height="16"
         fill="none"
         stroke="currentColor"
         stroke-width="1.5"
-        stroke-linecap="square"
+        stroke-linejoin="miter"
       />
       <rect
         x="8.5"
-        y="11.5"
+        y="10.5"
         width="15"
         height="11"
         fill="none"
@@ -122,7 +143,16 @@ defineProps<{
         stroke-width="1.1"
         stroke-dasharray="1.6 1.4"
       />
-      <text x="16" y="19.2" text-anchor="middle" font-size="5.5" fill="currentColor">复制</text>
+      <text
+        x="16"
+        y="16"
+        text-anchor="middle"
+        dominant-baseline="central"
+        font-size="5.5"
+        fill="currentColor"
+      >
+        复制
+      </text>
     </svg>
   </span>
 </template>
@@ -131,13 +161,14 @@ defineProps<{
 .icon {
   width: 40px;
   height: 40px;
-  display: grid;
+  display: inline-grid;
   place-items: center;
   border-radius: 6px;
   border: 1px solid var(--tt-border);
   background: var(--tt-workspace-bg);
   color: color-mix(in srgb, var(--tt-text) 70%, transparent);
   box-sizing: border-box;
+  line-height: 0;
 }
 .icon.active {
   border-color: var(--tt-brand);
@@ -148,5 +179,6 @@ defineProps<{
   width: 28px;
   height: 28px;
   display: block;
+  overflow: visible;
 }
 </style>

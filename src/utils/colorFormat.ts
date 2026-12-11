@@ -66,3 +66,28 @@ export function normalizeColor(value: string): string {
 
   return raw.toLowerCase()
 }
+
+/** Opaque `#rrggbb` + 0–100 opacity → `#rrggbb` / `#rrggbbaa`. */
+export function colorWithOpacity(color: string, opacityPct: number): string {
+  const n = normalizeColor(color) || '#000000'
+  const rgb = n.length >= 7 ? n.slice(0, 7) : '#000000'
+  const a = Math.max(0, Math.min(100, opacityPct)) / 100
+  return fromRgb(
+    parseInt(rgb.slice(1, 3), 16),
+    parseInt(rgb.slice(3, 5), 16),
+    parseInt(rgb.slice(5, 7), 16),
+    a,
+  )
+}
+
+/** Split `#rrggbb[aa]` (or css) into opaque hex + 0–100 opacity. */
+export function splitColorOpacity(value: string): { color: string; opacity: number } {
+  const n = normalizeColor(value) || '#000000'
+  if (n.length === 9) {
+    return {
+      color: n.slice(0, 7),
+      opacity: Math.round((parseInt(n.slice(7, 9), 16) / 255) * 100),
+    }
+  }
+  return { color: n.slice(0, 7), opacity: 100 }
+}

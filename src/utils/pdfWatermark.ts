@@ -1,14 +1,20 @@
-import type { PdfWatermarkRecipe, PdfWatermarkSize } from '@/utils/pdfLayouts'
+import type { PdfWatermarkRecipe } from '@/utils/pdfLayouts'
 
-const SIZE_SCALE: Record<PdfWatermarkSize, number> = {
-  s: 0.028,
-  m: 0.042,
-  l: 0.058,
-}
+/** Map size 1–100 → fraction of the short paper edge (≈ old S…L range). */
+const SIZE_SCALE_MIN = 0.02
+const SIZE_SCALE_MAX = 0.07
 
 function fontPx(recipe: PdfWatermarkRecipe, width: number, height: number) {
   const edge = Math.min(width, height)
-  return Math.max(12, Math.round(edge * SIZE_SCALE[recipe.size]))
+  const t = Math.max(1, Math.min(100, recipe.size)) / 100
+  const scale = SIZE_SCALE_MIN + t * (SIZE_SCALE_MAX - SIZE_SCALE_MIN)
+  return Math.max(12, Math.round(edge * scale))
+}
+
+/** Map spacing 0–100 → gap multiplier on font size between tiled marks. */
+function tileGapFactor(spacing: number) {
+  const t = Math.max(0, Math.min(100, spacing)) / 100
+  return 0.15 + t * 2.5
 }
 
 function parseColor(color: string, alpha: number) {
@@ -197,7 +203,7 @@ function drawBadgeMark(
   drawMultilineText(ctx, text, fontSize, fill, '700')
 }
 
-/** Reference 3: solid U-bracket + dashed inner rectangle. */
+/** Reference 3: solid outer frame + dashed inner rectangle (equal padding). */
 function drawStampMark(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -220,19 +226,10 @@ function drawStampMark(
   ctx.lineWidth = lw
   ctx.lineCap = 'square'
   ctx.lineJoin = 'miter'
+  ctx.setLineDash([])
 
-  // Outer bracket open at bottom (inverted U)
-  const left = -outerW / 2
-  const right = outerW / 2
-  const top = -outerH / 2
-  const bottom = outerH / 2
-  const open = gap * 1.1
-  ctx.beginPath()
-  ctx.moveTo(left, bottom - open)
-  ctx.lineTo(left, top)
-  ctx.lineTo(right, top)
-  ctx.lineTo(right, bottom - open)
-  ctx.stroke()
+  // Outer solid rectangle — same inset on all sides around the dashed inner frame
+  ctx.strokeRect(-outerW / 2, -outerH / 2, outerW, outerH)
 
   // Inner dashed rectangle
   ctx.setLineDash([Math.max(2, fontSize * 0.14), Math.max(2, fontSize * 0.12)])
@@ -309,8 +306,9 @@ export function paintPdfWatermark(
   }
 
   const span = estimateMarkSpan(ctx, recipe, text, fontSize)
-  const stepX = span.w + fontSize * 1.2
-  const stepY = span.h + fontSize * 1.0
+  const gap = fontSize * tileGapFactor(recipe.spacing)
+  const stepX = span.w + gap
+  const stepY = span.h + gap * 0.85
   const diag = Math.hypot(width, height)
   const cols = Math.ceil(diag / stepX) + 2
   const rows = Math.ceil(diag / stepY) + 2

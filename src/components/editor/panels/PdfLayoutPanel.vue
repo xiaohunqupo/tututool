@@ -1,37 +1,62 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RefreshIcon } from 'tdesign-icons-vue-next'
 import ColorField from '@/components/editor/ColorField.vue'
+import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
+import SvgIcon from '@/components/editor/SvgIcon.vue'
+import TtTooltip from '@/components/TtTooltip.vue'
 import PdfLayoutIcon from '@/components/convert/PdfLayoutIcon.vue'
 import PdfWatermarkStyleIcon from '@/components/convert/PdfWatermarkStyleIcon.vue'
 import { useI18n } from '@/composables/useI18n'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
 import {
+  marginMmToPt,
+  marginPtToMm,
   PDF_LAYOUTS,
+  PDF_PAPER_OPTIONS,
   PDF_WATERMARK_STYLES,
   type PdfLayoutId,
+  type PdfMarginPreset,
   type PdfWatermarkStyle,
 } from '@/utils/pdfLayouts'
+import { colorWithOpacity, splitColorOpacity } from '@/utils/colorFormat'
 import type { MessageKey } from '@/i18n/messages'
 
 const pdf = usePdfConvertStore()
 const { t } = useI18n()
 
-const paperOptions = computed(() => [
-  { label: 'A4', value: 'A4' },
-  { label: 'A3', value: 'A3' },
-  { label: 'A5', value: 'A5' },
-  { label: 'Letter', value: 'Letter' },
-])
+const paperOptions = PDF_PAPER_OPTIONS
 
 const marginOptions = computed(() => [
   { label: t('convert.pdf.margin.none'), value: 'none' },
   { label: t('convert.pdf.margin.narrow'), value: 'narrow' },
   { label: t('convert.pdf.margin.normal'), value: 'normal' },
   { label: t('convert.pdf.margin.wide'), value: 'wide' },
+  { label: t('convert.pdf.margin.custom'), value: 'custom' },
 ])
 
+const WATERMARK_TEXT_MAX = 200
+
 const watermarkEnabled = computed(() => pdf.watermarkStyle !== 'none')
+const watermarkTextCount = computed(() => pdf.watermarkText.length)
+
+/** Margin input in mm; writing switches to custom when value leaves presets. */
+const marginMm = computed({
+  get: () => marginPtToMm(pdf.effectiveMarginPt()),
+  set: (value: number) => {
+    if (!Number.isFinite(value)) return
+    pdf.setMarginPt(marginMmToPt(value))
+  },
+})
+
+/** Single swatch: RGB from store color + alpha from opacity %. */
+const watermarkColorAlpha = computed({
+  get: () => colorWithOpacity(pdf.watermarkColor, pdf.watermarkOpacity),
+  set: (value: string) => {
+    const next = splitColorOpacity(value)
+    pdf.watermarkColor = next.color
+    pdf.watermarkOpacity = Math.max(5, Math.min(100, next.opacity))
+  },
+})
 
 const styleTitleKey: Record<PdfWatermarkStyle, MessageKey> = {
   none: 'convert.pdf.watermark.none',
@@ -41,6 +66,17 @@ const styleTitleKey: Record<PdfWatermarkStyle, MessageKey> = {
   stamp: 'convert.pdf.watermark.style.stamp',
 }
 
+const layoutTitleKey: Record<PdfLayoutId, MessageKey> = {
+  '1x1': 'convert.pdf.layout.1x1',
+  '1x2': 'convert.pdf.layout.1x2',
+  '2x1': 'convert.pdf.layout.2x1',
+  '2x2': 'convert.pdf.layout.2x2',
+  '1x3': 'convert.pdf.layout.1x3',
+  '3x1': 'convert.pdf.layout.3x1',
+  '2x3': 'convert.pdf.layout.2x3',
+  '3x2': 'convert.pdf.layout.3x2',
+}
+
 function pickLayout(id: PdfLayoutId) {
   pdf.layoutId = id
 }
@@ -48,212 +84,330 @@ function pickLayout(id: PdfLayoutId) {
 function pickWatermarkStyle(style: PdfWatermarkStyle) {
   pdf.setWatermarkStyle(style)
 }
+
+function onMarginPreset(value: PdfMarginPreset) {
+  pdf.setMarginPreset(value)
+}
+
+function onMarginMm(value: unknown) {
+  if (value === null || value === undefined || value === '') {
+    pdf.setMarginPt(0)
+    return
+  }
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return
+  marginMm.value = n
+}
 </script>
 
 <template>
-  <div class="pdf-layout">
-    <div class="head">
-      <span class="title">{{ t('convert.pdf.panelTitle') }}</span>
-      <t-button variant="text" size="small" @click="pdf.resetSettings()">
-        <template #icon><refresh-icon /></template>
-        {{ t('convert.pdf.reset') }}
-      </t-button>
-    </div>
+  <div class="tt-submenu pdf-layout">
+    <section class="tt-submenu-section pdf-section">
+      <div class="section-title">
+        <span class="section-title-main">
+          <SvgIcon name="pdfLayout" :size="18" />
+          {{ t('tool.pdfLayout') }}
+        </span>
+        <div class="section-title-actions">
+          <TtTooltip :content="t('convert.pdf.reset')">
+            <t-button
+              size="small"
+              variant="text"
+              :aria-label="t('convert.pdf.reset')"
+              @click="pdf.resetSettings()"
+            >
+              <template #icon><SvgIcon name="reset" :size="16" /></template>
+              {{ t('convert.pdf.reset') }}
+            </t-button>
+          </TtTooltip>
+        </div>
+      </div>
 
-    <div class="body">
-      <section class="section">
-        <div class="section-title">{{ t('convert.pdf.advanced') }}</div>
-        <t-radio-group v-model="pdf.stitchMode" variant="default-filled" class="mode-tabs">
+      <div class="pdf-group">
+        <div class="pdf-group-label">{{ t('convert.pdf.advanced') }}</div>
+        <t-radio-group v-model="pdf.stitchMode" variant="primary-filled" class="mode-tabs">
           <t-radio-button value="template">{{ t('convert.pdf.stitch.template') }}</t-radio-button>
           <t-radio-button value="free">{{ t('convert.pdf.stitch.free') }}</t-radio-button>
         </t-radio-group>
 
         <div v-if="pdf.stitchMode === 'template'" class="layouts">
-          <button
+          <TtTooltip
             v-for="layout in PDF_LAYOUTS"
             :key="layout.id"
-            type="button"
-            class="layout-btn"
-            :class="{ active: pdf.layoutId === layout.id }"
-            :title="layout.id"
-            @click="pickLayout(layout.id)"
+            stretch
+            :content="t(layoutTitleKey[layout.id])"
           >
-            <PdfLayoutIcon :layout="layout.id" :active="pdf.layoutId === layout.id" />
-          </button>
+            <button
+              type="button"
+              class="layout-btn"
+              :class="{ active: pdf.layoutId === layout.id }"
+              @click="pickLayout(layout.id)"
+            >
+              <PdfLayoutIcon :layout="layout.id" :active="pdf.layoutId === layout.id" />
+            </button>
+          </TtTooltip>
         </div>
         <p v-else class="hint">{{ t('convert.pdf.stitch.freeHint') }}</p>
-      </section>
+      </div>
 
-      <section class="section">
-        <div class="section-title">{{ t('convert.pdf.output') }}</div>
+      <div class="pdf-group">
+        <div class="pdf-group-label">{{ t('convert.pdf.output') }}</div>
 
-        <label class="field">
+        <label class="field field-inline">
           <span>{{ t('convert.pdf.paper') }}</span>
           <t-select v-model="pdf.paper" :options="paperOptions" />
         </label>
 
-        <div class="field">
+        <div class="field field-inline">
           <span>{{ t('convert.pdf.orientation') }}</span>
-          <t-radio-group v-model="pdf.orientation" variant="default-filled">
+          <t-radio-group v-model="pdf.orientation" variant="primary-filled" class="seg">
             <t-radio-button value="portrait">{{ t('convert.pdf.portrait') }}</t-radio-button>
             <t-radio-button value="landscape">{{ t('convert.pdf.landscape') }}</t-radio-button>
           </t-radio-group>
         </div>
 
-        <label class="field">
+        <div class="field field-inline">
           <span>{{ t('convert.pdf.margin') }}</span>
-          <t-select v-model="pdf.margin" :options="marginOptions" />
-        </label>
-      </section>
+          <div class="margin-controls">
+            <t-select
+              class="margin-preset"
+              :model-value="pdf.margin"
+              :options="marginOptions"
+              @change="(v: PdfMarginPreset) => onMarginPreset(v)"
+            />
+            <t-input-number
+              class="margin-input"
+              theme="normal"
+              align="center"
+              suffix="mm"
+              :model-value="marginMm"
+              :min="0"
+              :max="100"
+              :step="0.5"
+              :decimal-places="1"
+              @change="onMarginMm"
+            />
+          </div>
+        </div>
 
-      <section class="section">
-        <div class="field">
+        <div class="field field-inline">
           <span>{{ t('convert.pdf.exportMode') }}</span>
-          <t-radio-group v-model="pdf.exportMode" class="stack-radio">
-            <t-radio value="merge">{{ t('convert.pdf.export.merge') }}</t-radio>
-            <t-radio value="perPage">{{ t('convert.pdf.export.perPage') }}</t-radio>
+          <t-radio-group v-model="pdf.exportMode" variant="primary-filled" class="seg">
+            <t-radio-button value="merge">{{ t('convert.pdf.export.merge') }}</t-radio-button>
+            <t-radio-button value="perPage">{{ t('convert.pdf.export.perPage') }}</t-radio-button>
           </t-radio-group>
         </div>
 
-        <div class="field">
+        <div class="field field-inline">
           <span>{{ t('convert.pdf.exportKind') }}</span>
-          <t-radio-group v-model="pdf.exportKind" class="stack-radio">
-            <t-radio value="searchable">{{ t('convert.pdf.export.searchable') }}</t-radio>
-            <t-radio value="image">{{ t('convert.pdf.export.image') }}</t-radio>
+          <t-radio-group v-model="pdf.exportKind" variant="primary-filled" class="seg">
+            <t-radio-button value="searchable">{{ t('convert.pdf.export.searchable') }}</t-radio-button>
+            <t-radio-button value="image">{{ t('convert.pdf.export.image') }}</t-radio-button>
           </t-radio-group>
         </div>
-      </section>
+      </div>
 
-      <section class="section">
-        <div class="section-title">{{ t('convert.pdf.watermark') }}</div>
+      <div class="pdf-group">
+        <div class="pdf-group-label">{{ t('convert.pdf.watermark') }}</div>
 
         <div class="wm-styles">
-          <button
+          <TtTooltip
             v-for="style in PDF_WATERMARK_STYLES"
             :key="style"
-            type="button"
-            class="layout-btn"
-            :title="t(styleTitleKey[style])"
-            @click="pickWatermarkStyle(style)"
+            stretch
+            :content="t(styleTitleKey[style])"
           >
-            <PdfWatermarkStyleIcon :style-id="style" :active="pdf.watermarkStyle === style" />
-          </button>
+            <button
+              type="button"
+              class="layout-btn"
+              :class="{ active: pdf.watermarkStyle === style }"
+              @click="pickWatermarkStyle(style)"
+            >
+              <PdfWatermarkStyleIcon :style-id="style" :active="pdf.watermarkStyle === style" />
+            </button>
+          </TtTooltip>
         </div>
 
         <template v-if="watermarkEnabled">
           <label class="wm-row wm-row-text">
-            <span>{{ t('convert.pdf.watermark.text') }}</span>
+            <span class="wm-text-side">
+              <span class="wm-text-title">{{ t('convert.pdf.watermark.text') }}</span>
+              <span class="wm-text-count">{{ watermarkTextCount }}/{{ WATERMARK_TEXT_MAX }}</span>
+            </span>
             <t-textarea
               v-model="pdf.watermarkText"
+              class="wm-textarea"
               :autosize="{ minRows: 2, maxRows: 5 }"
-              :maxlength="200"
+              :maxlength="WATERMARK_TEXT_MAX"
             />
           </label>
 
-          <div class="wm-row">
-            <span>{{ t('convert.pdf.watermark.color') }}</span>
-            <ColorField v-model="pdf.watermarkColor" :enable-alpha="false" />
-          </div>
+          <div class="prop-list">
+            <div class="prop-row">
+              <span class="prop-label with-icon">
+                <SvgIcon name="color" :size="15" />
+                {{ t('convert.pdf.watermark.color') }}
+              </span>
+              <div class="prop-controls">
+                <ColorField
+                  v-model="watermarkColorAlpha"
+                  :tooltip="t('convert.pdf.watermark.color')"
+                />
+              </div>
+            </div>
 
-          <div class="wm-row wm-row-slider">
-            <span>{{ t('convert.pdf.watermark.opacity') }}</span>
-            <t-slider v-model="pdf.watermarkOpacity" :min="5" :max="100" :step="1" />
-            <span class="wm-unit">{{ pdf.watermarkOpacity }}%</span>
-          </div>
+            <MarkRailSlider
+              v-model="pdf.watermarkAngle"
+              :min="-90"
+              :max="90"
+              :mark-step="15"
+              :snap-threshold="2"
+              :aria-label="t('convert.pdf.watermark.angle')"
+              :input-title="t('filter.resetSlider')"
+            >
+              <template #label>
+                <SvgIcon name="rotate" :size="15" />
+                {{ t('convert.pdf.watermark.angle') }}
+              </template>
+            </MarkRailSlider>
 
-          <div class="wm-row wm-row-slider">
-            <span>{{ t('convert.pdf.watermark.angle') }}</span>
-            <t-slider v-model="pdf.watermarkAngle" :min="-90" :max="90" :step="1" />
-            <span class="wm-unit">{{ pdf.watermarkAngle }}°</span>
-          </div>
+            <MarkRailSlider
+              v-model="pdf.watermarkSize"
+              :min="1"
+              :max="100"
+              :mark-step="10"
+              :snap-threshold="2"
+              :aria-label="t('convert.pdf.watermark.size')"
+              :input-title="t('filter.resetSlider')"
+            >
+              <template #label>
+                <SvgIcon name="resize" :size="15" />
+                {{ t('convert.pdf.watermark.size') }}
+              </template>
+            </MarkRailSlider>
 
-          <div class="wm-row">
-            <span>{{ t('convert.pdf.watermark.size') }}</span>
-            <t-radio-group v-model="pdf.watermarkSize" variant="default-filled" class="wm-seg">
-              <t-radio-button value="s">{{ t('convert.pdf.watermark.size.s') }}</t-radio-button>
-              <t-radio-button value="m">{{ t('convert.pdf.watermark.size.m') }}</t-radio-button>
-              <t-radio-button value="l">{{ t('convert.pdf.watermark.size.l') }}</t-radio-button>
-            </t-radio-group>
-          </div>
+            <div class="prop-row">
+              <span class="prop-label with-icon">
+                <SvgIcon name="pdfLayout" :size="15" />
+                {{ t('convert.pdf.watermark.pattern') }}
+              </span>
+              <div class="prop-controls">
+                <t-radio-group
+                  v-model="pdf.watermarkPattern"
+                  variant="primary-filled"
+                  class="wm-seg"
+                >
+                  <t-radio-button value="tile">{{
+                    t('convert.pdf.watermark.pattern.tile')
+                  }}</t-radio-button>
+                  <t-radio-button value="single">{{
+                    t('convert.pdf.watermark.pattern.single')
+                  }}</t-radio-button>
+                </t-radio-group>
+              </div>
+            </div>
 
-          <div class="wm-row">
-            <span>{{ t('convert.pdf.watermark.pattern') }}</span>
-            <t-radio-group v-model="pdf.watermarkPattern" variant="default-filled" class="wm-seg">
-              <t-radio-button value="tile">{{ t('convert.pdf.watermark.pattern.tile') }}</t-radio-button>
-              <t-radio-button value="single">{{ t('convert.pdf.watermark.pattern.single') }}</t-radio-button>
-            </t-radio-group>
-          </div>
+            <MarkRailSlider
+              v-if="pdf.watermarkPattern === 'tile'"
+              v-model="pdf.watermarkSpacing"
+              :min="0"
+              :max="100"
+              :mark-step="10"
+              :snap-threshold="2"
+              :aria-label="t('convert.pdf.watermark.spacing')"
+              :input-title="t('filter.resetSlider')"
+            >
+              <template #label>
+                <SvgIcon name="lineHeight" :size="15" />
+                {{ t('convert.pdf.watermark.spacing') }}
+              </template>
+            </MarkRailSlider>
 
-          <div class="wm-row">
-            <span>{{ t('convert.pdf.watermarkMode') }}</span>
-            <t-radio-group v-model="pdf.watermarkMode" variant="default-filled" class="wm-seg">
-              <t-radio-button value="baked">{{ t('convert.pdf.watermarkMode.baked') }}</t-radio-button>
-              <t-radio-button value="object">{{ t('convert.pdf.watermarkMode.object') }}</t-radio-button>
-            </t-radio-group>
+            <div class="prop-row">
+              <span class="prop-label with-icon">
+                <SvgIcon name="mattingWatermark" :size="15" />
+                {{ t('convert.pdf.watermarkMode') }}
+              </span>
+              <div class="prop-controls">
+                <t-radio-group v-model="pdf.watermarkMode" variant="primary-filled" class="wm-seg">
+                  <t-radio-button value="baked">{{
+                    t('convert.pdf.watermarkMode.baked')
+                  }}</t-radio-button>
+                  <t-radio-button value="object">{{
+                    t('convert.pdf.watermarkMode.object')
+                  }}</t-radio-button>
+                </t-radio-group>
+              </div>
+            </div>
           </div>
         </template>
-      </section>
-    </div>
+      </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.pdf-layout {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  flex: 1;
-  margin: calc(var(--td-comp-paddingTB-l) * -1) calc(var(--td-comp-paddingLR-l) * -1);
+.pdf-layout.tt-submenu {
+  gap: 0;
 }
-.head {
-  height: 48px;
-  flex-shrink: 0;
+.section-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--tt-border);
+  gap: var(--td-comp-margin-s);
+  font: var(--td-font-title-medium);
+  color: var(--td-text-color-primary);
 }
-.title {
-  font-size: 15px;
-  font-weight: 600;
+.section-title-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+  min-width: 0;
 }
-.body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 14px;
+.section-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  min-width: 0;
+}
+.pdf-section {
+  gap: var(--td-comp-margin-l);
+}
+.pdf-group {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--td-comp-margin-m);
+  padding: 10px;
+  border-radius: var(--td-radius-large);
+  background: var(--td-bg-color-secondarycontainer);
 }
-.section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.pdf-group-label {
+  font: var(--td-font-body-medium);
+  color: var(--td-text-color-secondary);
 }
-.section-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--tt-text);
-}
-.mode-tabs {
+.mode-tabs,
+.seg,
+.wm-seg {
   width: 100%;
 }
-.mode-tabs :deep(.t-radio-button) {
+.mode-tabs :deep(.t-radio-button),
+.seg :deep(.t-radio-button),
+.wm-seg :deep(.t-radio-button) {
   flex: 1;
   justify-content: center;
 }
 .layouts,
 .wm-styles {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: var(--td-comp-margin-s);
 }
 .layouts {
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 .layout-btn {
+  width: 100%;
   border: 0;
   padding: 0;
   background: transparent;
@@ -263,50 +417,119 @@ function pickWatermarkStyle(style: PdfWatermarkStyle) {
 }
 .hint {
   margin: 0;
-  font-size: 12px;
-  color: var(--tt-text-secondary);
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-secondary);
   line-height: 1.5;
 }
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--tt-text-secondary);
+  gap: var(--td-comp-margin-xs);
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-secondary);
 }
-.stack-radio {
+.field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--td-comp-margin-s);
+}
+.field-inline > span {
+  flex: 0 0 4.5em;
+  white-space: nowrap;
+}
+.field-inline > .seg,
+.field-inline > :deep(.t-select__wrap),
+.field-inline > :deep(.t-select) {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+.margin-controls {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
+  align-items: center;
+  gap: var(--td-comp-margin-xs);
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.margin-controls > :deep(.t-select__wrap),
+.margin-controls > .margin-preset {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+  max-width: 100%;
+}
+.margin-input {
+  flex: 0 0 96px;
+  width: 96px;
+  max-width: 96px;
+}
+.margin-input :deep(.t-input-number),
+.margin-input :deep(.t-input__wrap),
+.margin-input :deep(.t-input) {
+  width: 100%;
+  max-width: 100%;
 }
 .wm-row {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  color: var(--tt-text-secondary);
+  gap: var(--td-comp-margin-s);
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-secondary);
 }
 .wm-row-text {
   align-items: start;
 }
-.wm-row-text > span {
+.wm-text-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding-top: 8px;
+  min-width: 0;
 }
-.wm-row-slider {
-  grid-template-columns: 64px minmax(0, 1fr) 40px;
+.wm-text-title {
+  line-height: 1.2;
 }
-.wm-unit {
-  text-align: right;
+.wm-text-count {
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-placeholder);
   font-variant-numeric: tabular-nums;
-  color: var(--tt-text);
+  line-height: 1.2;
 }
-.wm-seg {
-  width: 100%;
+.wm-textarea :deep(.t-textarea__info_wrapper) {
+  display: none;
 }
-.wm-seg :deep(.t-radio-button) {
+.prop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.prop-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+}
+.prop-label {
+  flex: 0 0 4.5em;
+  font: var(--td-font-body-small);
+  color: var(--td-text-color-secondary);
+}
+.prop-label.with-icon {
+  flex-basis: 7.5em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.prop-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   flex: 1;
-  justify-content: center;
+}
+.prop-controls .wm-seg {
+  width: 100%;
 }
 </style>

@@ -1,8 +1,22 @@
-export type PdfPaperSize = 'A4' | 'A3' | 'A5' | 'Letter'
+/** ISO 216 A/B series + US Letter. Sizes stored as short × long edge. */
+export type PdfPaperSize =
+  | 'A0'
+  | 'A1'
+  | 'A2'
+  | 'A3'
+  | 'A4'
+  | 'A5'
+  | 'B0'
+  | 'B1'
+  | 'B2'
+  | 'B3'
+  | 'B4'
+  | 'B5'
+  | 'Letter'
 
 export type PdfOrientation = 'portrait' | 'landscape'
 
-export type PdfMarginPreset = 'none' | 'narrow' | 'normal' | 'wide'
+export type PdfMarginPreset = 'none' | 'narrow' | 'normal' | 'wide' | 'custom'
 
 export type PdfLayoutId = '1x1' | '1x2' | '2x1' | '2x2' | '1x3' | '3x1' | '2x3' | '3x2'
 
@@ -18,8 +32,6 @@ export type PdfWatermarkMode = 'baked' | 'object'
 /** Visual preset for the watermark mark itself. */
 export type PdfWatermarkStyle = 'none' | 'text' | 'seal' | 'badge' | 'stamp'
 
-export type PdfWatermarkSize = 's' | 'm' | 'l'
-
 /** Tile across the page, or a single centered mark. */
 export type PdfWatermarkPattern = 'tile' | 'single'
 
@@ -32,7 +44,10 @@ export type PdfWatermarkRecipe = {
   opacity: number
   /** Degrees; negative tilts like CAD defaults. */
   angle: number
-  size: PdfWatermarkSize
+  /** Relative mark size 1–100. */
+  size: number
+  /** Tile gap 0–100; ignored when pattern is single. */
+  spacing: number
   pattern: PdfWatermarkPattern
 }
 
@@ -43,7 +58,8 @@ export const DEFAULT_PDF_WATERMARK: PdfWatermarkRecipe = {
   color: '#000000',
   opacity: 60,
   angle: -15,
-  size: 'l',
+  size: 70,
+  spacing: 40,
   pattern: 'tile',
 }
 
@@ -61,19 +77,60 @@ export type PdfLayoutDef = {
   rows: number
 }
 
-/** Points (1/72 inch). */
+/** Points (1/72 inch). ISO mm × 72/25.4. */
 export const PAPER_SIZE_PT: Record<PdfPaperSize, { short: number; long: number }> = {
-  A4: { short: 595.28, long: 841.89 },
+  A0: { short: 2383.94, long: 3370.39 },
+  A1: { short: 1683.78, long: 2383.94 },
+  A2: { short: 1190.55, long: 1683.78 },
   A3: { short: 841.89, long: 1190.55 },
+  A4: { short: 595.28, long: 841.89 },
   A5: { short: 419.53, long: 595.28 },
+  B0: { short: 2834.65, long: 4008.19 },
+  B1: { short: 2004.09, long: 2834.65 },
+  B2: { short: 1417.32, long: 2004.09 },
+  B3: { short: 1000.63, long: 1417.32 },
+  B4: { short: 708.66, long: 1000.63 },
+  B5: { short: 498.9, long: 708.66 },
   Letter: { short: 612, long: 792 },
 }
 
-export const MARGIN_PT: Record<PdfMarginPreset, number> = {
+export const PDF_PAPER_OPTIONS: { label: string; value: PdfPaperSize }[] = (
+  Object.keys(PAPER_SIZE_PT) as PdfPaperSize[]
+).map((value) => ({ label: value, value }))
+
+/** Preset margins in PDF points (1/72″). */
+export const MARGIN_PT: Record<Exclude<PdfMarginPreset, 'custom'>, number> = {
   none: 0,
   narrow: 18,
   normal: 36,
   wide: 54,
+}
+
+export const MARGIN_PT_MAX = 283 // ≈100 mm
+
+const PT_PER_MM = 72 / 25.4
+
+export function marginPtToMm(pt: number) {
+  return Math.round((pt / PT_PER_MM) * 10) / 10
+}
+
+export function marginMmToPt(mm: number) {
+  return Math.max(0, Math.min(MARGIN_PT_MAX, Math.round(mm * PT_PER_MM)))
+}
+
+/** Effective margin for compose / export. */
+export function resolveMarginPt(preset: PdfMarginPreset, customPt: number) {
+  if (preset === 'custom') return Math.max(0, Math.min(MARGIN_PT_MAX, Math.round(customPt)))
+  return MARGIN_PT[preset]
+}
+
+/** Match a pt value back to a named preset when exact; otherwise custom. */
+export function marginPresetForPt(pt: number): PdfMarginPreset {
+  const rounded = Math.max(0, Math.min(MARGIN_PT_MAX, Math.round(pt)))
+  for (const key of Object.keys(MARGIN_PT) as Exclude<PdfMarginPreset, 'custom'>[]) {
+    if (MARGIN_PT[key] === rounded) return key
+  }
+  return 'custom'
 }
 
 export const PDF_LAYOUTS: PdfLayoutDef[] = [

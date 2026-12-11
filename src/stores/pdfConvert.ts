@@ -10,10 +10,15 @@ import type {
   PdfStitchMode,
   PdfWatermarkMode,
   PdfWatermarkPattern,
-  PdfWatermarkSize,
   PdfWatermarkStyle,
 } from '@/utils/pdfLayouts'
-import { cellsPerOutputPage, DEFAULT_PDF_WATERMARK } from '@/utils/pdfLayouts'
+import {
+  cellsPerOutputPage,
+  DEFAULT_PDF_WATERMARK,
+  MARGIN_PT,
+  marginPresetForPt,
+  resolveMarginPt,
+} from '@/utils/pdfLayouts'
 
 export type PdfPageItem = {
   id: string
@@ -43,6 +48,7 @@ const DEFAULTS = {
   paper: 'A4' as PdfPaperSize,
   orientation: 'portrait' as PdfOrientation,
   margin: 'wide' as PdfMarginPreset,
+  marginPt: MARGIN_PT.wide,
   watermarkStyle: DEFAULT_PDF_WATERMARK.style,
   watermarkMode: DEFAULT_PDF_WATERMARK.mode,
   watermarkText: DEFAULT_PDF_WATERMARK.text,
@@ -50,6 +56,7 @@ const DEFAULTS = {
   watermarkOpacity: DEFAULT_PDF_WATERMARK.opacity,
   watermarkAngle: DEFAULT_PDF_WATERMARK.angle,
   watermarkSize: DEFAULT_PDF_WATERMARK.size,
+  watermarkSpacing: DEFAULT_PDF_WATERMARK.spacing,
   watermarkPattern: DEFAULT_PDF_WATERMARK.pattern,
   exportMode: 'merge' as PdfExportMode,
   exportKind: 'image' as PdfExportKind,
@@ -65,13 +72,15 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   const paper = ref<PdfPaperSize>(DEFAULTS.paper)
   const orientation = ref<PdfOrientation>(DEFAULTS.orientation)
   const margin = ref<PdfMarginPreset>(DEFAULTS.margin)
+  const marginPt = ref(DEFAULTS.marginPt)
   const watermarkStyle = ref<PdfWatermarkStyle>(DEFAULTS.watermarkStyle)
   const watermarkMode = ref<PdfWatermarkMode>(DEFAULTS.watermarkMode)
   const watermarkText = ref(DEFAULTS.watermarkText)
   const watermarkColor = ref(DEFAULTS.watermarkColor)
   const watermarkOpacity = ref(DEFAULTS.watermarkOpacity)
   const watermarkAngle = ref(DEFAULTS.watermarkAngle)
-  const watermarkSize = ref<PdfWatermarkSize>(DEFAULTS.watermarkSize)
+  const watermarkSize = ref(DEFAULTS.watermarkSize)
+  const watermarkSpacing = ref(DEFAULTS.watermarkSpacing)
   const watermarkPattern = ref<PdfWatermarkPattern>(DEFAULTS.watermarkPattern)
   const exportMode = ref<PdfExportMode>(DEFAULTS.exportMode)
   const exportKind = ref<PdfExportKind>(DEFAULTS.exportKind)
@@ -131,6 +140,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     paper.value = DEFAULTS.paper
     orientation.value = DEFAULTS.orientation
     margin.value = DEFAULTS.margin
+    marginPt.value = DEFAULTS.marginPt
     watermarkStyle.value = DEFAULTS.watermarkStyle
     watermarkMode.value = DEFAULTS.watermarkMode
     watermarkText.value = DEFAULTS.watermarkText
@@ -138,10 +148,27 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     watermarkOpacity.value = DEFAULTS.watermarkOpacity
     watermarkAngle.value = DEFAULTS.watermarkAngle
     watermarkSize.value = DEFAULTS.watermarkSize
+    watermarkSpacing.value = DEFAULTS.watermarkSpacing
     watermarkPattern.value = DEFAULTS.watermarkPattern
     exportMode.value = DEFAULTS.exportMode
     exportKind.value = DEFAULTS.exportKind
     editScope.value = DEFAULTS.editScope
+  }
+
+  function setMarginPreset(preset: PdfMarginPreset) {
+    margin.value = preset
+    if (preset !== 'custom') marginPt.value = MARGIN_PT[preset]
+  }
+
+  /** Set margin from PDF points; snaps to a named preset when exact. */
+  function setMarginPt(pt: number) {
+    const next = resolveMarginPt('custom', pt)
+    marginPt.value = next
+    margin.value = marginPresetForPt(next)
+  }
+
+  function effectiveMarginPt() {
+    return resolveMarginPt(margin.value, marginPt.value)
   }
 
   function setWatermarkStyle(style: PdfWatermarkStyle) {
@@ -160,6 +187,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
       opacity: watermarkOpacity.value,
       angle: watermarkAngle.value,
       size: watermarkSize.value,
+      spacing: watermarkSpacing.value,
       pattern: watermarkPattern.value,
     }
   }
@@ -211,6 +239,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     paper,
     orientation,
     margin,
+    marginPt,
     watermarkStyle,
     watermarkMode,
     watermarkText,
@@ -218,6 +247,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     watermarkOpacity,
     watermarkAngle,
     watermarkSize,
+    watermarkSpacing,
     watermarkPattern,
     exportMode,
     exportKind,
@@ -240,6 +270,9 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     setFreePose,
     setActiveSourceId,
     setEditScope,
+    setMarginPreset,
+    setMarginPt,
+    effectiveMarginPt,
     setWatermarkStyle,
     watermarkRecipe,
   }

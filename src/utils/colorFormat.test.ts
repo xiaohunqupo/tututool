@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { normalizeColor } from './colorFormat.ts'
+import { colorWithOpacity, normalizeColor, splitColorOpacity } from './colorFormat.ts'
 
 describe('normalizeColor', () => {
   it('keeps empty', () => {
@@ -19,5 +19,14 @@ describe('normalizeColor', () => {
     assert.equal(normalizeColor('rgb(227, 77, 89)'), '#e34d59')
     assert.equal(normalizeColor('rgba(176, 30, 30, 1)'), '#b01e1e')
     assert.equal(normalizeColor('rgba(176, 30, 30, 0.5)'), '#b01e1e80')
+  })
+})
+
+describe('colorWithOpacity / splitColorOpacity', () => {
+  it('packs and unpacks rgb + opacity', () => {
+    assert.equal(colorWithOpacity('#000000', 60), '#00000099')
+    assert.equal(colorWithOpacity('#e34d59', 100), '#e34d59')
+    assert.deepEqual(splitColorOpacity('#00000099'), { color: '#000000', opacity: 60 })
+    assert.deepEqual(splitColorOpacity('#e34d59'), { color: '#e34d59', opacity: 100 })
   })
 })

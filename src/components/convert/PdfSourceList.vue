@@ -7,6 +7,7 @@ import {
   OrderAscendingIcon,
 } from 'tdesign-icons-vue-next'
 import { MessagePlugin } from 'tdesign-vue-next'
+import TtTooltip from '@/components/TtTooltip.vue'
 import { useI18n } from '@/composables/useI18n'
 import { OPEN_ACCEPT } from '@/composables/useImageIO'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
@@ -164,19 +165,23 @@ function selectSource(id: string) {
           <img :src="page.url" :alt="page.name" />
         </span>
         <span class="meta">
-          <span class="name" :title="page.name">{{ page.name }}</span>
+          <TtTooltip :content="page.name">
+            <span class="name">{{ page.name }}</span>
+          </TtTooltip>
           <span class="size">{{ page.width }}×{{ page.height }}</span>
         </span>
-        <span
-          class="remove"
-          role="button"
-          tabindex="0"
-          :aria-label="t('convert.pdf.removePage')"
-          @click.stop="removeOne(page.id)"
-          @keydown.enter.stop="removeOne(page.id)"
-        >
-          <delete-icon size="14px" />
-        </span>
+        <TtTooltip :content="t('convert.pdf.removePage')">
+          <span
+            class="remove"
+            role="button"
+            tabindex="0"
+            :aria-label="t('convert.pdf.removePage')"
+            @click.stop="removeOne(page.id)"
+            @keydown.enter.stop="removeOne(page.id)"
+          >
+            <delete-icon size="14px" />
+          </span>
+        </TtTooltip>
       </button>
 
       <div v-if="!pdf.pageCount" class="list-empty">
@@ -300,11 +305,23 @@ function selectSource(id: string) {
   width: 44px;
   height: 44px;
   border-radius: 6px;
-  background: #fff;
   border: 1px solid var(--tt-border);
   overflow: hidden;
   display: grid;
   place-items: center;
+  /* Checkerboard so PNG alpha reads as transparent, not white. */
+  background-color: var(--td-bg-color-container, #fff);
+  background-image:
+    linear-gradient(45deg, #bbb 25%, transparent 25%),
+    linear-gradient(-45deg, #bbb 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #bbb 75%),
+    linear-gradient(-45deg, transparent 75%, #bbb 75%);
+  background-size: 8px 8px;
+  background-position:
+    0 0,
+    0 4px,
+    4px -4px,
+    -4px 0;
 }
 .thumb img {
   max-width: 100%;

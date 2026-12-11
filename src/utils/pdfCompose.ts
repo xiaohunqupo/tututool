@@ -5,12 +5,10 @@ import {
   cellsPerOutputPage,
   chunkPages,
   layoutCellRects,
-  MARGIN_PT,
   pageSizePx,
   resolveLayoutId,
   type PdfExportMode,
   type PdfLayoutId,
-  type PdfMarginPreset,
   type PdfOrientation,
   type PdfPaperSize,
   type PdfStitchMode,
@@ -22,7 +20,8 @@ export const PDF_COMPOSE_SCALE = 2
 export type PdfComposeSheetOptions = {
   paper: PdfPaperSize
   orientation: PdfOrientation
-  margin: PdfMarginPreset
+  /** Resolved margin in PDF points. */
+  marginPt: number
   stitchMode: PdfStitchMode
   layoutId: PdfLayoutId
   exportMode: PdfExportMode
@@ -43,7 +42,7 @@ export function buildPdfComposeSheet(
 ): PdfComposeSheet {
   const scale = options.scale ?? PDF_COMPOSE_SCALE
   const paper = pageSizePx(options.paper, options.orientation, scale)
-  const marginPt = MARGIN_PT[options.margin]
+  const marginPt = Math.max(0, options.marginPt)
   const marginPx = marginPt * scale
   const innerW = Math.max(1, paper.width - marginPx * 2)
   const innerH = Math.max(1, paper.height - marginPx * 2)

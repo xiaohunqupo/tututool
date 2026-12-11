@@ -3,9 +3,9 @@ import {
   chunkPages,
   layoutCells,
   layoutCellRects,
-  MARGIN_PT,
   pageSizePt,
   resolveLayoutId,
+  resolveMarginPt,
   type PdfExportKind,
   type PdfExportMode,
   type PdfLayoutId,
@@ -28,6 +28,8 @@ export type PdfExportOptions = {
   paper: PdfPaperSize
   orientation: PdfOrientation
   margin: PdfMarginPreset
+  /** Used when margin is `custom`; ignored for named presets. */
+  marginPt?: number
   stitchMode: PdfStitchMode
   layoutId: PdfLayoutId
   exportMode: PdfExportMode
@@ -138,7 +140,7 @@ async function buildMergedPdf(sources: PdfSourcePage[], options: PdfExportOption
   const font =
     options.exportKind === 'searchable' ? await pdf.embedFont(StandardFonts.Helvetica) : null
   const size = pageSizePt(options.paper, options.orientation)
-  const margin = MARGIN_PT[options.margin]
+  const margin = resolveMarginPt(options.margin, options.marginPt ?? 0)
   const layoutId = resolveLayoutId(options.stitchMode, options.layoutId)
   const perPage = layoutCells(layoutId)
   const embedded: EmbeddedImage[] = []
