@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import {
-  ClearIcon,
   CloudUploadIcon,
   DeleteIcon,
   OrderAscendingIcon,
 } from 'tdesign-icons-vue-next'
 import { MessagePlugin } from 'tdesign-vue-next'
+import PdfImportDialog from '@/components/convert/PdfImportDialog.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import { useI18n } from '@/composables/useI18n'
 import { OPEN_ACCEPT } from '@/composables/useImageIO'
@@ -15,48 +15,109 @@ import { isOpenableImageFile } from '@/utils/imageFormats'
 
 const emit = defineEmits<{
   empty: []
-  change: []
+  /** Fired when the live compose sheet may need a refresh. */
+  compose: []
 }>()
 
 const pdf = usePdfConvertStore()
 const { t } = useI18n()
 const fileInput = ref<HTMLInputElement | null>(null)
 const dropActive = ref(false)
+const listBody = ref<HTMLElement | null>(null)
+
+const importVisible = ref(false)
+const importProgress = ref(0)
+const importStatus = ref('')
+const importDetail = ref('')
+let importAbort = false
+let importRunning = false
 
 const pageCountLabel = computed(() =>
   t('convert.pdf.pageCount').replace('{n}', String(pdf.pageCount)),
 )
 
-async function onFiles(files: FileList | File[] | null) {
-  if (!files?.length) return
+function requestComposeIfNeeded(beforeSig: string) {
+  const afterSig = pdf.currentSheetSignature()
+  if (afterSig !== beforeSig) emit('compose')
+}
+
+async function importFiles(files: FileList | File[] | null) {
+  if (!files?.length || importRunning) return
+  const queue = Array.from(files).filter(isOpenableImageFile)
+  if (!queue.length) {
+    MessagePlugin.warning(t('convert.pdf.noValidImage'))
+    return
+  }
+
+  importRunning = true
+  importAbort = false
+  const beforeSig = pdf.currentSheetSignature()
+  const showDialog = queue.length > 1
+  if (showDialog) {
+    importProgress.value = 0
+    importStatus.value = t('convert.pdf.importDialog.preparing')
+    importDetail.value = ''
+    importVisible.value = true
+  }
+  pdf.setComposeSuspended(true)
+
   let added = 0
-  let lastId: string | null = null
-  const addedIds: string[] = []
-  for (const file of Array.from(files)) {
-    if (!isOpenableImageFile(file)) continue
-    try {
-      const page = await pdf.addFromBlob(file, file.name)
-      lastId = page.id
-      addedIds.push(page.id)
-      added += 1
-    } catch (e) {
-      MessagePlugin.error(e instanceof Error ? e.message : t('convert.pdf.addFailed'))
+  try {
+    for (let i = 0; i < queue.length; i++) {
+      if (importAbort) break
+      const file = queue[i]
+      if (showDialog) {
+        importStatus.value = t('convert.pdf.importDialog.adding')
+          .replace('{current}', String(i + 1))
+          .replace('{total}', String(queue.length))
+        importDetail.value = file.name
+        importProgress.value = Math.round((i / queue.length) * 100)
+        await nextTick()
+      }
+      try {
+        const page = await pdf.addFromBlob(file, file.name)
+        if (pdf.stitchMode === 'free') {
+          // Batch / multi-add: append as its own page so the viewed page stays put.
+          if (queue.length > 1) pdf.appendFreeSheetWithSource(page.id)
+          else pdf.addSourceToCurrentSheet(page.id)
+        } else {
+          pdf.setActiveSourceId(page.id)
+        }
+        added += 1
+      } catch (e) {
+        MessagePlugin.error(e instanceof Error ? e.message : t('convert.pdf.addFailed'))
+      }
+      if (showDialog) {
+        importProgress.value = Math.round(((i + 1) / queue.length) * 100)
+      }
+    }
+  } finally {
+    pdf.setComposeSuspended(false)
+    importRunning = false
+    importVisible.value = false
+    importAbort = false
+    if (!added && !importAbort) MessagePlugin.warning(t('convert.pdf.noValidImage'))
+    requestComposeIfNeeded(beforeSig)
+    await nextTick()
+    if (added && listBody.value) {
+      listBody.value.scrollTop = listBody.value.scrollHeight
     }
   }
-  if (!added) MessagePlugin.warning(t('convert.pdf.noValidImage'))
-  else {
-    if (pdf.stitchMode === 'free') {
-      for (const id of addedIds) pdf.addSourceToCurrentSheet(id)
-    } else if (lastId) {
-      selectSource(lastId)
-    }
-    emit('change')
+}
+
+function cancelImport() {
+  if (!importRunning) {
+    importVisible.value = false
+    return
   }
+  importAbort = true
+  importStatus.value = t('convert.pdf.importDialog.cancelling')
+  importDetail.value = ''
 }
 
 function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement
-  void onFiles(input.files)
+  void importFiles(input.files)
   input.value = ''
 }
 
@@ -80,7 +141,7 @@ function onDragLeave(e: DragEvent) {
 function onDrop(e: DragEvent) {
   e.preventDefault()
   dropActive.value = false
-  void onFiles(e.dataTransfer?.files ?? null)
+  void importFiles(e.dataTransfer?.files ?? null)
 }
 
 function pickFiles() {
@@ -88,29 +149,27 @@ function pickFiles() {
 }
 
 function onSort(item: any) {
+  const beforeSig = pdf.currentSheetSignature()
   if (String(item?.value) === 'name') pdf.sortPagesByName()
   else pdf.reversePages()
-  emit('change')
-}
-
-function clearAll() {
-  pdf.clearPages()
-  emit('empty')
+  requestComposeIfNeeded(beforeSig)
 }
 
 function removeOne(id: string) {
+  const beforeSig = pdf.currentSheetSignature()
   pdf.removePage(id)
   if (pdf.activeSourceId === id) {
     pdf.setActiveSourceId(pdf.pages[0]?.id ?? null)
   }
-  emit('change')
   if (!pdf.pageCount) emit('empty')
+  else requestComposeIfNeeded(beforeSig)
 }
 
 function selectSource(id: string) {
   if (pdf.stitchMode === 'free') {
+    const beforeSig = pdf.currentSheetSignature()
     pdf.addSourceToCurrentSheet(id)
-    emit('change')
+    requestComposeIfNeeded(beforeSig)
     return
   }
   pdf.setActiveSourceId(id)
@@ -122,6 +181,8 @@ function selectSource(id: string) {
 function isOnCurrentFreeSheet(id: string) {
   return pdf.stitchMode === 'free' && pdf.currentFreeSheetIds.includes(id)
 }
+
+defineExpose({ importFiles })
 </script>
 
 <template>
@@ -131,6 +192,7 @@ function isOnCurrentFreeSheet(id: string) {
         type="button"
         class="dropzone"
         :class="{ active: dropActive }"
+        :disabled="importRunning"
         @click="pickFiles"
         @dragenter="onDragEnter"
         @dragover="onDragOver"
@@ -153,59 +215,55 @@ function isOnCurrentFreeSheet(id: string) {
             trigger="click"
             @click="onSort"
           >
-            <t-button variant="text" size="small" :disabled="!pdf.pageCount">
+            <t-button variant="text" size="small" :disabled="!pdf.pageCount || importRunning">
               <template #icon><order-ascending-icon /></template>
               {{ t('convert.pdf.sort') }}
             </t-button>
           </t-dropdown>
-          <t-button variant="text" size="small" :disabled="!pdf.pageCount" @click="clearAll">
-            <template #icon><clear-icon /></template>
-            {{ t('convert.pdf.clear') }}
-          </t-button>
         </div>
       </div>
     </div>
 
-    <div class="list-body">
-      <button
+    <div ref="listBody" class="list-body" role="list">
+      <div
         v-for="(page, index) in pdf.pages"
         :key="page.id"
-        type="button"
-        class="list-item"
+        class="list-row"
+        role="listitem"
         :class="{
           active: pdf.activeSourceId === page.id,
           onPage: isOnCurrentFreeSheet(page.id),
         }"
-        :title="
-          pdf.stitchMode === 'free'
-            ? t('convert.pdf.addToPage')
-            : undefined
-        "
-        @click="selectSource(page.id)"
       >
-        <span class="index">{{ index + 1 }}</span>
-        <span class="thumb">
-          <img :src="page.url" :alt="page.name" />
-        </span>
-        <span class="meta">
-          <TtTooltip stretch :content="page.name">
-            <span class="name">{{ page.name }}</span>
-          </TtTooltip>
-          <span class="size">{{ page.width }}×{{ page.height }}</span>
-        </span>
+        <button
+          type="button"
+          class="row-main"
+          :title="pdf.stitchMode === 'free' ? t('convert.pdf.addToPage') : page.name"
+          @click="selectSource(page.id)"
+        >
+          <span class="index">{{ index + 1 }}</span>
+          <span class="thumb">
+            <img :src="page.url" :alt="page.name" draggable="false" />
+          </span>
+          <span class="meta">
+            <TtTooltip stretch :content="page.name">
+              <span class="name">{{ page.name }}</span>
+            </TtTooltip>
+            <span class="size">{{ page.width }}×{{ page.height }}</span>
+          </span>
+        </button>
         <TtTooltip :content="t('convert.pdf.removeImage')">
-          <span
-            class="remove"
-            role="button"
-            tabindex="0"
+          <button
+            type="button"
+            class="row-remove"
             :aria-label="t('convert.pdf.removeImage')"
+            :disabled="importRunning"
             @click.stop="removeOne(page.id)"
-            @keydown.enter.stop="removeOne(page.id)"
           >
             <delete-icon size="14px" />
-          </span>
+          </button>
         </TtTooltip>
-      </button>
+      </div>
 
       <div v-if="!pdf.pageCount" class="list-empty">
         {{ t('convert.pdf.listEmpty') }}
@@ -220,12 +278,20 @@ function isOnCurrentFreeSheet(id: string) {
       hidden
       @change="onFileChange"
     />
+
+    <PdfImportDialog
+      v-model:visible="importVisible"
+      :progress="importProgress"
+      :status="importStatus"
+      :detail="importDetail"
+      @cancel="cancelImport"
+    />
   </aside>
 </template>
 
 <style scoped>
 .list-panel {
-  width: 260px;
+  width: 280px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -259,8 +325,12 @@ function isOnCurrentFreeSheet(id: string) {
     background 0.15s ease,
     color 0.15s ease;
 }
-.dropzone:hover,
-.dropzone.active {
+.dropzone:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.dropzone:hover:not(:disabled),
+.dropzone.active:not(:disabled) {
   border-color: var(--tt-brand);
   color: var(--tt-brand);
   background: color-mix(in srgb, var(--tt-brand) 8%, var(--tt-workspace-bg));
@@ -293,68 +363,87 @@ function isOnCurrentFreeSheet(id: string) {
 .list-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 6px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-scrollbar-color, rgba(0, 0, 0, 0.28)) transparent;
 }
-.list-item {
-  width: 100%;
+.list-body::-webkit-scrollbar {
+  width: 8px;
+}
+.list-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.list-body::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: var(--td-scrollbar-color, rgba(0, 0, 0, 0.28));
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.list-body::-webkit-scrollbar-thumb:hover {
+  background: var(--td-scrollbar-hover-color, rgba(0, 0, 0, 0.4));
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+.list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px;
+  align-items: stretch;
+  gap: 2px;
+  min-height: 60px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+.list-row + .list-row {
+  margin-top: 2px;
+}
+.list-row:hover,
+.list-row.active {
+  background: color-mix(in srgb, var(--tt-brand) 10%, var(--tt-workspace-bg));
+  border-color: color-mix(in srgb, var(--tt-brand) 28%, transparent);
+}
+.list-row.onPage:not(.active) {
+  background: color-mix(in srgb, var(--tt-brand) 6%, var(--tt-workspace-bg));
+  border-color: color-mix(in srgb, var(--tt-brand) 18%, transparent);
+}
+.list-row.onPage .thumb {
+  outline: 2px solid color-mix(in srgb, var(--tt-brand) 70%, transparent);
+  outline-offset: -1px;
+}
+.row-main {
   min-width: 0;
   display: grid;
-  grid-template-columns: 18px 44px minmax(0, 1fr) auto;
+  grid-template-columns: 22px 44px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  padding: 8px;
-  border: 1px solid transparent;
+  padding: 8px 4px 8px 8px;
+  border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--tt-text);
   font: inherit;
   text-align: left;
   cursor: pointer;
-  overflow: hidden;
-}
-.list-item:hover,
-.list-item.active {
-  background: color-mix(in srgb, var(--tt-brand) 10%, var(--tt-workspace-bg));
-  border-color: color-mix(in srgb, var(--tt-brand) 28%, transparent);
-}
-.list-item.onPage:not(.active) {
-  background: color-mix(in srgb, var(--tt-brand) 6%, var(--tt-workspace-bg));
-  border-color: color-mix(in srgb, var(--tt-brand) 18%, transparent);
-}
-.list-item.onPage .thumb {
-  outline: 2px solid color-mix(in srgb, var(--tt-brand) 70%, transparent);
-  outline-offset: -1px;
 }
 .index {
   font-size: 11px;
   color: var(--tt-text-secondary);
   text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .thumb {
   width: 44px;
   height: 44px;
+  flex-shrink: 0;
   border-radius: 6px;
   border: 1px solid var(--tt-border);
   overflow: hidden;
   display: grid;
   place-items: center;
-  /* Checkerboard so PNG alpha reads as transparent, not white. */
-  background-color: var(--td-bg-color-container, #fff);
-  background-image:
-    linear-gradient(45deg, #bbb 25%, transparent 25%),
-    linear-gradient(-45deg, #bbb 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #bbb 75%),
-    linear-gradient(-45deg, transparent 75%, #bbb 75%);
-  background-size: 8px 8px;
-  background-position:
-    0 0,
-    0 4px,
-    4px -4px,
-    -4px 0;
+  background: var(--tt-workspace-bg);
 }
 .thumb img {
   max-width: 100%;
@@ -385,24 +474,35 @@ function isOnCurrentFreeSheet(id: string) {
 .size {
   font-size: 11px;
   color: var(--tt-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
-.remove {
-  width: 24px;
-  height: 24px;
+.row-remove {
+  width: 28px;
+  height: 100%;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
   border-radius: 6px;
+  background: transparent;
+  color: var(--tt-text-secondary);
   display: grid;
   place-items: center;
-  color: var(--tt-text-secondary);
+  cursor: pointer;
   opacity: 0;
+  align-self: center;
 }
-.list-item:hover .remove,
-.list-item.active .remove,
-.remove:focus-visible {
+.list-row:hover .row-remove,
+.list-row.active .row-remove,
+.row-remove:focus-visible {
   opacity: 1;
 }
-.remove:hover {
+.row-remove:hover:not(:disabled) {
   color: var(--td-error-color, #e34d59);
   background: color-mix(in srgb, var(--td-error-color, #e34d59) 12%, transparent);
+}
+.row-remove:disabled {
+  cursor: not-allowed;
 }
 .list-empty {
   padding: 24px 12px;

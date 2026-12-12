@@ -1,6 +1,7 @@
 import type { PdfComposeItem } from '@/composables/useFabricCanvas'
 import type { PdfFreePose, PdfPageItem } from '@/stores/pdfConvert'
 import { fitBox } from '@/utils/flatCanvas'
+import { loadImageElement } from '@/utils/imageCodecs'
 import {
   cellsPerOutputPage,
   chunkPages,
@@ -12,7 +13,9 @@ import {
   type PdfOrientation,
   type PdfPaperSize,
   type PdfStitchMode,
+  type PdfWatermarkRecipe,
 } from '@/utils/pdfLayouts'
+import { paintPdfWatermark } from '@/utils/pdfWatermark'
 
 /** Raster scale for the Fabric compose paper (PDF pt × scale). */
 export const PDF_COMPOSE_SCALE = 2
@@ -131,4 +134,58 @@ export function buildPdfComposeSheet(
   }
 
   return { paperW: paper.width, paperH: paper.height, items }
+}
+
+/**
+ * Rasterize a compose sheet off the live stage so export does not flicker the UI.
+ * Matches Fabric placement: center origin, optional free pose scale/angle.
+ */
+export async function rasterizePdfComposeSheet(
+  sheet: PdfComposeSheet,
+  options?: {
+    watermark?: PdfWatermarkRecipe
+    quality?: number
+  },
+): Promise<Blob> {
+  const width = Math.max(1, Math.round(sheet.paperW))
+  const height = Math.max(1, Math.round(sheet.paperH))
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas 不可用')
+
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, width, height)
+
+  for (const item of sheet.items) {
+    const img = await loadImageElement(item.url)
+    const natW = Math.max(1, img.naturalWidth || img.width || 1)
+    const natH = Math.max(1, img.naturalHeight || img.height || 1)
+    let scaleX = item.scaleX
+    let scaleY = item.scaleY
+    if (scaleX == null || scaleY == null) {
+      const fit = Math.min(item.boxW / natW, item.boxH / natH)
+      scaleX = fit
+      scaleY = fit
+    }
+    const angle = ((item.angle ?? 0) * Math.PI) / 180
+    ctx.save()
+    ctx.translate(item.left, item.top)
+    ctx.rotate(angle)
+    ctx.scale(scaleX, scaleY)
+    ctx.drawImage(img, -natW / 2, -natH / 2, natW, natH)
+    ctx.restore()
+  }
+
+  if (options?.watermark) {
+    paintPdfWatermark(ctx, width, height, options.watermark)
+  }
+
+  const quality = options?.quality ?? 0.92
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((next) => resolve(next), 'image/jpeg', quality)
+  })
+  if (!blob) throw new Error('导出页面失败')
+  return blob
 }

@@ -85,6 +85,11 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   const exportMode = ref<PdfExportMode>(DEFAULTS.exportMode)
   const exportKind = ref<PdfExportKind>(DEFAULTS.exportKind)
   const busy = ref(false)
+  /**
+   * When true, WorkspacePage skips auto compose refreshes (batch import).
+   * Caller must refresh once afterward if the current sheet actually changed.
+   */
+  const composeSuspended = ref(false)
   /** 0-based index into composed PDF output sheets. */
   const outputPageIndex = ref(0)
   const freePoses = ref<Record<string, PdfFreePose>>({})
@@ -266,6 +271,37 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     activeSourceId.value = id
   }
 
+  /**
+   * Append a new free-stitch page containing this source (does not change
+   * the current page index — used by batch import so the live stage stays put).
+   */
+  function appendFreeSheetWithSource(id: string) {
+    if (!pages.value.some((page) => page.id === id)) return
+    if (!freeSheets.value.length) {
+      freeSheets.value = [[id]]
+    } else if (!freeSheets.value.some((sheet) => sheet.includes(id))) {
+      freeSheets.value = [...freeSheets.value, [id]]
+    }
+    activeSourceId.value = id
+  }
+
+  /** Signature of images currently shown on the active output page. */
+  function currentSheetSignature() {
+    if (stitchMode.value === 'free') {
+      return (freeSheets.value[outputPageIndex.value] ?? []).join(',')
+    }
+    const per = Math.max(1, cellsPerPage.value)
+    const start = outputPageIndex.value * per
+    return pages.value
+      .slice(start, start + per)
+      .map((page) => page.id)
+      .join(',')
+  }
+
+  function setComposeSuspended(next: boolean) {
+    composeSuspended.value = next
+  }
+
   function stripSourceFromFreeSheets(id: string) {
     if (!freeSheets.value.length) return
     freeSheets.value = freeSheets.value.map((sheet) => sheet.filter((sid) => sid !== id))
@@ -391,6 +427,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportMode,
     exportKind,
     busy,
+    composeSuspended,
     outputPageIndex,
     freePoses,
     freeSheets,
@@ -418,6 +455,9 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     insertFreeSheet,
     removeFreeSheet,
     addSourceToCurrentSheet,
+    appendFreeSheetWithSource,
+    currentSheetSignature,
+    setComposeSuspended,
     setMarginPreset,
     setMarginPt,
     effectiveMarginPt,

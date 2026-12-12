@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 
 withDefaults(
   defineProps<{
@@ -19,9 +19,13 @@ withDefaults(
  * Host-driven visibility: leave the button → close immediately.
  * Do not rely on TDesign popup hover (it keeps the tip open while the
  * cursor overlaps / enters the overlay, so users can still select tip text).
+ *
+ * Wheel/scroll: hide immediately and block re-open until the pointer leaves
+ * and enters again — avoids tips dragging off-screen and growing page scrollbars.
  */
 const visible = ref(false)
 let showTimer: ReturnType<typeof setTimeout> | null = null
+let scrollSuppressed = false
 const SHOW_DELAY_MS = 80
 
 function clearShowTimer() {
@@ -30,22 +34,45 @@ function clearShowTimer() {
   showTimer = null
 }
 
+function hideNow() {
+  clearShowTimer()
+  visible.value = false
+}
+
+function hideForScroll() {
+  if (!visible.value && showTimer == null && !scrollSuppressed) return
+  scrollSuppressed = true
+  hideNow()
+}
+
 function onHostEnter() {
+  if (scrollSuppressed) return
   clearShowTimer()
   showTimer = setTimeout(() => {
+    if (scrollSuppressed) {
+      showTimer = null
+      return
+    }
     visible.value = true
     showTimer = null
   }, SHOW_DELAY_MS)
 }
 
 function onHostLeave() {
-  clearShowTimer()
-  visible.value = false
+  scrollSuppressed = false
+  hideNow()
 }
 
+onMounted(() => {
+  window.addEventListener('wheel', hideForScroll, { capture: true, passive: true })
+  window.addEventListener('scroll', hideForScroll, { capture: true, passive: true })
+})
+
 onBeforeUnmount(() => {
-  clearShowTimer()
-  visible.value = false
+  window.removeEventListener('wheel', hideForScroll, true)
+  window.removeEventListener('scroll', hideForScroll, true)
+  hideNow()
+  scrollSuppressed = false
 })
 </script>
 

@@ -10,6 +10,9 @@ import EmptyDropzone from '@/components/workspace/EmptyDropzone.vue'
 import CanvasStage from '@/components/editor/CanvasStage.vue'
 import RightMenu from '@/components/editor/RightMenu.vue'
 import ConvertDialog from '@/components/convert/ConvertDialog.vue'
+import PdfExportDialog, {
+  type PdfExportPhase,
+} from '@/components/convert/PdfExportDialog.vue'
 import PdfSourceList from '@/components/convert/PdfSourceList.vue'
 import { useFabricCanvas } from '@/composables/useFabricCanvas'
 import { fabricApiKey } from '@/composables/canvasContext'
@@ -23,6 +26,7 @@ import {
   copyImageBlob,
   downloadBlob,
   fileToBitmapMeta,
+  formatBytes,
   OPEN_ACCEPT,
   renameWithExt,
 } from '@/composables/useImageIO'
@@ -34,7 +38,7 @@ import { tableToLines } from '@/utils/ocrTable'
 import { recognizeImage } from '@/utils/ocrRecognize'
 import { imageToPpt, linesToDocx, tableToXlsx } from '@/utils/officeExport'
 import { exportPdfFromSheetImages } from '@/utils/pdfExport'
-import { buildPdfComposeSheet } from '@/utils/pdfCompose'
+import { buildPdfComposeSheet, rasterizePdfComposeSheet } from '@/utils/pdfCompose'
 import { scanImageBlob } from '@/utils/scanImage'
 import type { ExportFormat, ImageMeta, ThemePreference } from '@/types'
 import type { MessageKey } from '@/i18n/messages'
@@ -62,11 +66,21 @@ const emit = defineEmits<{
 const rootRef = ref<HTMLElement | null>(null)
 const stageBox = ref<HTMLElement | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
+const pdfSourceList = ref<{ importFiles: (files: FileList | File[] | null) => Promise<void> } | null>(
+  null,
+)
 const leaveVisible = ref(false)
 const leaveBusy = ref(false)
 const convertBusy = ref(false)
 const textVisible = ref(false)
 const extractedText = ref('')
+const pdfExportVisible = ref(false)
+const pdfExportPhase = ref<PdfExportPhase>('running')
+const pdfExportProgress = ref(0)
+const pdfExportStatus = ref('')
+const pdfExportError = ref('')
+const pdfExportFiles = ref<{ blob: Blob; name: string }[]>([])
+let pdfExportAbort = false
 /** Image blob captured when entering edit; “不保存” restores this cache. */
 const editBaseline = ref<Blob | null>(null)
 /** Browse-mode meta while PDF compose temporarily patches paper size onto meta. */
@@ -163,16 +177,22 @@ function onPick() {
 }
 
 async function onFileChange(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0]
-  if (file) await openFile(file)
-  ;(e.target as HTMLInputElement).value = ''
+  const input = e.target as HTMLInputElement
+  const files = input.files
+  if (workspace.mode === 'pdf' && files?.length) {
+    await pdfSourceList.value?.importFiles(files)
+  } else {
+    const file = files?.[0]
+    if (file) await openFile(file)
+  }
+  input.value = ''
 }
 
 function onDrop(e: DragEvent) {
   e.preventDefault()
   if (workspace.mode === 'pdf') {
     const files = Array.from(e.dataTransfer?.files ?? []).filter(isOpenableImageFile)
-    for (const file of files) void openFile(file)
+    if (files.length) void pdfSourceList.value?.importFiles(files)
     return
   }
   const file = e.dataTransfer?.files?.[0]
@@ -283,27 +303,91 @@ async function enterPdfMode() {
   await refreshPdfCompose()
 }
 
+function throwIfPdfExportAborted() {
+  if (!pdfExportAbort) return
+  const err = new Error('Aborted')
+  err.name = 'AbortError'
+  throw err
+}
+
+function closePdfExportDialog() {
+  pdfExportVisible.value = false
+  pdfExportFiles.value = []
+  pdfExportError.value = ''
+  pdfExportAbort = false
+}
+
+function cancelPdfExport() {
+  if (pdfExportPhase.value !== 'running') {
+    closePdfExportDialog()
+    return
+  }
+  pdfExportAbort = true
+  pdfExportStatus.value = t('convert.pdf.exportDialog.cancelling')
+}
+
+function downloadPdfExportFiles() {
+  for (const file of pdfExportFiles.value) downloadBlob(file.blob, file.name)
+}
+
+const pdfExportDownloadLabel = computed(() => {
+  const total = pdfExportFiles.value.reduce((sum, file) => sum + file.blob.size, 0)
+  const base = t('convert.pdf.exportDialog.download')
+  if (!total) return base
+  return `${base} (${formatBytes(total)})`
+})
+
 async function runPdfExport() {
   if (!pdfConvert.pageCount || pdfConvert.busy) return
   pdfConvert.busy = true
-  const loading = MessagePlugin.loading({
-    content: t('convert.pdf.exporting'),
-    duration: 0,
-  })
-  const prevIndex = pdfConvert.outputPageIndex
+  pdfExportAbort = false
+  pdfExportFiles.value = []
+  pdfExportError.value = ''
+  pdfExportPhase.value = 'running'
+  pdfExportProgress.value = 0
+  pdfExportStatus.value = t('convert.pdf.exportDialog.preparing')
+  pdfExportVisible.value = true
+
   try {
     const sheets: { blob: Blob; name?: string }[] = []
-    const total = pdfConvert.outputPageCount
+    const total = Math.max(1, pdfConvert.outputPageCount)
+    const watermark = pdfConvert.watermarkRecipe()
     for (let i = 0; i < total; i++) {
-      pdfConvert.setOutputPageIndex(i)
-      await refreshPdfCompose()
-      const blob = await api.exportBlob('image/jpeg', 0.92)
+      throwIfPdfExportAborted()
+      pdfExportStatus.value = t('convert.pdf.exportDialog.rendering')
+        .replace('{current}', String(i + 1))
+        .replace('{total}', String(total))
+      // Leave headroom for PDF packaging after all pages are rasterized.
+      pdfExportProgress.value = Math.round(((i + 0.35) / total) * 85)
+      // Offscreen raster — do not touch the live stage (avoids page/canvas flicker).
+      const sheet = buildPdfComposeSheet(pdfConvert.pages, {
+        paper: pdfConvert.paper,
+        orientation: pdfConvert.orientation,
+        marginPt: pdfConvert.effectiveMarginPt(),
+        stitchMode: pdfConvert.stitchMode,
+        layoutId: pdfConvert.layoutId,
+        exportMode: pdfConvert.exportMode,
+        outputPageIndex: i,
+        freePoses: pdfConvert.freePoses,
+        freeSheets: pdfConvert.freeSheets,
+      })
+      throwIfPdfExportAborted()
+      const blob = await rasterizePdfComposeSheet(sheet, {
+        watermark,
+        quality: 0.92,
+      })
+      throwIfPdfExportAborted()
       const first =
         pdfConvert.stitchMode === 'free'
           ? pdfConvert.pages.find((page) => pdfConvert.freeSheets[i]?.includes(page.id))
           : pdfConvert.pages[i * pdfConvert.cellsPerPage]
       sheets.push({ blob, name: first?.name })
+      pdfExportProgress.value = Math.round(((i + 1) / total) * 85)
     }
+
+    throwIfPdfExportAborted()
+    pdfExportStatus.value = t('convert.pdf.exportDialog.building')
+    pdfExportProgress.value = 90
     const result = await exportPdfFromSheetImages(sheets, {
       paper: pdfConvert.paper,
       orientation: pdfConvert.orientation,
@@ -311,19 +395,32 @@ async function runPdfExport() {
       exportKind: pdfConvert.exportKind,
       fileStem: fileStem(workspace.fileName || pdfConvert.pages[0]?.name || 'images'),
     })
-    if (result.mode === 'merge') downloadBlob(result.blob, result.name)
-    else for (const file of result.files) downloadBlob(file.blob, file.name)
-    MessagePlugin.success(t('convert.pdf.exported'))
+    throwIfPdfExportAborted()
+
+    pdfExportFiles.value =
+      result.mode === 'merge'
+        ? [{ blob: result.blob, name: result.name }]
+        : result.files.map((file) => ({ blob: file.blob, name: file.name }))
+    pdfExportProgress.value = 100
+    pdfExportStatus.value = t('convert.pdf.exportDialog.ready')
+    // Let the bar land on 100% briefly before swapping to the checkmark.
+    await new Promise<void>((resolve) => setTimeout(resolve, 220))
+    throwIfPdfExportAborted()
+    pdfExportPhase.value = 'done'
   } catch (e) {
-    console.error(e)
-    const msg = e instanceof Error && e.message ? e.message : t('convert.pdf.exportFailed')
-    MessagePlugin.error(msg)
-    emit('error', msg)
+    if (e instanceof Error && e.name === 'AbortError') {
+      pdfExportPhase.value = 'cancelled'
+      pdfExportStatus.value = t('convert.pdf.exportDialog.cancelled')
+    } else {
+      console.error(e)
+      const msg = e instanceof Error && e.message ? e.message : t('convert.pdf.exportFailed')
+      pdfExportPhase.value = 'error'
+      pdfExportError.value = msg
+      emit('error', msg)
+    }
   } finally {
-    pdfConvert.setOutputPageIndex(prevIndex)
-    await refreshPdfCompose()
-    MessagePlugin.close(loading)
     pdfConvert.busy = false
+    pdfExportAbort = false
   }
 }
 
@@ -646,7 +743,11 @@ async function onPaste(e: ClipboardEvent) {
     e.preventDefault()
     const file = clipboardImageAsFile(image)
     // Browse: open as the document. PDF: append a page. Edit: paste as a sticker.
-    if (workspace.mode === 'preview' || workspace.mode === 'pdf') {
+    if (workspace.mode === 'pdf') {
+      await pdfSourceList.value?.importFiles([file])
+      return
+    }
+    if (workspace.mode === 'preview') {
       await openFile(file)
       return
     }
@@ -680,6 +781,7 @@ watch(
     ] as const,
   () => {
     if (workspace.mode !== 'pdf') return
+    if (pdfConvert.composeSuspended) return
     if (!pdfConvert.outputPageCount) return
     void refreshPdfCompose()
   },
@@ -786,7 +888,12 @@ watch(
     />
 
     <div class="body">
-      <PdfSourceList v-if="isPdf" @empty="leavePdfMode" />
+      <PdfSourceList
+        v-if="isPdf"
+        ref="pdfSourceList"
+        @empty="leavePdfMode"
+        @compose="refreshPdfCompose"
+      />
       <div class="main-column">
         <div ref="stageBox" class="stage-wrap">
           <CanvasStage />
@@ -829,6 +936,17 @@ watch(
       </div>
     </t-dialog>
     <ConvertDialog />
+    <PdfExportDialog
+      v-model:visible="pdfExportVisible"
+      :phase="pdfExportPhase"
+      :progress="pdfExportProgress"
+      :status="pdfExportStatus"
+      :error="pdfExportError"
+      :download-label="pdfExportDownloadLabel"
+      @cancel="cancelPdfExport"
+      @download="downloadPdfExportFiles"
+      @close="closePdfExportDialog"
+    />
     <t-dialog
       v-model:visible="textVisible"
       :header="t('convert.text.title')"
