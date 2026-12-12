@@ -4,14 +4,16 @@ import {
   CloudUploadIcon,
   DeleteIcon,
   OrderAscendingIcon,
+  OrderDescendingIcon,
 } from 'tdesign-icons-vue-next'
 import { MessagePlugin } from 'tdesign-vue-next'
 import PdfImportDialog from '@/components/convert/PdfImportDialog.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import { useI18n } from '@/composables/useI18n'
 import { OPEN_ACCEPT } from '@/composables/useImageIO'
-import { usePdfConvertStore } from '@/stores/pdfConvert'
+import { usePdfConvertStore, type PdfPageSortMode } from '@/stores/pdfConvert'
 import { isOpenableImageFile } from '@/utils/imageFormats'
+import type { MessageKey } from '@/i18n/messages'
 
 const emit = defineEmits<{
   empty: []
@@ -29,12 +31,30 @@ const importVisible = ref(false)
 const importProgress = ref(0)
 const importStatus = ref('')
 const importDetail = ref('')
+const importRunning = ref(false)
 let importAbort = false
-let importRunning = false
+const dragFromIndex = ref<number | null>(null)
+const dragOverIndex = ref<number | null>(null)
 
 const pageCountLabel = computed(() =>
-  t('convert.pdf.pageCount').replace('{n}', String(pdf.pageCount)),
+  t('convert.pdf.sourceCount').replace('{n}', String(pdf.pageCount)),
 )
+
+const sortDisabled = computed(() => !pdf.pageCount || importRunning.value)
+
+const sortPopupProps = {
+  attach: 'body',
+  zIndex: 5600,
+} as const
+
+const sortLabelKey: Record<PdfPageSortMode, MessageKey> = {
+  custom: 'convert.pdf.sortCustom',
+  name: 'convert.pdf.sortName',
+  nameDesc: 'convert.pdf.sortNameDesc',
+}
+
+const sortLabel = computed(() => t(sortLabelKey[pdf.sortMode]))
+const sortDescending = computed(() => pdf.sortMode === 'nameDesc')
 
 function requestComposeIfNeeded(beforeSig: string) {
   const afterSig = pdf.currentSheetSignature()
@@ -42,14 +62,15 @@ function requestComposeIfNeeded(beforeSig: string) {
 }
 
 async function importFiles(files: FileList | File[] | null) {
-  if (!files?.length || importRunning) return
+  if (!files?.length || importRunning.value) return
+  // Snapshot immediately — FileList from <input> is cleared when value is reset.
   const queue = Array.from(files).filter(isOpenableImageFile)
   if (!queue.length) {
     MessagePlugin.warning(t('convert.pdf.noValidImage'))
     return
   }
 
-  importRunning = true
+  importRunning.value = true
   importAbort = false
   const beforeSig = pdf.currentSheetSignature()
   const showDialog = queue.length > 1
@@ -92,8 +113,12 @@ async function importFiles(files: FileList | File[] | null) {
       }
     }
   } finally {
+    // Keep name sorts consistent after append; leave custom order as appended.
+    if (added && (pdf.sortMode === 'name' || pdf.sortMode === 'nameDesc')) {
+      pdf.sortPages(pdf.sortMode)
+    }
     pdf.setComposeSuspended(false)
-    importRunning = false
+    importRunning.value = false
     importVisible.value = false
     importAbort = false
     if (!added && !importAbort) MessagePlugin.warning(t('convert.pdf.noValidImage'))
@@ -106,7 +131,7 @@ async function importFiles(files: FileList | File[] | null) {
 }
 
 function cancelImport() {
-  if (!importRunning) {
+  if (!importRunning.value) {
     importVisible.value = false
     return
   }
@@ -148,11 +173,50 @@ function pickFiles() {
   fileInput.value?.click()
 }
 
-function onSort(item: any) {
+function applySort(mode: string | number | undefined) {
+  const value = String(mode ?? '')
+  if (value !== 'custom' && value !== 'name' && value !== 'nameDesc') return
   const beforeSig = pdf.currentSheetSignature()
-  if (String(item?.value) === 'name') pdf.sortPagesByName()
-  else pdf.reversePages()
+  pdf.sortPages(value)
   requestComposeIfNeeded(beforeSig)
+}
+
+function isActiveSort(mode: PdfPageSortMode) {
+  return pdf.sortMode === mode
+}
+
+function onRowDragStart(index: number, e: DragEvent) {
+  if (importRunning.value || pdf.pageCount < 2) {
+    e.preventDefault()
+    return
+  }
+  dragFromIndex.value = index
+  dragOverIndex.value = index
+  e.dataTransfer?.setData('text/plain', String(index))
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
+}
+
+function onRowDragOver(index: number, e: DragEvent) {
+  if (dragFromIndex.value == null) return
+  e.preventDefault()
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move'
+  dragOverIndex.value = index
+}
+
+function onRowDrop(index: number, e: DragEvent) {
+  e.preventDefault()
+  const from = dragFromIndex.value
+  dragFromIndex.value = null
+  dragOverIndex.value = null
+  if (from == null || from === index) return
+  const beforeSig = pdf.currentSheetSignature()
+  pdf.movePage(from, index)
+  requestComposeIfNeeded(beforeSig)
+}
+
+function onRowDragEnd() {
+  dragFromIndex.value = null
+  dragOverIndex.value = null
 }
 
 function removeOne(id: string) {
@@ -205,20 +269,51 @@ defineExpose({ importFiles })
       </button>
 
       <div class="list-toolbar">
-        <span class="count">{{ pageCountLabel }}</span>
+        <span class="count" :title="t('convert.pdf.reorderHint')">{{ pageCountLabel }}</span>
         <div class="actions">
           <t-dropdown
-            :options="[
-              { content: t('convert.pdf.sortName'), value: 'name' },
-              { content: t('convert.pdf.sortReverse'), value: 'reverse' },
-            ]"
             trigger="click"
-            @click="onSort"
+            :disabled="sortDisabled"
+            :popup-props="sortPopupProps"
           >
-            <t-button variant="text" size="small" :disabled="!pdf.pageCount || importRunning">
-              <template #icon><order-ascending-icon /></template>
-              {{ t('convert.pdf.sort') }}
+            <t-button
+              class="sort-btn"
+              variant="text"
+              size="small"
+              :disabled="sortDisabled"
+              :title="sortLabel"
+            >
+              <template #icon>
+                <order-descending-icon v-if="sortDescending" />
+                <order-ascending-icon v-else />
+              </template>
+              {{ sortLabel }}
             </t-button>
+            <template #dropdown>
+              <t-dropdown-menu>
+                <t-dropdown-item
+                  value="custom"
+                  :active="isActiveSort('custom')"
+                  @click="() => applySort('custom')"
+                >
+                  {{ t('convert.pdf.sortCustom') }}
+                </t-dropdown-item>
+                <t-dropdown-item
+                  value="name"
+                  :active="isActiveSort('name')"
+                  @click="() => applySort('name')"
+                >
+                  {{ t('convert.pdf.sortName') }}
+                </t-dropdown-item>
+                <t-dropdown-item
+                  value="nameDesc"
+                  :active="isActiveSort('nameDesc')"
+                  @click="() => applySort('nameDesc')"
+                >
+                  {{ t('convert.pdf.sortNameDesc') }}
+                </t-dropdown-item>
+              </t-dropdown-menu>
+            </template>
           </t-dropdown>
         </div>
       </div>
@@ -230,10 +325,18 @@ defineExpose({ importFiles })
         :key="page.id"
         class="list-row"
         role="listitem"
+        draggable="true"
         :class="{
           active: pdf.activeSourceId === page.id,
           onPage: isOnCurrentFreeSheet(page.id),
+          dragging: dragFromIndex === index,
+          dragOver: dragOverIndex === index && dragFromIndex !== index,
         }"
+        :title="t('convert.pdf.reorderHint')"
+        @dragstart="onRowDragStart(index, $event)"
+        @dragover="onRowDragOver(index, $event)"
+        @drop="onRowDrop(index, $event)"
+        @dragend="onRowDragEnd"
       >
         <button
           type="button"
@@ -356,9 +459,21 @@ defineExpose({ importFiles })
   white-space: nowrap;
 }
 .actions {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 0;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.sort-btn {
+  max-width: 7.5em;
+}
+.sort-btn :deep(.t-button__text) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .list-body {
   flex: 1;
@@ -396,9 +511,18 @@ defineExpose({ importFiles })
   border: 1px solid transparent;
   border-radius: 8px;
   box-sizing: border-box;
+  cursor: grab;
 }
 .list-row + .list-row {
   margin-top: 2px;
+}
+.list-row.dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+.list-row.dragOver {
+  border-color: var(--tt-brand);
+  background: color-mix(in srgb, var(--tt-brand) 14%, var(--tt-workspace-bg));
 }
 .list-row:hover,
 .list-row.active {

@@ -26,9 +26,18 @@ export type PdfPageItem = {
   url: string
   width: number
   height: number
+  /** Monotonic import / selection order (stable across renames). */
+  seq: number
   /** Owned blob for export; revoked with the page. */
   blob: Blob
 }
+
+/**
+ * How the source list is ordered.
+ * `custom` = current manual / received order (via `seq`); name modes re-sort by filename.
+ * Native file-picker click order is unavailable on Web — desktop can add “selection order” later.
+ */
+export type PdfPageSortMode = 'custom' | 'name' | 'nameDesc'
 
 /** Free-stitch pose on the PDF paper (document px, center origin). */
 export type PdfFreePose = {
@@ -90,6 +99,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
    * Caller must refresh once afterward if the current sheet actually changed.
    */
   const composeSuspended = ref(false)
+  /** Current source-list sort; default is name ascending. */
+  const sortMode = ref<PdfPageSortMode>('name')
   /** 0-based index into composed PDF output sheets. */
   const outputPageIndex = ref(0)
   const freePoses = ref<Record<string, PdfFreePose>>({})
@@ -133,6 +144,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     freePoses.value = {}
     freeSheets.value = []
     activeSourceId.value = null
+    sortMode.value = 'name'
   }
 
   function setOutputPageIndex(next: number) {
@@ -373,12 +385,14 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   async function addFromBlob(blob: Blob, name: string) {
     const bitmap = await createImageBitmap(blob)
     const url = URL.createObjectURL(blob)
+    const seq = ++pageSeq
     const item: PdfPageItem = {
-      id: `pdf-page-${++pageSeq}`,
-      name: name || `page-${pageSeq}.png`,
+      id: `pdf-page-${seq}`,
+      name: name || `page-${seq}.png`,
       url,
       width: bitmap.width,
       height: bitmap.height,
+      seq,
       blob,
     }
     bitmap.close()
@@ -397,14 +411,35 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     stripPosesForSource(id)
   }
 
-  function reversePages() {
-    pages.value = [...pages.value].reverse()
+  function sortPages(mode: PdfPageSortMode) {
+    const next = [...pages.value]
+    if (mode === 'custom') {
+      next.sort((a, b) => a.seq - b.seq)
+    } else if (mode === 'name') {
+      next.sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+      )
+    } else {
+      next.sort((a, b) =>
+        b.name.localeCompare(a.name, undefined, { numeric: true, sensitivity: 'base' }),
+      )
+    }
+    pages.value = next
+    sortMode.value = mode
   }
 
-  function sortPagesByName() {
-    pages.value = [...pages.value].sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
-    )
+  /**
+   * Drag-reorder the source list. Renumbers `seq` and switches to custom order.
+   */
+  function movePage(fromIndex: number, toIndex: number) {
+    const from = Math.max(0, Math.min(pages.value.length - 1, Math.round(fromIndex)))
+    const to = Math.max(0, Math.min(pages.value.length - 1, Math.round(toIndex)))
+    if (from === to) return
+    const next = [...pages.value]
+    const [item] = next.splice(from, 1)
+    next.splice(to, 0, item)
+    pages.value = next.map((page, index) => ({ ...page, seq: index + 1 }))
+    sortMode.value = 'custom'
   }
 
   return {
@@ -428,6 +463,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportKind,
     busy,
     composeSuspended,
+    sortMode,
     outputPageIndex,
     freePoses,
     freeSheets,
@@ -442,8 +478,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     resetAll,
     addFromBlob,
     removePage,
-    reversePages,
-    sortPagesByName,
+    sortPages,
+    movePage,
     setOutputPageIndex,
     setFreePose,
     getFreePose,
