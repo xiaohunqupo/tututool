@@ -31,7 +31,7 @@
   const { encodeImageSource, decodeImageToCanvas, decodeToDisplayBlob } = codecs
 
   // --- registry sanity ---
-  if (EXPORT_FORMAT_OPTIONS.length >= 8) pass('registry:export-count')
+  if (EXPORT_FORMAT_OPTIONS.length >= 9) pass('registry:export-count')
   else fail('registry:export-count', `got ${EXPORT_FORMAT_OPTIONS.length}`)
 
   const requiredMimes = [
@@ -40,6 +40,7 @@
     'image/webp',
     'image/avif',
     'image/gif',
+    'image/apng',
     'image/bmp',
     'image/tiff',
     'image/x-icon',
@@ -67,6 +68,7 @@
     ['b.HEIC', 'image/heic'],
     ['c.ico', 'image/x-icon'],
     ['d.svg', 'image/svg+xml'],
+    ['anim.apng', 'image/apng'],
   ]
   for (const [name, expectMime] of mimeCases) {
     const got = mimeFromFileName(name)
@@ -183,6 +185,51 @@
     else fail('decode:svg', `${canvas.width}x${canvas.height}`)
   } catch (e) {
     fail('decode:svg', e instanceof Error ? e.message : e)
+  }
+
+  // --- animated GIF / APNG encode → decode ---
+  try {
+    const animated = await import('/src/utils/animatedImage.ts')
+    const solid = (r, g, b, delayMs) => {
+      // UPNG APNG encode/decode is unreliable below ~8×8; use 16×16 for probes.
+      const width = 16
+      const height = 16
+      const rgba = new Uint8ClampedArray(width * height * 4)
+      for (let i = 0; i < width * height; i++) {
+        const o = i * 4
+        rgba[o] = r
+        rgba[o + 1] = g
+        rgba[o + 2] = b
+        rgba[o + 3] = 255
+      }
+      return { rgba, width, height, delayMs }
+    }
+    for (const kind of ['gif', 'apng']) {
+      const tag = `animated:${kind}`
+      try {
+        const frames = [solid(255, 0, 0, 120), solid(0, 255, 0, 200)]
+        const blob = await animated.encodeAnimated(kind, frames, 2)
+        const decoded = await animated.decodeAnimated(blob)
+        if (
+          decoded.kind === kind &&
+          decoded.frames.length === 2 &&
+          decoded.loop === 2 &&
+          decoded.frames[0].delayMs === 120 &&
+          decoded.frames[1].delayMs === 200
+        ) {
+          pass(tag)
+        } else {
+          fail(
+            tag,
+            `kind=${decoded.kind} n=${decoded.frames.length} loop=${decoded.loop} d=${decoded.frames.map((f) => f.delayMs).join(',')}`,
+          )
+        }
+      } catch (e) {
+        fail(tag, e instanceof Error ? e.message : e)
+      }
+    }
+  } catch (e) {
+    fail('animated:import', e instanceof Error ? e.message : e)
   }
 
   return {

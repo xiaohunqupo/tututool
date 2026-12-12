@@ -42,7 +42,7 @@ const compressEnabled = computed(() => {
   if (sourceBlob.value && isCompressUnsupportedSource(sourceBlob.value)) return false
   // Workspace objectUrl is usually a decoded raster; also check original mime.
   const srcType = (workspace.meta?.type || '').toLowerCase()
-  if (srcType === 'image/gif' || srcType === 'image/svg+xml') return false
+  if (srcType === 'image/gif' || srcType === 'image/apng' || srcType === 'image/svg+xml') return false
   return true
 })
 

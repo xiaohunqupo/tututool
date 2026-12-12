@@ -5,6 +5,11 @@ import {
   ArrowUpIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  PauseIcon,
+  PlayIcon,
+  PreviousIcon,
+  NextIcon,
+  ReplayIcon,
   ZoomInIcon,
   ZoomOutIcon,
   FullscreenIcon,
@@ -13,6 +18,7 @@ import {
 } from 'tdesign-icons-vue-next'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
+import { useAnimationStore } from '@/stores/animation'
 import { formatBytes } from '@/composables/useImageIO'
 import { useI18n } from '@/composables/useI18n'
 import type { ViewScaleMode } from '@/types'
@@ -25,13 +31,33 @@ const emit = defineEmits<{
   fit: []
   fullscreen: []
   'zoom-to': [zoom: number]
+  'anim-play-toggle': []
+  'anim-prev': []
+  'anim-next': []
+  'anim-first': []
+  'anim-last': []
+  'anim-replay': []
 }>()
 
 const workspace = useWorkspaceStore()
 const pdf = usePdfConvertStore()
+const animation = useAnimationStore()
 const { t } = useI18n()
 
 const isPdf = computed(() => workspace.mode === 'pdf')
+const showAnimTransport = computed(() => !isPdf.value && animation.active)
+const animCanStep = computed(() => animation.frameCount > 1)
+const animAtStart = computed(() => animation.activeFrameIndex <= 0)
+const animAtEnd = computed(
+  () =>
+    animation.activeFrameIndex < 0 ||
+    animation.activeFrameIndex >= animation.frameCount - 1,
+)
+const animFrameLabel = computed(() => {
+  const idx = animation.activeFrameIndex
+  if (idx < 0 || !animation.frameCount) return '—'
+  return `${idx + 1} / ${animation.frameCount}`
+})
 const pageDrafting = ref(false)
 const pageInput = ref('1')
 
@@ -126,7 +152,10 @@ function onPageKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <footer class="status" :class="{ pdf: isPdf }">
+  <!--
+    balanced (= pdf | anim): 左/右按内容宽，中间占剩余并在槽内相对居中。
+  -->
+  <footer class="status" :class="{ balanced: isPdf || showAnimTransport }">
     <div class="left">
       <template v-if="!isPdf">
         <span class="chip">{{ sizeText }}</span>
@@ -210,6 +239,84 @@ function onPageKeydown(e: KeyboardEvent) {
         </t-button>
       </t-tooltip>
     </div>
+    <div v-else-if="showAnimTransport" class="center" role="group" :aria-label="t('animation.transport')">
+      <t-tooltip :content="t('animation.firstFrame')">
+        <t-button
+          variant="text"
+          shape="square"
+          size="small"
+          :disabled="!animCanStep || (!animation.playing && animAtStart)"
+          :aria-label="t('animation.firstFrame')"
+          @click="emit('anim-first')"
+        >
+          <template #icon><previous-icon /></template>
+        </t-button>
+      </t-tooltip>
+      <t-tooltip :content="t('animation.prevFrame')">
+        <t-button
+          variant="text"
+          shape="square"
+          size="small"
+          :disabled="!animCanStep"
+          :aria-label="t('animation.prevFrame')"
+          @click="emit('anim-prev')"
+        >
+          <template #icon><chevron-left-icon /></template>
+        </t-button>
+      </t-tooltip>
+      <t-tooltip :content="animation.playing ? t('animation.pause') : t('animation.play')">
+        <t-button
+          variant="text"
+          shape="square"
+          size="small"
+          :disabled="!animCanStep"
+          :aria-label="animation.playing ? t('animation.pause') : t('animation.play')"
+          @click="emit('anim-play-toggle')"
+        >
+          <template #icon>
+            <pause-icon v-if="animation.playing" />
+            <play-icon v-else />
+          </template>
+        </t-button>
+      </t-tooltip>
+      <t-tooltip :content="t('animation.nextFrame')">
+        <t-button
+          variant="text"
+          shape="square"
+          size="small"
+          :disabled="!animCanStep"
+          :aria-label="t('animation.nextFrame')"
+          @click="emit('anim-next')"
+        >
+          <template #icon><chevron-right-icon /></template>
+        </t-button>
+      </t-tooltip>
+      <t-tooltip :content="t('animation.lastFrame')">
+        <t-button
+          variant="text"
+          shape="square"
+          size="small"
+          :disabled="!animCanStep || (!animation.playing && animAtEnd)"
+          :aria-label="t('animation.lastFrame')"
+          @click="emit('anim-last')"
+        >
+          <template #icon><next-icon /></template>
+        </t-button>
+      </t-tooltip>
+      <t-tooltip :content="t('animation.replay')">
+        <t-button
+          variant="text"
+          shape="square"
+          size="small"
+          :disabled="!animCanStep"
+          :aria-label="t('animation.replay')"
+          @click="emit('anim-replay')"
+        >
+          <template #icon><replay-icon /></template>
+        </t-button>
+      </t-tooltip>
+      <span class="chip anim-frame">{{ animFrameLabel }}</span>
+    </div>
     <div class="right">
       <t-radio-group
         v-if="showViewScaleMode"
@@ -291,10 +398,20 @@ function onPageKeydown(e: KeyboardEvent) {
   font-size: 12px;
   flex-shrink: 0;
 }
-.status.pdf {
+/*
+  假布局：左/右按内容定宽，中间吃剩余宽度并在槽内相对居中
+  （不是整栏绝对居中，也不会把左侧撑成等宽空槽挤掉右侧）。
+*/
+.status.balanced {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  gap: 8px;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: center;
+  column-gap: 12px;
+}
+.anim-frame {
+  min-width: 3.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 .left,
 .center,
@@ -302,12 +419,21 @@ function onPageKeydown(e: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+.left {
+  white-space: nowrap;
+  justify-self: start;
 }
 .center {
   justify-content: center;
+  justify-self: stretch;
+  width: 100%;
 }
 .right {
   justify-content: flex-end;
+  justify-self: end;
+  flex-wrap: nowrap;
 }
 .sep {
   opacity: 0.5;

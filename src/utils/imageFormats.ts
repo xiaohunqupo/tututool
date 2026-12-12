@@ -24,6 +24,7 @@ export const EXPORT_FORMAT_OPTIONS: ExportFormatOption[] = [
   { mime: 'image/webp', label: 'WebP', ext: 'webp', quality: true, opaqueBackground: false },
   { mime: 'image/avif', label: 'AVIF', ext: 'avif', quality: true, opaqueBackground: false },
   { mime: 'image/gif', label: 'GIF', ext: 'gif', quality: false, opaqueBackground: false },
+  { mime: 'image/apng', label: 'APNG', ext: 'apng', quality: false, opaqueBackground: false },
   { mime: 'image/bmp', label: 'BMP', ext: 'bmp', quality: false, opaqueBackground: true },
   { mime: 'image/tiff', label: 'TIFF', ext: 'tiff', quality: false, opaqueBackground: false },
   { mime: 'image/x-icon', label: 'ICO', ext: 'ico', quality: false, opaqueBackground: false },
@@ -38,6 +39,7 @@ export const OPEN_ACCEPT = [
   'image/webp',
   'image/avif',
   'image/gif',
+  'image/apng',
   'image/bmp',
   'image/tiff',
   'image/x-icon',
@@ -50,6 +52,7 @@ export const OPEN_ACCEPT = [
   '.heic',
   '.heif',
   '.ico',
+  '.apng',
   'image/*',
 ].join(',')
 
@@ -61,6 +64,7 @@ const EXT_MIME: Record<string, string> = {
   webp: 'image/webp',
   avif: 'image/avif',
   gif: 'image/gif',
+  apng: 'image/apng',
   bmp: 'image/bmp',
   tif: 'image/tiff',
   tiff: 'image/tiff',
@@ -130,6 +134,7 @@ export function isBrowserDecodableMime(mime: string): boolean {
     mime === 'image/jpeg' ||
     mime === 'image/webp' ||
     mime === 'image/gif' ||
+    mime === 'image/apng' ||
     mime === 'image/bmp' ||
     mime === 'image/avif' ||
     mime === 'image/svg+xml' ||
@@ -137,6 +142,10 @@ export function isBrowserDecodableMime(mime: string): boolean {
     mime === 'image/vnd.microsoft.icon' ||
     mime === 'image/*'
   )
+}
+
+export function isAnimatedMime(mime: string): boolean {
+  return mime === 'image/gif' || mime === 'image/apng'
 }
 
 export function isOpenableImageFile(file: File): boolean {

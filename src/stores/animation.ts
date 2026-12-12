@@ -1,0 +1,419 @@
+import { computed, ref } from 'vue'
+import { defineStore } from 'pinia'
+import {
+  blobToRgbaFrame,
+  decodeAnimated,
+  encodeAnimated,
+  framePixelsToPngBlob,
+  mimeForAnimatedKind,
+  type AnimatedKind,
+  type DecodedAnimation,
+  type EncodeAnimatedFrame,
+} from '@/utils/animatedImage'
+
+export type AnimationFrame = {
+  id: string
+  delayMs: number
+  width: number
+  height: number
+  /** Object URL of a PNG snapshot for thumbs / Fabric load. */
+  url: string
+  /** Kept for encode without re-fetch when possible. */
+  rgba: Uint8ClampedArray
+}
+
+function newId(): string {
+  return `frm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+function revokeUrl(url: string | null | undefined) {
+  if (url) URL.revokeObjectURL(url)
+}
+
+export const useAnimationStore = defineStore('animation', () => {
+  const kind = ref<AnimatedKind | null>(null)
+  /** 0 = infinite */
+  const loop = ref(0)
+  const frames = ref<AnimationFrame[]>([])
+  const selectedIds = ref<string[]>([])
+  const activeId = ref<string | null>(null)
+  const playing = ref(false)
+  let playTimer: ReturnType<typeof setTimeout> | null = null
+
+  const active = computed(() => kind.value != null && frames.value.length > 0)
+  const frameCount = computed(() => frames.value.length)
+  const activeFrame = computed(
+    () => frames.value.find((f) => f.id === activeId.value) ?? frames.value[0] ?? null,
+  )
+  const selectedFrames = computed(() =>
+    frames.value.filter((f) => selectedIds.value.includes(f.id)),
+  )
+  /** Delay shown in tools: active frame, or shared value when multi-select agrees. */
+  const selectionDelayMs = computed(() => {
+    const sel = selectedFrames.value
+    if (!sel.length) return activeFrame.value?.delayMs ?? 100
+    const first = sel[0]!.delayMs
+    return sel.every((f) => f.delayMs === first) ? first : first
+  })
+
+  function stopPlayback() {
+    playing.value = false
+    if (playTimer) {
+      clearTimeout(playTimer)
+      playTimer = null
+    }
+  }
+
+  function clearFrames() {
+    stopPlayback()
+    for (const f of frames.value) revokeUrl(f.url)
+    frames.value = []
+    selectedIds.value = []
+    activeId.value = null
+    kind.value = null
+    loop.value = 0
+  }
+
+  async function loadFromDecoded(decoded: DecodedAnimation) {
+    clearFrames()
+    kind.value = decoded.kind
+    loop.value = decoded.loop
+    const next: AnimationFrame[] = []
+    for (const fr of decoded.frames) {
+      const blob = await framePixelsToPngBlob(fr)
+      const url = URL.createObjectURL(blob)
+      next.push({
+        id: newId(),
+        delayMs: fr.delayMs,
+        width: fr.width,
+        height: fr.height,
+        url,
+        rgba: fr.rgba,
+      })
+    }
+    frames.value = next
+    const first = next[0]
+    if (first) {
+      activeId.value = first.id
+      selectedIds.value = [first.id]
+    }
+  }
+
+  async function loadFromBlob(blob: Blob | File) {
+    const decoded = await decodeAnimated(blob)
+    await loadFromDecoded(decoded)
+    return decoded
+  }
+
+  function setLoop(value: number) {
+    loop.value = Math.max(0, Math.min(0xffff, Math.round(value) || 0))
+  }
+
+  function setDelayForSelection(delayMs: number) {
+    const ms = Math.max(10, Math.min(60_000, Math.round(delayMs) || 100))
+    const ids = new Set(selectedIds.value.length ? selectedIds.value : activeId.value ? [activeId.value] : [])
+    frames.value = frames.value.map((f) => (ids.has(f.id) ? { ...f, delayMs: ms } : f))
+  }
+
+  function select(id: string, opts?: { toggle?: boolean; range?: boolean }) {
+    const index = frames.value.findIndex((f) => f.id === id)
+    if (index < 0) return
+
+    if (opts?.range && activeId.value) {
+      const from = frames.value.findIndex((f) => f.id === activeId.value)
+      if (from >= 0) {
+        const lo = Math.min(from, index)
+        const hi = Math.max(from, index)
+        selectedIds.value = frames.value.slice(lo, hi + 1).map((f) => f.id)
+        activeId.value = id
+        return
+      }
+    }
+
+    if (opts?.toggle) {
+      const set = new Set(selectedIds.value)
+      if (set.has(id) && set.size > 1) set.delete(id)
+      else set.add(id)
+      selectedIds.value = Array.from(set)
+      activeId.value = id
+      return
+    }
+
+    selectedIds.value = [id]
+    activeId.value = id
+  }
+
+  function setSelection(ids: string[], active?: string) {
+    const valid = ids.filter((id) => frames.value.some((f) => f.id === id))
+    if (!valid.length) return
+    selectedIds.value = valid
+    activeId.value = active && valid.includes(active) ? active : valid[valid.length - 1]!
+  }
+
+  function reorder(fromIndex: number, toIndex: number) {
+    if (fromIndex === toIndex) return
+    const list = frames.value.slice()
+    if (fromIndex < 0 || fromIndex >= list.length || toIndex < 0 || toIndex >= list.length) return
+    const [item] = list.splice(fromIndex, 1)
+    if (!item) return
+    list.splice(toIndex, 0, item)
+    frames.value = list
+  }
+
+  async function writePixelsToIds(
+    ids: string[],
+    rgba: Uint8ClampedArray,
+    width: number,
+    height: number,
+  ) {
+    const idSet = new Set(ids)
+    const next = frames.value.slice()
+    for (let i = 0; i < next.length; i++) {
+      const f = next[i]!
+      if (!idSet.has(f.id)) continue
+      const copy = new Uint8ClampedArray(rgba)
+      const blob = await framePixelsToPngBlob({
+        rgba: copy,
+        width,
+        height,
+        delayMs: f.delayMs,
+      })
+      revokeUrl(f.url)
+      next[i] = {
+        ...f,
+        width,
+        height,
+        rgba: copy,
+        url: URL.createObjectURL(blob),
+      }
+    }
+    frames.value = next
+  }
+
+  async function bakeBlobToSelection(blob: Blob) {
+    const ids = selectedIds.value.length
+      ? selectedIds.value
+      : activeId.value
+        ? [activeId.value]
+        : []
+    if (!ids.length) return
+    const delay = activeFrame.value?.delayMs ?? 100
+    const frame = await blobToRgbaFrame(blob, delay)
+    await writePixelsToIds(ids, frame.rgba, frame.width, frame.height)
+  }
+
+  async function duplicateSelection() {
+    const sel = selectedFrames.value
+    if (!sel.length) return
+    const insertAt =
+      Math.max(...sel.map((f) => frames.value.findIndex((x) => x.id === f.id))) + 1
+    const clones: AnimationFrame[] = []
+    for (const f of sel) {
+      const rgba = new Uint8ClampedArray(f.rgba)
+      const blob = await framePixelsToPngBlob({
+        rgba,
+        width: f.width,
+        height: f.height,
+        delayMs: f.delayMs,
+      })
+      clones.push({
+        id: newId(),
+        delayMs: f.delayMs,
+        width: f.width,
+        height: f.height,
+        url: URL.createObjectURL(blob),
+        rgba,
+      })
+    }
+    const list = frames.value.slice()
+    list.splice(insertAt, 0, ...clones)
+    frames.value = list
+    selectedIds.value = clones.map((c) => c.id)
+    activeId.value = clones[clones.length - 1]!.id
+  }
+
+  async function addBlankFrame(opts?: { width?: number; height?: number; delayMs?: number }) {
+    const refFrame = activeFrame.value || frames.value[0]
+    const width = opts?.width || refFrame?.width || 1
+    const height = opts?.height || refFrame?.height || 1
+    const delayMs = opts?.delayMs || refFrame?.delayMs || 100
+    const rgba = new Uint8ClampedArray(width * height * 4)
+    const blob = await framePixelsToPngBlob({ rgba, width, height, delayMs })
+    const frame: AnimationFrame = {
+      id: newId(),
+      delayMs,
+      width,
+      height,
+      url: URL.createObjectURL(blob),
+      rgba,
+    }
+    const idx = activeId.value
+      ? frames.value.findIndex((f) => f.id === activeId.value) + 1
+      : frames.value.length
+    const list = frames.value.slice()
+    list.splice(Math.max(0, idx), 0, frame)
+    frames.value = list
+    selectedIds.value = [frame.id]
+    activeId.value = frame.id
+  }
+
+  async function addFromBlob(blob: Blob, delayMs?: number) {
+    const delay = delayMs ?? activeFrame.value?.delayMs ?? 100
+    const framePx = await blobToRgbaFrame(blob, delay)
+    const png = await framePixelsToPngBlob(framePx)
+    const frame: AnimationFrame = {
+      id: newId(),
+      delayMs: delay,
+      width: framePx.width,
+      height: framePx.height,
+      url: URL.createObjectURL(png),
+      rgba: framePx.rgba,
+    }
+    const idx = activeId.value
+      ? frames.value.findIndex((f) => f.id === activeId.value) + 1
+      : frames.value.length
+    const list = frames.value.slice()
+    list.splice(Math.max(0, idx), 0, frame)
+    frames.value = list
+    selectedIds.value = [frame.id]
+    activeId.value = frame.id
+  }
+
+  function removeSelection() {
+    const ids = new Set(selectedIds.value)
+    if (!ids.size) return
+    if (frames.value.length - ids.size < 1) {
+      // Keep at least one frame — clear selection to sole survivor if deleting all.
+      if (frames.value.length === 1) return
+      // Delete all but first remaining
+    }
+    const kept = frames.value.filter((f) => !ids.has(f.id))
+    if (!kept.length) return
+    for (const f of frames.value) {
+      if (ids.has(f.id)) revokeUrl(f.url)
+    }
+    frames.value = kept
+    const nextActive =
+      kept.find((f) => f.id === activeId.value) || kept[Math.min(kept.length - 1, 0)]!
+    activeId.value = nextActive.id
+    selectedIds.value = [nextActive.id]
+  }
+
+  function toEncodeFrames(): EncodeAnimatedFrame[] {
+    return frames.value.map((f) => ({
+      rgba: f.rgba,
+      width: f.width,
+      height: f.height,
+      delayMs: f.delayMs,
+    }))
+  }
+
+  async function encodeCurrent(): Promise<Blob> {
+    if (!kind.value || !frames.value.length) throw new Error('无动画可导出')
+    return encodeAnimated(kind.value, toEncodeFrames(), loop.value)
+  }
+
+  function mime(): string {
+    return kind.value ? mimeForAnimatedKind(kind.value) : 'application/octet-stream'
+  }
+
+  /** Always stop then start from the current active frame (hold its delay, then advance). */
+  function startPlay(onFrame: (frame: AnimationFrame) => void) {
+    stopPlayback()
+    if (frames.value.length < 2) return
+    playing.value = true
+
+    const tick = () => {
+      if (!playing.value || !frames.value.length) {
+        stopPlayback()
+        return
+      }
+      const list = frames.value
+      const curIdx = list.findIndex((f) => f.id === activeId.value)
+      const nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % list.length
+      const next = list[nextIdx]!
+      activeId.value = next.id
+      selectedIds.value = [next.id]
+      onFrame(next)
+      playTimer = setTimeout(tick, next.delayMs)
+    }
+
+    const cur = activeFrame.value || frames.value[0]!
+    playTimer = setTimeout(tick, cur.delayMs)
+  }
+
+  function togglePlay(onFrame: (frame: AnimationFrame) => void) {
+    if (playing.value) {
+      stopPlayback()
+      return
+    }
+    startPlay(onFrame)
+  }
+
+  /** Step active frame without baking; returns the new frame or null. */
+  function stepFrame(delta: number): AnimationFrame | null {
+    if (frames.value.length < 2) return null
+    stopPlayback()
+    const list = frames.value
+    const curIdx = list.findIndex((f) => f.id === activeId.value)
+    const base = curIdx < 0 ? 0 : curIdx
+    const nextIdx = (base + delta + list.length) % list.length
+    const next = list[nextIdx]!
+    activeId.value = next.id
+    selectedIds.value = [next.id]
+    return next
+  }
+
+  /** Jump to absolute frame index (clamped); stops playback. */
+  function jumpToIndex(index: number): AnimationFrame | null {
+    if (!frames.value.length) return null
+    stopPlayback()
+    const nextIdx = Math.min(frames.value.length - 1, Math.max(0, Math.round(index)))
+    const next = frames.value[nextIdx]!
+    activeId.value = next.id
+    selectedIds.value = [next.id]
+    return next
+  }
+
+  const activeFrameIndex = computed(() => {
+    if (!activeId.value) return -1
+    return frames.value.findIndex((f) => f.id === activeId.value)
+  })
+
+  return {
+    kind,
+    loop,
+    frames,
+    selectedIds,
+    activeId,
+    playing,
+    active,
+    frameCount,
+    activeFrame,
+    activeFrameIndex,
+    selectedFrames,
+    selectionDelayMs,
+    clearFrames,
+    loadFromDecoded,
+    loadFromBlob,
+    setLoop,
+    setDelayForSelection,
+    select,
+    setSelection,
+    reorder,
+    writePixelsToIds,
+    bakeBlobToSelection,
+    duplicateSelection,
+    addBlankFrame,
+    addFromBlob,
+    removeSelection,
+    toEncodeFrames,
+    encodeCurrent,
+    mime,
+    stopPlayback,
+    togglePlay,
+    startPlay,
+    stepFrame,
+    jumpToIndex,
+  }
+})

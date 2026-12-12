@@ -257,6 +257,10 @@ export async function encodeCanvas(
   const { data, width, height } = getRgba(canvas, false)
   if (mime === 'image/bmp') return encodeBmp(data, width, height)
   if (mime === 'image/gif') return encodeGif(data, width, height)
+  if (mime === 'image/apng') {
+    const { encodeAnimated } = await import('@/utils/animatedImage')
+    return encodeAnimated('apng', [{ rgba: data, width, height, delayMs: 100 }], 0)
+  }
   if (mime === 'image/tiff') return encodeTiff(data, width, height)
 
   throw new Error(`不支持的导出格式：${mime}`)

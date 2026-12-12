@@ -19,7 +19,7 @@
 
 - **Preview** — open, print, convert, compress, copy, delete, zoom, fullscreen
 - **Edit** — adjust (crop / flip / rotate / resize), add (text / shapes / draw / icons), enhance, filters, color
-- **History** — undo / redo; open HEIC / TIFF / AVIF / GIF / BMP / ICO / SVG; export PNG / JPG / WebP / AVIF / GIF / BMP / TIFF / ICO
+- **History** — undo / redo; open HEIC / TIFF / AVIF / GIF / APNG / BMP / ICO / SVG; export PNG / JPG / WebP / AVIF / GIF / APNG / BMP / TIFF / ICO; edit animated GIF/APNG frames
 - **Theming** — light / dark, Chinese / English
 - **Embeddable** — Vue component or iframe
 

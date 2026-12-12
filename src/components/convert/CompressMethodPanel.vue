@@ -75,7 +75,7 @@ const methods: Array<{
   <div class="compress-method" :class="{ disabled: !enabled }">
     <div class="head">
       <span class="title">压缩方式</span>
-      <span class="hint">不支持 gif、svg 格式</span>
+      <span class="hint">不支持 gif、apng、svg 格式</span>
     </div>
 
     <div class="options">

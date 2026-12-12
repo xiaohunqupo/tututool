@@ -33,7 +33,7 @@ export function formatSupportsCompress(mime: ExportFormat): boolean {
 /** Source types the reference UI marks as unsupported for compress. */
 export function isCompressUnsupportedSource(input: Blob | File): boolean {
   const mime = resolveInputMime(input)
-  return mime === 'image/gif' || mime === 'image/svg+xml'
+  return mime === 'image/gif' || mime === 'image/apng' || mime === 'image/svg+xml'
 }
 
 export function targetBytesFromValue(value: number, unit: TargetSizeUnit): number {

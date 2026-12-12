@@ -139,6 +139,13 @@ export interface FabricCanvasApi {
   history: HistoryApi
   mount: (el: HTMLCanvasElement) => void
   loadFromUrl: (url: string) => Promise<void>
+  /**
+   * Swap the main bitmap (keep viewport / history). Used for animation frame
+   * changes after baking and for playback scrubbing.
+   */
+  replaceMainFromUrl: (url: string, opts?: { fit?: boolean; history?: boolean }) => Promise<void>
+  /** Apply in-progress crop / flatten annotations (§0) before frame switch or export. */
+  commitPendingEdits: () => Promise<void>
   setInteractive: (enabled: boolean) => void
   fitToView: () => void
   setZoom: (zoom: number, center?: boolean) => void
@@ -3094,6 +3101,50 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     fitToView()
     history.reset(history.snapshot(canvas))
     history.push()
+  }
+
+  async function replaceMainFromUrl(
+    url: string,
+    opts?: { fit?: boolean; history?: boolean },
+  ) {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    // Drop overlays — frame switch already baked them; keep canvas clean.
+    for (const obj of annotationObjects()) canvas.remove(obj)
+    const prev = getMainImage()
+    const img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
+    const width = img.width || 1
+    const height = img.height || 1
+    ;(img as FabricObject & { ttMain?: boolean }).ttMain = true
+    lockMainImage(img)
+    img.set({
+      originX: 'left',
+      originY: 'top',
+      left: 0,
+      top: 0,
+      scaleX: 1,
+      scaleY: 1,
+    })
+    if (prev) canvas.remove(prev)
+    syncDocumentSize(width, height)
+    workspace.updateMeta({ width, height })
+    canvas.add(img)
+    canvas.sendObjectToBack(img)
+    workspace.setShapeBleed(SHAPE_CANVAS_BLEED)
+    syncScaleRendering()
+    if (opts?.fit !== false) fitToView()
+    else canvas.requestRenderAll()
+    if (opts?.history) {
+      history.push()
+    } else {
+      history.reset(history.snapshot(canvas))
+      history.push()
+    }
+  }
+
+  async function commitPendingEdits() {
+    if (isCropping()) await applyCrop()
+    if (annotationObjects().length > 0) await flattenAnnotationsIntoMain({ history: false })
   }
 
   /** Scale the selection/document view to the stage (crop frame stays fixed on screen). */
@@ -6863,6 +6914,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     history,
     mount,
     loadFromUrl,
+    replaceMainFromUrl,
+    commitPendingEdits,
     setInteractive,
     fitToView,
     setZoom,

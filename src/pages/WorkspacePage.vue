@@ -14,12 +14,14 @@ import PdfExportDialog, {
   type PdfExportPhase,
 } from '@/components/convert/PdfExportDialog.vue'
 import PdfSourceList from '@/components/convert/PdfSourceList.vue'
+import FrameSourceList from '@/components/editor/FrameSourceList.vue'
 import { useFabricCanvas } from '@/composables/useFabricCanvas'
 import { fabricApiKey } from '@/composables/canvasContext'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useEditorStore } from '@/stores/editor'
 import { useConvertStore } from '@/stores/convert'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
+import { useAnimationStore } from '@/stores/animation'
 import { useThemeStore } from '@/stores/theme'
 import { useI18n } from '@/composables/useI18n'
 import { useWorkspaceSession } from '@/composables/useWorkspaceSession'
@@ -32,6 +34,12 @@ import {
   renameWithExt,
 } from '@/composables/useImageIO'
 import { isOpenableImageFile } from '@/utils/imageFormats'
+import {
+  detectAnimatedKind,
+  encodeAnimated,
+  mimeForAnimatedKind,
+  type AnimatedKind,
+} from '@/utils/animatedImage'
 import { ConvertActionError, type ConvertErrorCode } from '@/utils/convertErrors'
 import { extractCardBlob } from '@/utils/cardExtract'
 import { blobToFlatCanvas } from '@/utils/flatCanvas'
@@ -93,6 +101,7 @@ const workspace = useWorkspaceStore()
 const editor = useEditorStore()
 const convert = useConvertStore()
 const pdfConvert = usePdfConvertStore()
+const animation = useAnimationStore()
 const themeStore = useThemeStore()
 const { t } = useI18n()
 const api = useFabricCanvas(stageBox)
@@ -102,6 +111,12 @@ const isEdit = computed(() => workspace.mode === 'edit')
 const isPdf = computed(() => workspace.mode === 'pdf')
 const isPreview = computed(() => workspace.mode === 'preview')
 const showRightMenu = computed(() => isEdit.value || isPdf.value)
+const showFrameList = computed(() => isEdit.value && animation.active)
+/** Guards re-entrant bake while switching frames / mutating the list. */
+let animationBusy = false
+let skipToolBake = false
+/** Bumps on every transport action so in-flight replay/play awaits don't fight each other. */
+let animTransportSeq = 0
 
 watch(
   () => props.theme,
@@ -123,6 +138,45 @@ watch(
   },
 )
 
+async function openStaticFile(file: File) {
+  animation.clearFrames()
+  const { url, width, height, mime, displayBlob } = await fileToBitmapMeta(file)
+  workspace.setImage(
+    {
+      name: file.name,
+      width,
+      height,
+      size: displayBlob.size || file.size,
+      type: mime || file.type || 'image/*',
+    },
+    url,
+  )
+  await api.loadFromUrl(url)
+  api.setInteractive(workspace.mode === 'edit')
+}
+
+async function openAnimatedFile(file: File, kind: AnimatedKind) {
+  await animation.loadFromBlob(file)
+  const frame = animation.activeFrame
+  if (!frame) throw new Error('动画无有效帧')
+  // Workspace owns a separate object URL so clearImage won't revoke frame thumbs.
+  const res = await fetch(frame.url)
+  const png = await res.blob()
+  const url = URL.createObjectURL(png)
+  workspace.setImage(
+    {
+      name: file.name,
+      width: frame.width,
+      height: frame.height,
+      size: file.size,
+      type: mimeForAnimatedKind(kind),
+    },
+    url,
+  )
+  await api.loadFromUrl(url)
+  api.setInteractive(workspace.mode === 'edit')
+}
+
 async function openFile(file: File) {
   try {
     if (!isOpenableImageFile(file)) throw new Error('不支持的图片格式')
@@ -139,24 +193,213 @@ async function openFile(file: File) {
       }
       return
     }
-    const { url, width, height, mime, displayBlob } = await fileToBitmapMeta(file)
-    workspace.setImage(
-      {
-        name: file.name,
-        width,
-        height,
-        size: displayBlob.size || file.size,
-        type: mime || file.type || 'image/*',
-      },
-      url,
-    )
-    await api.loadFromUrl(url)
-    api.setInteractive(workspace.mode === 'edit')
+    const kind = await detectAnimatedKind(file)
+    if (kind) await openAnimatedFile(file, kind)
+    else await openStaticFile(file)
   } catch (e) {
     const msg = e instanceof Error ? e.message : '打开失败'
     MessagePlugin.error(msg)
     emit('error', msg)
   }
+}
+
+/** Bake current canvas into all selected animation frames (§0 / 切帧). */
+async function bakeAnimationSelection() {
+  if (!animation.active || workspace.mode !== 'edit') return
+  await api.commitPendingEdits()
+  const blob = await api.exportBlob('image/png', 1)
+  await animation.bakeBlobToSelection(blob)
+  workspace.markDirty()
+}
+
+async function loadActiveAnimationFrame(opts?: { fit?: boolean }) {
+  const frame = animation.activeFrame
+  if (!frame) return
+  await api.replaceMainFromUrl(frame.url, { fit: opts?.fit !== false, history: false })
+}
+
+async function onAnimationSelect(id: string, opts: { toggle: boolean; range: boolean }) {
+  if (animationBusy) return
+  if (!opts.toggle && !opts.range && id === animation.activeId && animation.selectedIds.length === 1) {
+    return
+  }
+  animationBusy = true
+  skipToolBake = true
+  try {
+    animation.stopPlayback()
+    await bakeAnimationSelection()
+    animation.select(id, opts)
+    await loadActiveAnimationFrame()
+  } catch (e) {
+    MessagePlugin.error(e instanceof Error ? e.message : t('animation.bakeFailed'))
+  } finally {
+    animationBusy = false
+    skipToolBake = false
+  }
+}
+
+async function onAnimationReorder(from: number, to: number) {
+  animation.reorder(from, to)
+  workspace.markDirty()
+}
+
+async function onAnimationAddBlank() {
+  if (animationBusy) return
+  animationBusy = true
+  skipToolBake = true
+  try {
+    animation.stopPlayback()
+    await bakeAnimationSelection()
+    await animation.addBlankFrame()
+    await loadActiveAnimationFrame()
+    workspace.markDirty()
+  } finally {
+    animationBusy = false
+    skipToolBake = false
+  }
+}
+
+async function onAnimationAddFiles(files: File[]) {
+  if (animationBusy || !files.length) return
+  animationBusy = true
+  skipToolBake = true
+  try {
+    animation.stopPlayback()
+    await bakeAnimationSelection()
+    for (const file of files) await animation.addFromBlob(file)
+    await loadActiveAnimationFrame()
+    workspace.markDirty()
+  } finally {
+    animationBusy = false
+    skipToolBake = false
+  }
+}
+
+async function onAnimationDuplicate() {
+  if (animationBusy) return
+  animationBusy = true
+  skipToolBake = true
+  try {
+    animation.stopPlayback()
+    await bakeAnimationSelection()
+    await animation.duplicateSelection()
+    await loadActiveAnimationFrame()
+    workspace.markDirty()
+  } finally {
+    animationBusy = false
+    skipToolBake = false
+  }
+}
+
+async function onAnimationRemove() {
+  if (animationBusy) return
+  animationBusy = true
+  skipToolBake = true
+  try {
+    animation.stopPlayback()
+    await bakeAnimationSelection()
+    animation.removeSelection()
+    await loadActiveAnimationFrame()
+    workspace.markDirty()
+  } finally {
+    animationBusy = false
+    skipToolBake = false
+  }
+}
+
+function onAnimationDelayChange(ms: number) {
+  animation.setDelayForSelection(ms)
+  workspace.markDirty()
+}
+
+function onAnimationLoopChange(n: number) {
+  animation.setLoop(n)
+  workspace.markDirty()
+}
+
+async function onAnimationPlayFrame(url: string, seq?: number) {
+  if (seq != null && seq !== animTransportSeq) return
+  await api.replaceMainFromUrl(url, { fit: false, history: false })
+}
+
+function onAnimationStopPlay() {
+  void loadActiveAnimationFrame({ fit: false })
+}
+
+function beginAnimTransport(): number {
+  animTransportSeq += 1
+  return animTransportSeq
+}
+
+async function onStatusAnimPlayToggle() {
+  if (!animation.active || animation.frameCount < 2) return
+  const seq = beginAnimTransport()
+  if (animation.playing) {
+    animation.stopPlayback()
+    onAnimationStopPlay()
+    return
+  }
+  if (workspace.mode === 'edit') {
+    try {
+      await bakeAnimationSelection()
+    } catch {
+      // Still allow preview playback if bake fails.
+    }
+  }
+  if (seq !== animTransportSeq) return
+  animation.startPlay((frame) => {
+    void onAnimationPlayFrame(frame.url, seq)
+  })
+}
+
+async function onStatusAnimStep(delta: number) {
+  if (!animation.active || animation.frameCount < 2) return
+  const seq = beginAnimTransport()
+  if (workspace.mode === 'edit' && !animation.playing) {
+    try {
+      await bakeAnimationSelection()
+    } catch {
+      // fall through
+    }
+  }
+  if (seq !== animTransportSeq) return
+  const frame = animation.stepFrame(delta)
+  if (frame) await onAnimationPlayFrame(frame.url, seq)
+}
+
+async function onStatusAnimJump(index: number) {
+  if (!animation.active || !animation.frameCount) return
+  const seq = beginAnimTransport()
+  if (workspace.mode === 'edit' && !animation.playing) {
+    try {
+      await bakeAnimationSelection()
+    } catch {
+      // fall through
+    }
+  }
+  if (seq !== animTransportSeq) return
+  const frame = animation.jumpToIndex(index)
+  if (frame) await onAnimationPlayFrame(frame.url, seq)
+}
+
+/** Replay = jump to first frame, then startPlay (never toggle — that can pause mid-flight). */
+async function onStatusAnimReplay() {
+  if (!animation.active || animation.frameCount < 2) return
+  const seq = beginAnimTransport()
+  if (workspace.mode === 'edit') {
+    try {
+      await bakeAnimationSelection()
+    } catch {
+      // fall through
+    }
+  }
+  if (seq !== animTransportSeq) return
+  const frame = animation.jumpToIndex(0)
+  if (frame) await onAnimationPlayFrame(frame.url, seq)
+  if (seq !== animTransportSeq) return
+  animation.startPlay((f) => {
+    void onAnimationPlayFrame(f.url, seq)
+  })
 }
 
 async function openFromSrc(src: string) {
@@ -206,15 +449,23 @@ async function enterEdit() {
     pdfConvert.clearPages()
     pdfBrowseMeta.value = null
   }
+  animation.stopPlayback()
   try {
-    const res = await fetch(workspace.objectUrl)
-    editBaseline.value = await res.blob()
+    if (animation.active) {
+      editBaseline.value = await animation.encodeCurrent()
+    } else {
+      const res = await fetch(workspace.objectUrl)
+      editBaseline.value = await res.blob()
+    }
   } catch {
     editBaseline.value = null
   }
+  skipToolBake = true
   workspace.setMode('edit')
   editor.activeTool = 'common'
   api.setInteractive(true)
+  await nextTick()
+  skipToolBake = false
 }
 
 function clearPdfStage() {
@@ -458,6 +709,7 @@ async function runPdfExport() {
 }
 
 async function backToPreview() {
+  animation.stopPlayback()
   editor.activeTool = null
   workspace.setMode('preview')
   workspace.markDirty(false)
@@ -474,6 +726,15 @@ function leaveEdit() {
 }
 
 async function applyCacheBlob(blob: Blob) {
+  const kind = await detectAnimatedKind(blob)
+  if (kind) {
+    const ext = kind === 'gif' ? 'gif' : 'apng'
+    const base = (workspace.fileName || 'image').replace(/\.[^.]+$/, '') || 'image'
+    const file = new File([blob], `${base}.${ext}`, { type: mimeForAnimatedKind(kind) })
+    await openAnimatedFile(file, kind)
+    return
+  }
+  animation.clearFrames()
   const bitmap = await createImageBitmap(blob)
   const url = URL.createObjectURL(blob)
   workspace.setImage(
@@ -493,7 +754,13 @@ async function applyCacheBlob(blob: Blob) {
 async function saveAndLeave() {
   leaveBusy.value = true
   try {
-    const blob = await api.exportBlob('image/png', 1)
+    let blob: Blob
+    if (animation.active) {
+      await bakeAnimationSelection()
+      blob = await animation.encodeCurrent()
+    } else {
+      blob = await api.exportBlob('image/png', 1)
+    }
     editBaseline.value = blob
     await applyCacheBlob(blob)
     backToPreview()
@@ -523,7 +790,18 @@ async function discardAndLeave() {
 
 async function save(format: ExportFormat) {
   try {
-    const blob = await api.exportBlob(format, 0.92)
+    let blob: Blob
+    if (animation.active) {
+      await bakeAnimationSelection()
+      if (format === 'image/gif' || format === 'image/apng') {
+        const kind: AnimatedKind = format === 'image/gif' ? 'gif' : 'apng'
+        blob = await encodeAnimated(kind, animation.toEncodeFrames(), animation.loop)
+      } else {
+        blob = await api.exportBlob(format, 0.92)
+      }
+    } else {
+      blob = await api.exportBlob(format, 0.92)
+    }
     const name = renameWithExt(workspace.fileName || 'image', format)
     downloadBlob(blob, name)
     workspace.markDirty(false)
@@ -674,6 +952,7 @@ function downloadExtractedText() {
 }
 
 function removeImage() {
+  animation.clearFrames()
   pdfConvert.resetAll()
   workspace.clearImage()
   api.canvas.value?.clear()
@@ -859,6 +1138,21 @@ watch(
   },
 )
 
+/** §0 tool switch also bakes into selected animation frames. */
+watch(
+  () => editor.activeTool,
+  async () => {
+    if (skipToolBake || animationBusy) return
+    if (!animation.active || workspace.mode !== 'edit') return
+    try {
+      await nextTick()
+      await bakeAnimationSelection()
+    } catch {
+      // Tool switch already applied canvas side; bake failure is non-fatal.
+    }
+  },
+)
+
 onMounted(async () => {
   syncThemeScope()
   window.addEventListener('keydown', onKeydown)
@@ -942,6 +1236,17 @@ watch(
         @empty="onPdfSourcesEmpty"
         @compose="refreshPdfCompose"
       />
+      <FrameSourceList
+        v-else-if="!sessionBooting && showFrameList"
+        @select="onAnimationSelect"
+        @reorder="onAnimationReorder"
+        @add-blank="onAnimationAddBlank"
+        @add-files="onAnimationAddFiles"
+        @duplicate="onAnimationDuplicate"
+        @remove="onAnimationRemove"
+        @delay-change="onAnimationDelayChange"
+        @loop-change="onAnimationLoopChange"
+      />
       <div class="main-column">
         <div ref="stageBox" class="stage-wrap">
           <CanvasStage />
@@ -957,6 +1262,12 @@ watch(
           @fit="api.fitToView()"
           @fullscreen="toggleFullscreen"
           @zoom-to="zoomTo"
+          @anim-play-toggle="onStatusAnimPlayToggle"
+          @anim-prev="onStatusAnimStep(-1)"
+          @anim-next="onStatusAnimStep(1)"
+          @anim-first="onStatusAnimJump(0)"
+          @anim-last="onStatusAnimJump(animation.frameCount - 1)"
+          @anim-replay="onStatusAnimReplay"
         />
       </div>
       <RightMenu v-if="!sessionBooting && showRightMenu" />

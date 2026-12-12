@@ -43,6 +43,7 @@ const FORMAT_ICONS: Record<ExportFormat, Component> = {
   'image/webp': ImageIcon,
   'image/avif': AiImageIcon,
   'image/gif': ImageCarouselIcon,
+  'image/apng': ImageCarouselIcon,
   'image/bmp': File1Icon,
   'image/tiff': FileImageIcon,
   'image/x-icon': FileIconIcon,

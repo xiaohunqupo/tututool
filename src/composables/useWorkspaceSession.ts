@@ -1,8 +1,10 @@
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
+import { useAnimationStore } from '@/stores/animation'
 import { useEditorStore } from '@/stores/editor'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { ExportFormat } from '@/types'
+import { detectAnimatedKind, mimeForAnimatedKind } from '@/utils/animatedImage'
 import {
   clearWorkspaceSession,
   loadWorkspaceSession,
@@ -13,6 +15,8 @@ import {
 type SessionApi = {
   exportBlob: (mime: ExportFormat, quality?: number) => Promise<Blob>
   loadFromUrl: (url: string) => Promise<void>
+  /** Optional: commit crop/annotations before session snapshot. */
+  commitPendingEdits?: () => Promise<void>
   setInteractive: (on: boolean) => void
   fitToView: () => void
 }
@@ -34,6 +38,7 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
   const workspace = useWorkspaceStore()
   const editor = useEditorStore()
   const pdfConvert = usePdfConvertStore()
+  const animation = useAnimationStore()
 
   /** True until the first restore attempt finishes — hide empty chrome to avoid flash. */
   const booting = ref(isEnabled(options.enabled))
@@ -52,6 +57,18 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
   }
 
   async function captureImageBlob(): Promise<Blob | null> {
+    if (animation.active) {
+      try {
+        if (workspace.mode === 'edit' && workspace.dirty) {
+          await options.api.commitPendingEdits?.()
+          const png = await options.api.exportBlob('image/png', 1)
+          await animation.bakeBlobToSelection(png)
+        }
+        return await animation.encodeCurrent()
+      } catch {
+        // Fall through.
+      }
+    }
     if (workspace.mode === 'edit' && workspace.dirty) {
       try {
         return await options.api.exportBlob('image/png', 1)
@@ -158,6 +175,28 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
   }
 
   async function applyImage(image: NonNullable<WorkspaceSessionDraft['image']>) {
+    const kind = await detectAnimatedKind(image.blob)
+    if (kind) {
+      await animation.loadFromBlob(image.blob)
+      const frame = animation.activeFrame
+      if (!frame) throw new Error('动画会话无有效帧')
+      const res = await fetch(frame.url)
+      const png = await res.blob()
+      const url = URL.createObjectURL(png)
+      workspace.setImage(
+        {
+          name: image.name,
+          width: frame.width,
+          height: frame.height,
+          size: image.size || image.blob.size,
+          type: mimeForAnimatedKind(kind),
+        },
+        url,
+      )
+      await options.api.loadFromUrl(url)
+      return
+    }
+    animation.clearFrames()
     const url = URL.createObjectURL(image.blob)
     workspace.setImage(
       {

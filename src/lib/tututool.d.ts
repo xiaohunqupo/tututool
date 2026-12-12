@@ -53,6 +53,7 @@ export type ExportFormat =
   | 'image/webp'
   | 'image/avif'
   | 'image/gif'
+  | 'image/apng'
   | 'image/bmp'
   | 'image/tiff'
   | 'image/x-icon'

@@ -16,7 +16,7 @@ type HarnessResult = {
   passes: string[]
 }
 
-const EXPORT_LABELS = ['PNG', 'JPG', 'WebP', 'AVIF', 'GIF', 'BMP', 'TIFF', 'ICO']
+const EXPORT_LABELS = ['PNG', 'JPG', 'WebP', 'AVIF', 'GIF', 'APNG', 'BMP', 'TIFF', 'ICO']
 
 async function loadFixtureViaInput(page: import('@playwright/test').Page, fileName = 'crop-test.png') {
   const input = page.locator('input[type=file]').first()
