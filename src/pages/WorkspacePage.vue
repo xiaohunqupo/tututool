@@ -22,6 +22,7 @@ import { useConvertStore } from '@/stores/convert'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useThemeStore } from '@/stores/theme'
 import { useI18n } from '@/composables/useI18n'
+import { useWorkspaceSession } from '@/composables/useWorkspaceSession'
 import {
   copyImageBlob,
   downloadBlob,
@@ -216,6 +217,14 @@ async function enterEdit() {
   api.setInteractive(true)
 }
 
+function clearPdfStage() {
+  const canvas = api.canvas.value
+  if (!canvas) return
+  canvas.clear()
+  canvas.backgroundColor = ''
+  canvas.requestRenderAll()
+}
+
 async function refreshPdfCompose() {
   if (workspace.mode !== 'pdf') return
   pdfComposeSeq += 1
@@ -229,7 +238,11 @@ async function refreshPdfCompose() {
     do {
       pdfComposeQueued = false
       seq = pdfComposeSeq
-      if (!pdfConvert.outputPageCount) break
+      // Empty source list: stay in PDF mode, just clear the preview stage.
+      if (!pdfConvert.pageCount || !pdfConvert.outputPageCount) {
+        if (seq === pdfComposeSeq) clearPdfStage()
+        break
+      }
       const sheet = buildPdfComposeSheet(pdfConvert.pages, {
         paper: pdfConvert.paper,
         orientation: pdfConvert.orientation,
@@ -277,13 +290,15 @@ async function resetPdfWorkspace() {
   pdfConvert.resetAll()
   editor.activeTool = 'pdfLayout'
   workspace.markDirty(false)
-  const canvas = api.canvas.value
-  if (canvas) {
-    canvas.clear()
-    canvas.backgroundColor = ''
-    canvas.requestRenderAll()
-  }
+  clearPdfStage()
   await nextTick()
+}
+
+/** Source list emptied — keep PDF tool open, only clear the stage preview. */
+function onPdfSourcesEmpty() {
+  if (workspace.mode !== 'pdf') return
+  editor.activeTool = 'pdfLayout'
+  clearPdfStage()
 }
 
 async function enterPdfMode() {
@@ -302,6 +317,24 @@ async function enterPdfMode() {
   if (pdfConvert.stitchMode === 'free') pdfConvert.ensureFreeSheets()
   await refreshPdfCompose()
 }
+
+/** Persist across refresh for standalone app; skip embed / host-provided file. */
+const sessionEnabled = computed(
+  () => !props.embedded && (props.initialFile == null || props.initialFile === ''),
+)
+const {
+  booting: sessionBooting,
+  restore: restoreSession,
+  finishBoot: finishSessionBoot,
+  clearSession,
+} = useWorkspaceSession({
+  enabled: sessionEnabled,
+  api,
+  refreshPdfCompose,
+  onRestored: () => {
+    MessagePlugin.info(t('session.restored'))
+  },
+})
 
 function throwIfPdfExportAborted() {
   if (!pdfExportAbort) return
@@ -644,6 +677,7 @@ function removeImage() {
   pdfConvert.resetAll()
   workspace.clearImage()
   api.canvas.value?.clear()
+  void clearSession()
 }
 
 function zoomBy(delta: number) {
@@ -829,9 +863,22 @@ onMounted(async () => {
   syncThemeScope()
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('paste', onPaste)
-  if (props.initialFile instanceof File) await openFile(props.initialFile)
-  else if (typeof props.initialFile === 'string' && props.initialFile) await openFromSrc(props.initialFile)
-  emit('ready')
+  try {
+    if (props.initialFile instanceof File) {
+      finishSessionBoot()
+      await openFile(props.initialFile)
+    } else if (typeof props.initialFile === 'string' && props.initialFile) {
+      finishSessionBoot()
+      await openFromSrc(props.initialFile)
+    } else if (sessionEnabled.value) {
+      await restoreSession()
+    } else {
+      finishSessionBoot()
+    }
+  } finally {
+    finishSessionBoot()
+    emit('ready')
+  }
 })
 
 onBeforeUnmount(() => {
@@ -855,11 +902,12 @@ watch(
   <div
     ref="rootRef"
     class="tt-page workspace"
+    :class="{ 'is-booting': sessionBooting }"
     @dragover.prevent
     @drop="onDrop"
   >
     <PreviewChrome
-      v-if="isPreview"
+      v-if="!sessionBooting && isPreview"
       :embedded="embedded"
       :convert-busy="convertBusy || pdfConvert.busy"
       @edit="enterEdit"
@@ -871,14 +919,14 @@ watch(
       @open="onPick"
     />
     <PdfConvertChrome
-      v-else-if="isPdf"
+      v-else-if="!sessionBooting && isPdf"
       :embedded="embedded"
       @back="leavePdfMode"
       @reset="resetPdfWorkspace"
       @export="runPdfExport"
     />
     <EditChrome
-      v-else
+      v-else-if="!sessionBooting"
       :embedded="embedded"
       @back="leaveEdit"
       @undo="api.history.undo()"
@@ -889,17 +937,21 @@ watch(
 
     <div class="body">
       <PdfSourceList
-        v-if="isPdf"
+        v-if="!sessionBooting && isPdf"
         ref="pdfSourceList"
-        @empty="leavePdfMode"
+        @empty="onPdfSourcesEmpty"
         @compose="refreshPdfCompose"
       />
       <div class="main-column">
         <div ref="stageBox" class="stage-wrap">
           <CanvasStage />
-          <EmptyDropzone v-if="!workspace.hasImage && !isPdf" @open="onPick" />
+          <EmptyDropzone
+            v-if="!sessionBooting && !workspace.hasImage && !isPdf"
+            @open="onPick"
+          />
         </div>
         <BottomStatusBar
+          v-if="!sessionBooting"
           @zoom-in="zoomBy(1.1)"
           @zoom-out="zoomBy(1 / 1.1)"
           @fit="api.fitToView()"
@@ -907,8 +959,16 @@ watch(
           @zoom-to="zoomTo"
         />
       </div>
-      <RightMenu v-if="showRightMenu" />
+      <RightMenu v-if="!sessionBooting && showRightMenu" />
     </div>
+
+    <div
+      v-if="sessionBooting"
+      class="session-boot"
+      role="status"
+      aria-live="polite"
+      :aria-label="t('session.restoring')"
+    />
 
     <t-dialog
       v-model:visible="leaveVisible"
@@ -969,6 +1029,13 @@ watch(
 <style scoped>
 .workspace {
   min-height: 100%;
+  position: relative;
+}
+.session-boot {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: var(--tt-workspace-bg);
 }
 .body {
   flex: 1;

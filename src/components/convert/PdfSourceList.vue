@@ -225,8 +225,12 @@ function removeOne(id: string) {
   if (pdf.activeSourceId === id) {
     pdf.setActiveSourceId(pdf.pages[0]?.id ?? null)
   }
-  if (!pdf.pageCount) emit('empty')
-  else requestComposeIfNeeded(beforeSig)
+  if (!pdf.pageCount) {
+    emit('empty')
+    emit('compose')
+  } else {
+    requestComposeIfNeeded(beforeSig)
+  }
 }
 
 function selectSource(id: string) {

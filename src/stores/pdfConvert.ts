@@ -400,6 +400,126 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     return item
   }
 
+  /**
+   * Replace the PDF workspace from a session snapshot (refresh restore).
+   * Preserves page ids so freeSheets / freePoses keep working.
+   */
+  function hydrateFromSession(input: {
+    pages: Array<{
+      id: string
+      name: string
+      width: number
+      height: number
+      seq: number
+      blob: Blob
+    }>
+    stitchMode: PdfStitchMode
+    layoutId: PdfLayoutId
+    paper: PdfPaperSize
+    orientation: PdfOrientation
+    margin: PdfMarginPreset
+    marginPt: number
+    watermarkStyle: PdfWatermarkStyle
+    watermarkMode: PdfWatermarkMode
+    watermarkText: string
+    watermarkColor: string
+    watermarkOpacity: number
+    watermarkAngle: number
+    watermarkSize: number
+    watermarkSpacing: number
+    watermarkPattern: PdfWatermarkPattern
+    exportMode: PdfExportMode
+    exportKind: PdfExportKind
+    editScope: PdfEditScope
+    sortMode: PdfPageSortMode
+    outputPageIndex: number
+    freePoses: Record<string, PdfFreePose>
+    freeSheets: string[][]
+    activeSourceId: string | null
+  }) {
+    clearPages()
+    const nextPages: PdfPageItem[] = input.pages.map((page) => ({
+      id: page.id,
+      name: page.name,
+      width: page.width,
+      height: page.height,
+      seq: page.seq,
+      blob: page.blob,
+      url: URL.createObjectURL(page.blob),
+    }))
+    pages.value = nextPages
+    let maxSeq = pageSeq
+    for (const page of nextPages) {
+      if (page.seq > maxSeq) maxSeq = page.seq
+      const match = /^pdf-page-(\d+)$/.exec(page.id)
+      if (match) {
+        const n = Number(match[1])
+        if (Number.isFinite(n) && n > maxSeq) maxSeq = n
+      }
+    }
+    pageSeq = maxSeq
+
+    stitchMode.value = input.stitchMode
+    layoutId.value = input.layoutId
+    paper.value = input.paper
+    orientation.value = input.orientation
+    margin.value = input.margin
+    marginPt.value = input.marginPt
+    watermarkStyle.value = input.watermarkStyle
+    watermarkMode.value = input.watermarkMode
+    watermarkText.value = input.watermarkText
+    watermarkColor.value = input.watermarkColor
+    watermarkOpacity.value = input.watermarkOpacity
+    watermarkAngle.value = input.watermarkAngle
+    watermarkSize.value = input.watermarkSize
+    watermarkSpacing.value = input.watermarkSpacing
+    watermarkPattern.value = input.watermarkPattern
+    exportMode.value = input.exportMode
+    exportKind.value = input.exportKind
+    editScope.value = input.editScope
+    sortMode.value = input.sortMode
+    freePoses.value = { ...input.freePoses }
+    freeSheets.value = input.freeSheets.map((sheet) => [...sheet])
+    activeSourceId.value = input.activeSourceId
+    outputPageIndex.value = Math.max(0, Math.round(input.outputPageIndex))
+  }
+
+  function snapshotForSession() {
+    return {
+      pages: pages.value.map((page) => ({
+        id: page.id,
+        name: page.name,
+        width: page.width,
+        height: page.height,
+        seq: page.seq,
+        blob: page.blob,
+      })),
+      stitchMode: stitchMode.value,
+      layoutId: layoutId.value,
+      paper: paper.value,
+      orientation: orientation.value,
+      margin: margin.value,
+      marginPt: marginPt.value,
+      watermarkStyle: watermarkStyle.value,
+      watermarkMode: watermarkMode.value,
+      watermarkText: watermarkText.value,
+      watermarkColor: watermarkColor.value,
+      watermarkOpacity: watermarkOpacity.value,
+      watermarkAngle: watermarkAngle.value,
+      watermarkSize: watermarkSize.value,
+      watermarkSpacing: watermarkSpacing.value,
+      watermarkPattern: watermarkPattern.value,
+      exportMode: exportMode.value,
+      exportKind: exportKind.value,
+      editScope: editScope.value,
+      sortMode: sortMode.value,
+      outputPageIndex: outputPageIndex.value,
+      freePoses: { ...freePoses.value },
+      freeSheets: freeSheets.value.map((sheet) => [...sheet]),
+      activeSourceId: activeSourceId.value,
+    }
+  }
+
   function removePage(id: string) {
     const next: PdfPageItem[] = []
     for (const page of pages.value) {
@@ -409,6 +529,12 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     pages.value = next
     stripSourceFromFreeSheets(id)
     stripPosesForSource(id)
+    if (!next.length) {
+      freeSheets.value = []
+      freePoses.value = {}
+      outputPageIndex.value = 0
+      activeSourceId.value = null
+    }
   }
 
   function sortPages(mode: PdfPageSortMode) {
@@ -477,6 +603,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     resetSettings,
     resetAll,
     addFromBlob,
+    hydrateFromSession,
+    snapshotForSession,
     removePage,
     sortPages,
     movePage,

@@ -49,6 +49,9 @@ const zh = {
   'empty.desc': '支持 JPG / PNG / WebP / AVIF / GIF / BMP / TIFF / HEIC / ICO / SVG，也可拖拽到此处',
   'empty.pick': '选择图片',
 
+  'session.restoring': '正在恢复上次内容',
+  'session.restored': '已恢复上次未完成的内容',
+
   'color.eyedropper': '吸取颜色',
   'color.eyedropperUnsupported': '当前浏览器不支持吸取颜色',
 
@@ -545,6 +548,9 @@ const en: Record<MessageKey, string> = {
   'empty.desc':
     'Supports JPG / PNG / WebP / AVIF / GIF / BMP / TIFF / HEIC / ICO / SVG, or drag and drop here',
   'empty.pick': 'Choose image',
+
+  'session.restoring': 'Restoring previous work',
+  'session.restored': 'Restored your previous unfinished work',
 
   'color.eyedropper': 'Eyedropper',
   'color.eyedropperUnsupported': 'Eyedropper is not supported in this browser',
