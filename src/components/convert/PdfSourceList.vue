@@ -188,7 +188,7 @@ function isOnCurrentFreeSheet(id: string) {
           <img :src="page.url" :alt="page.name" />
         </span>
         <span class="meta">
-          <TtTooltip :content="page.name">
+          <TtTooltip stretch :content="page.name">
             <span class="name">{{ page.name }}</span>
           </TtTooltip>
           <span class="size">{{ page.width }}×{{ page.height }}</span>
@@ -301,8 +301,9 @@ function isOnCurrentFreeSheet(id: string) {
 }
 .list-item {
   width: 100%;
+  min-width: 0;
   display: grid;
-  grid-template-columns: 18px 44px 1fr auto;
+  grid-template-columns: 18px 44px minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   padding: 8px;
@@ -313,6 +314,7 @@ function isOnCurrentFreeSheet(id: string) {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  overflow: hidden;
 }
 .list-item:hover,
 .list-item.active {
@@ -362,11 +364,19 @@ function isOnCurrentFreeSheet(id: string) {
 }
 .meta {
   min-width: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
+.meta :deep(.tt-tooltip-host) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
 .name {
+  display: block;
+  min-width: 0;
   font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;

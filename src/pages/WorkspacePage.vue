@@ -72,6 +72,8 @@ const editBaseline = ref<Blob | null>(null)
 /** Browse-mode meta while PDF compose temporarily patches paper size onto meta. */
 const pdfBrowseMeta = ref<ImageMeta | null>(null)
 let pdfComposeSeq = 0
+let pdfComposeRunning = false
+let pdfComposeQueued = false
 const workspace = useWorkspaceStore()
 const editor = useEditorStore()
 const convert = useConvertStore()
@@ -195,21 +197,38 @@ async function enterEdit() {
 }
 
 async function refreshPdfCompose() {
-  if (workspace.mode !== 'pdf' || !pdfConvert.outputPageCount) return
-  const seq = ++pdfComposeSeq
-  const sheet = buildPdfComposeSheet(pdfConvert.pages, {
-    paper: pdfConvert.paper,
-    orientation: pdfConvert.orientation,
-    marginPt: pdfConvert.effectiveMarginPt(),
-    stitchMode: pdfConvert.stitchMode,
-    layoutId: pdfConvert.layoutId,
-    exportMode: pdfConvert.exportMode,
-    outputPageIndex: pdfConvert.outputPageIndex,
-    freePoses: pdfConvert.freePoses,
-    freeSheets: pdfConvert.freeSheets,
-  })
-  await api.composePdfSheet(sheet.paperW, sheet.paperH, sheet.items)
-  if (seq !== pdfComposeSeq) return
+  if (workspace.mode !== 'pdf') return
+  pdfComposeSeq += 1
+  if (pdfComposeRunning) {
+    pdfComposeQueued = true
+    return
+  }
+  pdfComposeRunning = true
+  try {
+    let seq = 0
+    do {
+      pdfComposeQueued = false
+      seq = pdfComposeSeq
+      if (!pdfConvert.outputPageCount) break
+      const sheet = buildPdfComposeSheet(pdfConvert.pages, {
+        paper: pdfConvert.paper,
+        orientation: pdfConvert.orientation,
+        marginPt: pdfConvert.effectiveMarginPt(),
+        stitchMode: pdfConvert.stitchMode,
+        layoutId: pdfConvert.layoutId,
+        exportMode: pdfConvert.exportMode,
+        outputPageIndex: pdfConvert.outputPageIndex,
+        freePoses: pdfConvert.freePoses,
+        freeSheets: pdfConvert.freeSheets,
+      })
+      await api.composePdfSheet(sheet.paperW, sheet.paperH, sheet.items, {
+        isCurrent: () => seq === pdfComposeSeq && workspace.mode === 'pdf',
+      })
+      // Newer page list / index arrived while composing — rebuild once more.
+    } while (pdfComposeQueued || seq !== pdfComposeSeq)
+  } finally {
+    pdfComposeRunning = false
+  }
 }
 
 async function leavePdfMode() {

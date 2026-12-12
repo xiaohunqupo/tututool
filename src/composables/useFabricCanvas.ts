@@ -254,6 +254,7 @@ export interface FabricCanvasApi {
     paperW: number,
     paperH: number,
     items: PdfComposeItem[],
+    options?: { isCurrent?: () => boolean },
   ) => Promise<void>
   /** Preview overlay for PDF watermark recipe (non-destructive). */
   setPdfWatermarkOverlay: (recipe: PdfWatermarkRecipe) => Promise<void>
@@ -5375,9 +5376,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     paperW: number,
     paperH: number,
     items: PdfComposeItem[],
+    options?: { isCurrent?: () => boolean },
   ) {
     const canvas = canvasRef.value
     if (!canvas) return
+    const stillCurrent = () => options?.isCurrent?.() !== false
 
     const paper = document.createElement('canvas')
     paper.width = Math.max(1, Math.round(paperW))
@@ -5388,6 +5391,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     ctx.fillRect(0, 0, paper.width, paper.height)
     const paperUrl = paper.toDataURL('image/png')
     await loadFromUrl(paperUrl)
+    // Drop stale multi-refresh work so older jobs cannot paint onto a newer page.
+    if (!stillCurrent()) return
     // Export crop follows meta; keep it aligned with the paper raster.
     workspace.updateMeta({ width: paper.width, height: paper.height })
 
@@ -5395,9 +5400,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!live) return
 
     for (const item of items) {
+      if (!stillCurrent()) return
       const img = (await FabricImage.fromURL(item.url, {
         crossOrigin: 'anonymous',
       })) as StickerObject
+      if (!stillCurrent()) return
       const natW = Math.max(1, img.width || 1)
       const natH = Math.max(1, img.height || 1)
       let scaleX = item.scaleX
@@ -5430,6 +5437,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       live.add(img)
     }
 
+    if (!stillCurrent()) return
     live.discardActiveObject()
     live.requestRenderAll()
     history.reset(history.snapshot(live))
