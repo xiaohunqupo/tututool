@@ -290,6 +290,9 @@ const zh = {
   'annotate.brushWidth': '线宽',
   'annotate.iconHint': '在画布上点击放置',
 
+  'adjust.batch.title': '正在应用调整',
+  'adjust.batch.status': '正在处理第 {current}/{total} 帧…',
+  'adjust.batch.noCancel': '处理中，请稍候',
   'adjust.crop': '裁剪',
   'adjust.rotate': '旋转',
   'adjust.straighten': '矫正',
@@ -811,6 +814,9 @@ const en: Record<MessageKey, string> = {
   'annotate.brushWidth': 'Brush width',
   'annotate.iconHint': 'Click on the canvas to place',
 
+  'adjust.batch.title': 'Applying adjust',
+  'adjust.batch.status': 'Processing frame {current}/{total}…',
+  'adjust.batch.noCancel': 'Please wait — this cannot be cancelled',
   'adjust.crop': 'Crop',
   'adjust.rotate': 'Rotate',
   'adjust.straighten': 'Straighten',

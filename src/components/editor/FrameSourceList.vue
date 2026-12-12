@@ -250,11 +250,28 @@ function onFileChange(e: Event) {
 .list-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 6px;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-scrollbar-color, rgba(0, 0, 0, 0.28)) transparent;
+}
+.list-body::-webkit-scrollbar {
+  width: 6px;
+}
+.list-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+.list-body::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: var(--td-scrollbar-color, rgba(0, 0, 0, 0.28));
+}
+.list-body::-webkit-scrollbar-thumb:hover {
+  background: var(--td-scrollbar-hover-color, rgba(0, 0, 0, 0.4));
 }
 .list-row {
   display: flex;

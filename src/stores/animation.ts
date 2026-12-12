@@ -38,9 +38,25 @@ export const useAnimationStore = defineStore('animation', () => {
   const selectedIds = ref<string[]>([])
   const activeId = ref<string | null>(null)
   const playing = ref(false)
+  /**
+   * Canvas pixels for the active frame have uncommitted edits.
+   * Distinct from workspace.dirty (reorder / delay / loop also dirty the doc).
+   */
+  const canvasDirty = ref(false)
   let playTimer: ReturnType<typeof setTimeout> | null = null
+  /** Invalidates an in-flight async play loop when stop/restart happens. */
+  let playGen = 0
+  let playSleepResolve: (() => void) | null = null
 
   const active = computed(() => kind.value != null && frames.value.length > 0)
+
+  function markCanvasDirty() {
+    if (kind.value != null && frames.value.length > 0) canvasDirty.value = true
+  }
+
+  function clearCanvasDirty() {
+    canvasDirty.value = false
+  }
   const frameCount = computed(() => frames.value.length)
   const activeFrame = computed(
     () => frames.value.find((f) => f.id === activeId.value) ?? frames.value[0] ?? null,
@@ -58,10 +74,31 @@ export const useAnimationStore = defineStore('animation', () => {
 
   function stopPlayback() {
     playing.value = false
+    playGen += 1
     if (playTimer) {
       clearTimeout(playTimer)
       playTimer = null
     }
+    if (playSleepResolve) {
+      const resolve = playSleepResolve
+      playSleepResolve = null
+      resolve()
+    }
+  }
+
+  function sleep(ms: number, gen: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (gen !== playGen) {
+        resolve()
+        return
+      }
+      playSleepResolve = resolve
+      playTimer = setTimeout(() => {
+        playTimer = null
+        playSleepResolve = null
+        resolve()
+      }, Math.max(0, ms))
+    })
   }
 
   function clearFrames() {
@@ -72,6 +109,7 @@ export const useAnimationStore = defineStore('animation', () => {
     activeId.value = null
     kind.value = null
     loop.value = 0
+    canvasDirty.value = false
   }
 
   async function loadFromDecoded(decoded: DecodedAnimation) {
@@ -190,16 +228,49 @@ export const useAnimationStore = defineStore('animation', () => {
     frames.value = next
   }
 
+  /** One-shot replace after batch adjust; avoids N reactive writes. */
+  function replaceFramesFromBatch(
+    updates: Array<{
+      id: string
+      rgba: Uint8ClampedArray
+      width: number
+      height: number
+      blob: Blob
+    }>,
+  ) {
+    if (!updates.length) return
+    const map = new Map(updates.map((u) => [u.id, u]))
+    const next = frames.value.slice()
+    for (let i = 0; i < next.length; i++) {
+      const f = next[i]!
+      const u = map.get(f.id)
+      if (!u) continue
+      revokeUrl(f.url)
+      next[i] = {
+        ...f,
+        width: u.width,
+        height: u.height,
+        rgba: u.rgba,
+        url: URL.createObjectURL(u.blob),
+      }
+    }
+    frames.value = next
+  }
+
+  async function bakeBlobToIds(blob: Blob, ids: string[]) {
+    if (!ids.length) return
+    const delay = activeFrame.value?.delayMs ?? 100
+    const frame = await blobToRgbaFrame(blob, delay)
+    await writePixelsToIds(ids, frame.rgba, frame.width, frame.height)
+  }
+
   async function bakeBlobToSelection(blob: Blob) {
     const ids = selectedIds.value.length
       ? selectedIds.value
       : activeId.value
         ? [activeId.value]
         : []
-    if (!ids.length) return
-    const delay = activeFrame.value?.delayMs ?? 100
-    const frame = await blobToRgbaFrame(blob, delay)
-    await writePixelsToIds(ids, frame.rgba, frame.width, frame.height)
+    await bakeBlobToIds(blob, ids)
   }
 
   async function duplicateSelection() {
@@ -317,32 +388,43 @@ export const useAnimationStore = defineStore('animation', () => {
     return kind.value ? mimeForAnimatedKind(kind.value) : 'application/octet-stream'
   }
 
-  /** Always stop then start from the current active frame (hold its delay, then advance). */
-  function startPlay(onFrame: (frame: AnimationFrame) => void) {
+  /**
+   * Always stop then start from the current active frame.
+   * Awaits each `onFrame` before delaying / advancing so canvas swaps can't race.
+   */
+  function startPlay(onFrame: (frame: AnimationFrame) => void | Promise<void>) {
     stopPlayback()
     if (frames.value.length < 2) return
+    const gen = playGen
     playing.value = true
 
-    const tick = () => {
-      if (!playing.value || !frames.value.length) {
-        stopPlayback()
-        return
-      }
-      const list = frames.value
-      const curIdx = list.findIndex((f) => f.id === activeId.value)
-      const nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % list.length
-      const next = list[nextIdx]!
-      activeId.value = next.id
-      selectedIds.value = [next.id]
-      onFrame(next)
-      playTimer = setTimeout(tick, next.delayMs)
-    }
+    void (async () => {
+      while (playing.value && gen === playGen && frames.value.length > 1) {
+        const cur = activeFrame.value || frames.value[0]
+        if (!cur) break
+        try {
+          await onFrame(cur)
+        } catch {
+          // Keep looping; a single failed swap shouldn't freeze playback.
+        }
+        if (!playing.value || gen !== playGen) break
+        await sleep(cur.delayMs, gen)
+        if (!playing.value || gen !== playGen) break
 
-    const cur = activeFrame.value || frames.value[0]!
-    playTimer = setTimeout(tick, cur.delayMs)
+        const list = frames.value
+        const curIdx = list.findIndex((f) => f.id === activeId.value)
+        const nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % list.length
+        const next = list[nextIdx]!
+        activeId.value = next.id
+        selectedIds.value = [next.id]
+      }
+      if (gen === playGen) {
+        playing.value = false
+      }
+    })()
   }
 
-  function togglePlay(onFrame: (frame: AnimationFrame) => void) {
+  function togglePlay(onFrame: (frame: AnimationFrame) => void | Promise<void>) {
     if (playing.value) {
       stopPlayback()
       return
@@ -387,12 +469,15 @@ export const useAnimationStore = defineStore('animation', () => {
     selectedIds,
     activeId,
     playing,
+    canvasDirty,
     active,
     frameCount,
     activeFrame,
     activeFrameIndex,
     selectedFrames,
     selectionDelayMs,
+    markCanvasDirty,
+    clearCanvasDirty,
     clearFrames,
     loadFromDecoded,
     loadFromBlob,
@@ -402,6 +487,8 @@ export const useAnimationStore = defineStore('animation', () => {
     setSelection,
     reorder,
     writePixelsToIds,
+    replaceFramesFromBatch,
+    bakeBlobToIds,
     bakeBlobToSelection,
     duplicateSelection,
     addBlankFrame,

@@ -59,6 +59,11 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
   async function captureImageBlob(): Promise<Blob | null> {
     if (animation.active) {
       try {
+        // Never re-bake / re-encode while the transport is playing — that revokes
+        // frame object URLs mid-swap and freezes the edit-page preview.
+        if (animation.playing) {
+          return await animation.encodeCurrent()
+        }
         if (workspace.mode === 'edit' && workspace.dirty) {
           await options.api.commitPendingEdits?.()
           const png = await options.api.exportBlob('image/png', 1)
@@ -145,6 +150,8 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
 
   async function persistNow() {
     if (!isEnabled(options.enabled) || restoring || disposed) return
+    // Defer while playing — a mid-play bake revokes blob URLs and stalls the stage.
+    if (animation.playing) return
     const draft = await buildDraft()
     if (!draft) {
       if (!workspace.hasImage && pdfConvert.pageCount === 0 && workspace.mode !== 'pdf') {
@@ -152,14 +159,17 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
       }
       return
     }
+    if (animation.playing) return
     await saveWorkspaceSession(draft)
   }
 
   function schedulePersist(delayMs = 450) {
     if (!isEnabled(options.enabled) || restoring || disposed) return
+    if (animation.playing) return
     if (persistTimer) clearTimeout(persistTimer)
     persistTimer = setTimeout(() => {
       persistTimer = null
+      if (animation.playing) return
       void enqueuePersist(persistNow)
     }, delayMs)
   }
@@ -292,6 +302,14 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
     window.removeEventListener('pagehide', onLifecyclePersist)
     document.removeEventListener('visibilitychange', onVisibilityChange)
   })
+
+  // Flush deferred session write after playback stops.
+  watch(
+    () => animation.playing,
+    (playing, wasPlaying) => {
+      if (wasPlaying && !playing) schedulePersist(300)
+    },
+  )
 
   // Persist when the durable workspace surface changes.
   watch(

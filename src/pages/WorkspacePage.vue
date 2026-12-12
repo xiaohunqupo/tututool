@@ -13,8 +13,10 @@ import ConvertDialog from '@/components/convert/ConvertDialog.vue'
 import PdfExportDialog, {
   type PdfExportPhase,
 } from '@/components/convert/PdfExportDialog.vue'
+import BatchProgressDialog from '@/components/editor/BatchProgressDialog.vue'
 import PdfSourceList from '@/components/convert/PdfSourceList.vue'
 import FrameSourceList from '@/components/editor/FrameSourceList.vue'
+import { applyAdjustRecipeToFrames, type AdjustRecipe } from '@/utils/adjustApply'
 import { useFabricCanvas } from '@/composables/useFabricCanvas'
 import { fabricApiKey } from '@/composables/canvasContext'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -90,6 +92,9 @@ const pdfExportStatus = ref('')
 const pdfExportError = ref('')
 const pdfExportFiles = ref<{ blob: Blob; name: string }[]>([])
 let pdfExportAbort = false
+const adjustBatchVisible = ref(false)
+const adjustBatchProgress = ref(0)
+const adjustBatchStatus = ref('')
 /** Image blob captured when entering edit; “不保存” restores this cache. */
 const editBaseline = ref<Blob | null>(null)
 /** Browse-mode meta while PDF compose temporarily patches paper size onto meta. */
@@ -203,19 +208,140 @@ async function openFile(file: File) {
   }
 }
 
-/** Bake current canvas into all selected animation frames (§0 / 切帧). */
+function yieldToUi() {
+  return new Promise<void>((resolve) => {
+    requestAnimationFrame(() => resolve())
+  })
+}
+
+/** Replay adjust recipe onto every animation frame; active frame uses live canvas export. */
+async function flushAdjustRecipeToAllFrames(recipe: AdjustRecipe) {
+  const list = animation.frames
+  if (!list.length) return
+  const active = animation.activeId
+  const others = list.filter((f) => f.id !== active)
+  const total = list.length
+  const showProgress = total > 3
+
+  if (showProgress) {
+    adjustBatchVisible.value = true
+    adjustBatchProgress.value = 0
+    adjustBatchStatus.value = t('adjust.batch.status')
+      .replace('{current}', '0')
+      .replace('{total}', String(total))
+    await yieldToUi()
+  }
+
+  try {
+    const blob = await api.exportBlob('image/png', 1)
+    if (active) await animation.bakeBlobToIds(blob, [active])
+
+    if (showProgress) {
+      adjustBatchProgress.value = Math.round((1 / Math.max(1, total)) * 100)
+      adjustBatchStatus.value = t('adjust.batch.status')
+        .replace('{current}', '1')
+        .replace('{total}', String(total))
+      await yieldToUi()
+    }
+
+    if (!others.length) return
+
+    const results = await applyAdjustRecipeToFrames(
+      others.map((f) => ({
+        id: f.id,
+        rgba: f.rgba,
+        width: f.width,
+        height: f.height,
+        delayMs: f.delayMs,
+      })),
+      recipe,
+      async (done, batchTotal) => {
+        if (!showProgress) return
+        const overall = 1 + done
+        adjustBatchProgress.value = Math.round((overall / total) * 100)
+        adjustBatchStatus.value = t('adjust.batch.status')
+          .replace('{current}', String(overall))
+          .replace('{total}', String(total))
+        void batchTotal
+        await yieldToUi()
+      },
+    )
+    animation.replaceFramesFromBatch(results)
+  } finally {
+    if (showProgress) {
+      adjustBatchProgress.value = 100
+      await yieldToUi()
+      adjustBatchVisible.value = false
+    }
+  }
+}
+
+/** True when the active frame's canvas still needs writing back (not doc metadata dirty). */
+function animationNeedsCanvasBake() {
+  return (
+    animation.canvasDirty ||
+    api.isCropSessionDirty() ||
+    api.hasAnnotationOverlays()
+  )
+}
+
+/**
+ * Bake current canvas into animation frames (§0 / 切帧).
+ * Adjust: preview is current frame only; dirty leave → replay onto **all** frames.
+ * Clean sessions skip export/rewrite entirely.
+ */
 async function bakeAnimationSelection() {
   if (!animation.active || workspace.mode !== 'edit') return
+
+  // Clean crop with no overlays: drop chrome only — do not export/rewrite frames.
+  if (api.isCropping() && !api.isCropSessionDirty() && !api.hasAnnotationOverlays()) {
+    api.abortCropSession()
+    return
+  }
+
+  if (!animationNeedsCanvasBake() && !api.isCropping()) return
+
   await api.commitPendingEdits()
+  const recipe = api.takePendingAdjustRecipe()
+  if (recipe && animation.frameCount > 1) {
+    await flushAdjustRecipeToAllFrames(recipe)
+    animation.clearCanvasDirty()
+    workspace.markDirty()
+    return
+  }
+  if (!animationNeedsCanvasBake() && !recipe) {
+    animation.clearCanvasDirty()
+    return
+  }
   const blob = await api.exportBlob('image/png', 1)
   await animation.bakeBlobToSelection(blob)
+  animation.clearCanvasDirty()
   workspace.markDirty()
 }
 
-async function loadActiveAnimationFrame(opts?: { fit?: boolean }) {
+async function restartAdjustCropIfNeeded() {
+  if (editor.activeTool !== 'adjust') return
+  if (api.isCropping()) return
+  await api.startCrop({
+    shape: workspace.cropShape,
+    cornerRadius: workspace.cropCornerRadius,
+    quick: true,
+  })
+}
+
+/** Prefer in-place pixel swap; URL replace only when pixels are unavailable. */
+async function loadActiveAnimationFrame(opts?: { fit?: boolean; light?: boolean }) {
   const frame = animation.activeFrame
   if (!frame) return
-  await api.replaceMainFromUrl(frame.url, { fit: opts?.fit !== false, history: false })
+  if (frame.rgba?.length && opts?.light !== false) {
+    await api.swapMainFromPixels(frame.rgba, frame.width, frame.height)
+    return
+  }
+  await api.replaceMainFromUrl(frame.url, {
+    fit: opts?.fit === true,
+    history: false,
+    light: opts?.light !== false,
+  })
 }
 
 async function onAnimationSelect(id: string, opts: { toggle: boolean; range: boolean }) {
@@ -225,17 +351,24 @@ async function onAnimationSelect(id: string, opts: { toggle: boolean; range: boo
   }
   animationBusy = true
   skipToolBake = true
+  const wasAdjust = editor.activeTool === 'adjust'
+  const keepCrop = wasAdjust && api.isCropping() && !api.isCropSessionDirty() && !api.hasAnnotationOverlays()
   try {
     animation.stopPlayback()
-    await bakeAnimationSelection()
+    if (!keepCrop && (animationNeedsCanvasBake() || api.isCropping())) {
+      await bakeAnimationSelection()
+    }
     animation.select(id, opts)
-    await loadActiveAnimationFrame()
+    // In-place pixel swap — no FabricImage recreate / setDimensions for same-size frames.
+    await loadActiveAnimationFrame({ fit: false, light: true })
   } catch (e) {
     MessagePlugin.error(e instanceof Error ? e.message : t('animation.bakeFailed'))
   } finally {
     animationBusy = false
     skipToolBake = false
   }
+  // Only rebuild crop when we had to tear it down (dirty bake path).
+  if (wasAdjust && !api.isCropping()) await restartAdjustCropIfNeeded()
 }
 
 async function onAnimationReorder(from: number, to: number) {
@@ -252,6 +385,7 @@ async function onAnimationAddBlank() {
     await bakeAnimationSelection()
     await animation.addBlankFrame()
     await loadActiveAnimationFrame()
+    await restartAdjustCropIfNeeded()
     workspace.markDirty()
   } finally {
     animationBusy = false
@@ -268,6 +402,7 @@ async function onAnimationAddFiles(files: File[]) {
     await bakeAnimationSelection()
     for (const file of files) await animation.addFromBlob(file)
     await loadActiveAnimationFrame()
+    await restartAdjustCropIfNeeded()
     workspace.markDirty()
   } finally {
     animationBusy = false
@@ -284,6 +419,7 @@ async function onAnimationDuplicate() {
     await bakeAnimationSelection()
     await animation.duplicateSelection()
     await loadActiveAnimationFrame()
+    await restartAdjustCropIfNeeded()
     workspace.markDirty()
   } finally {
     animationBusy = false
@@ -300,6 +436,7 @@ async function onAnimationRemove() {
     await bakeAnimationSelection()
     animation.removeSelection()
     await loadActiveAnimationFrame()
+    await restartAdjustCropIfNeeded()
     workspace.markDirty()
   } finally {
     animationBusy = false
@@ -317,88 +454,119 @@ function onAnimationLoopChange(n: number) {
   workspace.markDirty()
 }
 
-async function onAnimationPlayFrame(url: string, seq?: number) {
-  if (seq != null && seq !== animTransportSeq) return
-  await api.replaceMainFromUrl(url, { fit: false, history: false })
+async function showAnimFrame(
+  frameOrUrl: { url: string; rgba?: Uint8ClampedArray; width: number; height: number } | string,
+  opts?: { playback?: boolean },
+) {
+  if (typeof frameOrUrl !== 'string' && frameOrUrl.rgba?.length) {
+    await api.swapMainFromPixels(frameOrUrl.rgba, frameOrUrl.width, frameOrUrl.height)
+    return
+  }
+  const url = typeof frameOrUrl === 'string' ? frameOrUrl : frameOrUrl.url
+  if (opts?.playback) {
+    await api.swapMainForPlayback(url)
+    return
+  }
+  await api.replaceMainFromUrl(url, { fit: false, history: false, light: true })
 }
 
 function onAnimationStopPlay() {
-  void loadActiveAnimationFrame({ fit: false })
+  const frame = animation.activeFrame
+  if (frame?.rgba?.length) {
+    void api.swapMainFromPixels(frame.rgba, frame.width, frame.height)
+    return
+  }
+  if (frame) void api.swapMainForPlayback(frame.url)
 }
 
 function beginAnimTransport(): number {
+  // Stop any running play first so its loop can't keep swapping after a new action.
+  animation.stopPlayback()
   animTransportSeq += 1
   return animTransportSeq
 }
 
+/**
+ * Before leaving the canvas for another frame (play / scrub), commit canvas
+ * edits into the selected frames. Skip when clean — avoids URL revoke storms.
+ */
+async function bakeBeforeAnimTransport() {
+  if (workspace.mode !== 'edit') return
+  if (!animationNeedsCanvasBake() && !api.isCropping()) return
+  // Clean crop: abort without export; dirty crop/overlays go through bake.
+  await bakeAnimationSelection()
+}
+
 async function onStatusAnimPlayToggle() {
   if (!animation.active || animation.frameCount < 2) return
-  const seq = beginAnimTransport()
   if (animation.playing) {
-    animation.stopPlayback()
+    beginAnimTransport()
     onAnimationStopPlay()
     return
   }
-  if (workspace.mode === 'edit') {
-    try {
-      await bakeAnimationSelection()
-    } catch {
-      // Still allow preview playback if bake fails.
-    }
+  const seq = beginAnimTransport()
+  try {
+    await bakeBeforeAnimTransport()
+  } catch {
+    // Still allow playback from stored frames.
   }
   if (seq !== animTransportSeq) return
-  animation.startPlay((frame) => {
-    void onAnimationPlayFrame(frame.url, seq)
+  animation.startPlay(async (frame) => {
+    if (seq !== animTransportSeq || !animation.playing) return
+    await showAnimFrame(frame, { playback: true })
   })
 }
 
 async function onStatusAnimStep(delta: number) {
   if (!animation.active || animation.frameCount < 2) return
   const seq = beginAnimTransport()
-  if (workspace.mode === 'edit' && !animation.playing) {
-    try {
-      await bakeAnimationSelection()
-    } catch {
-      // fall through
-    }
+  const keepCrop =
+    api.isCropping() && !api.isCropSessionDirty() && !api.hasAnnotationOverlays()
+  try {
+    if (!keepCrop) await bakeBeforeAnimTransport()
+  } catch {
+    // fall through
   }
   if (seq !== animTransportSeq) return
   const frame = animation.stepFrame(delta)
-  if (frame) await onAnimationPlayFrame(frame.url, seq)
+  if (frame) await showAnimFrame(frame)
+  if (seq !== animTransportSeq) return
+  if (!api.isCropping()) await restartAdjustCropIfNeeded()
 }
 
 async function onStatusAnimJump(index: number) {
   if (!animation.active || !animation.frameCount) return
   const seq = beginAnimTransport()
-  if (workspace.mode === 'edit' && !animation.playing) {
-    try {
-      await bakeAnimationSelection()
-    } catch {
-      // fall through
-    }
+  const keepCrop =
+    api.isCropping() && !api.isCropSessionDirty() && !api.hasAnnotationOverlays()
+  try {
+    if (!keepCrop) await bakeBeforeAnimTransport()
+  } catch {
+    // fall through
   }
   if (seq !== animTransportSeq) return
   const frame = animation.jumpToIndex(index)
-  if (frame) await onAnimationPlayFrame(frame.url, seq)
+  if (frame) await showAnimFrame(frame)
+  if (seq !== animTransportSeq) return
+  if (!api.isCropping()) await restartAdjustCropIfNeeded()
 }
 
-/** Replay = jump to first frame, then startPlay (never toggle — that can pause mid-flight). */
+/** Replay = jump to first frame, then startPlay (never toggle). */
 async function onStatusAnimReplay() {
   if (!animation.active || animation.frameCount < 2) return
   const seq = beginAnimTransport()
-  if (workspace.mode === 'edit') {
-    try {
-      await bakeAnimationSelection()
-    } catch {
-      // fall through
-    }
+  try {
+    await bakeBeforeAnimTransport()
+  } catch {
+    // fall through
   }
   if (seq !== animTransportSeq) return
   const frame = animation.jumpToIndex(0)
-  if (frame) await onAnimationPlayFrame(frame.url, seq)
+  if (frame) await showAnimFrame(frame, { playback: true })
   if (seq !== animTransportSeq) return
-  animation.startPlay((f) => {
-    void onAnimationPlayFrame(f.url, seq)
+  animation.startPlay(async (f) => {
+    if (seq !== animTransportSeq || !animation.playing) return
+    await showAnimFrame(f, { playback: true })
   })
 }
 
@@ -1317,6 +1485,11 @@ watch(
       @cancel="cancelPdfExport"
       @download="downloadPdfExportFiles"
       @close="closePdfExportDialog"
+    />
+    <BatchProgressDialog
+      :visible="adjustBatchVisible"
+      :progress="adjustBatchProgress"
+      :status="adjustBatchStatus"
     />
     <t-dialog
       v-model:visible="textVisible"

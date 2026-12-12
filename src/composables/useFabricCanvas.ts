@@ -36,6 +36,7 @@ import {
 import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
+import { useAnimationStore } from '@/stores/animation'
 import { createHistory, type HistoryApi } from '@/composables/useHistory'
 import type { AnnotateLayout, ExportFormat, StickerShape } from '@/types'
 import { getFilterPreset, type FilterOp } from '@/utils/filterPresets'
@@ -46,6 +47,7 @@ import {
   type MattingAction,
 } from '@/utils/imageMatting'
 import { convertImageBlob, decodeToDisplayBlob } from '@/composables/useImageIO'
+import type { AdjustRecipe } from '@/utils/adjustApply'
 import {
   SHAPE_CANVAS_BLEED,
   clampSceneRectNearDocument,
@@ -96,6 +98,8 @@ export type StartCropOptions = {
   cornerRadius?: number
   /** Keep current image pan/zoom when updating the crop frame. */
   preserveImage?: boolean
+  /** Frame-scrub re-entry: one fit pass, skip deferred double-rAF refit. */
+  quick?: boolean
 }
 
 type MainImageSnapshot = {
@@ -142,10 +146,44 @@ export interface FabricCanvasApi {
   /**
    * Swap the main bitmap (keep viewport / history). Used for animation frame
    * changes after baking and for playback scrubbing.
+   * `light: true` skips canvas JSON history seed (frame scrub).
    */
-  replaceMainFromUrl: (url: string, opts?: { fit?: boolean; history?: boolean }) => Promise<void>
+  replaceMainFromUrl: (
+    url: string,
+    opts?: { fit?: boolean; history?: boolean; light?: boolean },
+  ) => Promise<void>
+  /**
+   * Lightweight main-image swap for animation playback — no history, no fit,
+   * no annotation teardown. Safe to call every frame.
+   */
+  swapMainForPlayback: (url: string) => Promise<void>
+  /**
+   * Fast frame scrub: reuse the existing FabricImage, write pixels in place.
+   * Same-size frames skip setDimensions / remove+add. Works under crop too.
+   */
+  swapMainFromPixels: (
+    rgba: Uint8ClampedArray,
+    width: number,
+    height: number,
+  ) => Promise<void>
   /** Apply in-progress crop / flatten annotations (§0) before frame switch or export. */
   commitPendingEdits: () => Promise<void>
+  /** True when unbaked annotate overlays are on the canvas. */
+  hasAnnotationOverlays: () => boolean
+  /**
+   * Snapshot the live crop pose as a headless adjust recipe (null if not cropping).
+   * Used to replay the same crop/rotate onto every animation frame.
+   */
+  captureAdjustRecipe: () => AdjustRecipe | null
+  /** Consume the recipe stashed by the last `applyCrop` (clears the stash). */
+  takePendingAdjustRecipe: () => AdjustRecipe | null
+  /** True after the user changed crop/rotate/flip/size in the current adjust session. */
+  isCropSessionDirty: () => boolean
+  /**
+   * Drop crop UI without restoring pose / fitView — use before an imminent
+   * main-image replace (clean frame switch).
+   */
+  abortCropSession: () => void
   setInteractive: (enabled: boolean) => void
   fitToView: () => void
   setZoom: (zoom: number, center?: boolean) => void
@@ -286,6 +324,10 @@ export type PdfComposeItem = {
 let cropSession: CropSession | null = null
 let cropShape: CropShape = 'rect'
 let cropCornerRadius = 32
+/** Stashed when `applyCrop` runs so animation flush can replay onto all frames. */
+let pendingAdjustRecipe: AdjustRecipe | null = null
+/** User mutated crop/rotate in this adjust session (skip all-frame flush when false). */
+let cropSessionDirty = false
 
 /** Fabric bitmap hard cap — larger boards blank in Chromium after setDimensions. */
 const MAX_PASTEBOARD_EDGE = 8192
@@ -381,6 +423,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   const workspace = useWorkspaceStore()
   const editor = useEditorStore()
   const pdfConvert = usePdfConvertStore()
+  const animation = useAnimationStore()
+
+  /** Document dirty + animation canvas-bake dirty (not reorder/delay metadata). */
+  function markEditDirty() {
+    workspace.markDirty()
+    animation.markCanvasDirty()
+  }
 
   function isInteractiveMode() {
     return workspace.mode === 'edit' || workspace.mode === 'pdf'
@@ -570,7 +619,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!isCropping()) refreshShapeBleed({ allowShrink: true })
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   /** Esc / right-click: abort draft create tool and return to select. */
@@ -704,7 +753,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
       if (opts?.history !== false) {
         history.push()
-        workspace.markDirty()
+        markEditDirty()
       }
       return true
     })().finally(() => {
@@ -801,7 +850,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         // Allow bleed to shrink after removing overhanging overlays.
         if (!isCropping()) refreshShapeBleed({ allowShrink: true })
         history.push()
-        workspace.markDirty()
+        markEditDirty()
         workspace.bumpContentRevision()
         canvas.requestRenderAll()
         return true
@@ -1877,7 +1926,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     })
     fitViewToStage()
     syncCropSnapEdges()
-    workspace.markDirty()
+    touchCropSession()
+    markEditDirty()
   }
 
   /**
@@ -2552,7 +2602,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         }
       }
       history.push()
-      workspace.markDirty()
+      markEditDirty()
     })
     canvas.on('object:moving', (opt) => {
       if (isCropping()) {
@@ -2598,7 +2648,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.discardActiveObject()
       if (!isCropping()) refreshShapeBleed({ allowShrink: false })
       history.push()
-      workspace.markDirty()
+      markEditDirty()
       canvas.requestRenderAll()
     })
     canvas.on('object:added', (opt) => {
@@ -3105,14 +3155,19 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   async function replaceMainFromUrl(
     url: string,
-    opts?: { fit?: boolean; history?: boolean },
+    opts?: { fit?: boolean; history?: boolean; light?: boolean },
   ) {
     const canvas = canvasRef.value
     if (!canvas) return
     // Drop overlays — frame switch already baked them; keep canvas clean.
     for (const obj of annotationObjects()) canvas.remove(obj)
     const prev = getMainImage()
-    const img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
+    let img: FabricImage
+    try {
+      img = await FabricImage.fromURL(url)
+    } catch {
+      img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
+    }
     const width = img.width || 1
     const height = img.height || 1
     ;(img as FabricObject & { ttMain?: boolean }).ttMain = true
@@ -3136,15 +3191,209 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     else canvas.requestRenderAll()
     if (opts?.history) {
       history.push()
+    } else if (opts?.light) {
+      // Frame scrub: never JSON-serialize the bitmap into the undo seed.
+      history.reset()
     } else {
       history.reset(history.snapshot(canvas))
       history.push()
     }
   }
 
+  function paintRgbaOntoCanvas(
+    target: HTMLCanvasElement,
+    rgba: Uint8ClampedArray,
+    width: number,
+    height: number,
+  ) {
+    const ctx = target.getContext('2d')
+    if (!ctx) throw new Error('2d context unavailable')
+    const copy = new Uint8ClampedArray(rgba)
+    ctx.putImageData(new ImageData(copy, width, height), 0, 0)
+  }
+
+  /**
+   * Fast animation scrub / playback: keep the same FabricImage object.
+   * Avoids fromURL + remove/add; same-size frames skip Fabric setDimensions.
+   */
+  async function swapMainFromPixels(
+    rgba: Uint8ClampedArray,
+    width: number,
+    height: number,
+  ) {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    const w = Math.max(1, Math.round(width))
+    const h = Math.max(1, Math.round(height))
+    const prev = getMainImage()
+    const cropping = Boolean(cropSession?.active)
+
+    if (prev) {
+      const el = prev.getElement?.() as CanvasImageSource | undefined
+      if (el instanceof HTMLCanvasElement && el.width === w && el.height === h) {
+        paintRgbaOntoCanvas(el, rgba, w, h)
+        prev.set({ dirty: true, width: w, height: h })
+        if (!cropping) {
+          prev.set({
+            originX: 'left',
+            originY: 'top',
+            left: 0,
+            top: 0,
+            scaleX: 1,
+            scaleY: 1,
+            angle: 0,
+            flipX: false,
+            flipY: false,
+          })
+          history.reset()
+        } else if (cropSession) {
+          cropSession.image = snapshotMainImage(prev)
+        }
+        canvas.requestRenderAll()
+        return
+      }
+
+      const nextEl = document.createElement('canvas')
+      nextEl.width = w
+      nextEl.height = h
+      paintRgbaOntoCanvas(nextEl, rgba, w, h)
+      const prevW = Math.round(prev.width || 0)
+      const prevH = Math.round(prev.height || 0)
+      prev.setElement(nextEl, { width: w, height: h })
+      if (!cropping) {
+        prev.set({
+          originX: 'left',
+          originY: 'top',
+          left: 0,
+          top: 0,
+          scaleX: 1,
+          scaleY: 1,
+          angle: 0,
+          flipX: false,
+          flipY: false,
+          dirty: true,
+        })
+        lockMainImage(prev)
+        if (prevW !== w || prevH !== h) {
+          syncDocumentSize(w, h)
+          workspace.updateMeta({ width: w, height: h })
+        }
+        history.reset()
+      } else if (cropSession) {
+        if (prevW !== w || prevH !== h) {
+          coverImageToFrame(
+            prev,
+            cropSession.frameLeft,
+            cropSession.frameTop,
+            cropSession.frameW,
+            cropSession.frameH,
+          )
+        }
+        cropSession.image = snapshotMainImage(prev)
+        lockMainImage(prev)
+      }
+      canvas.requestRenderAll()
+      return
+    }
+
+    // No main image yet — create once, then later scrubs reuse it.
+    const boot = document.createElement('canvas')
+    boot.width = w
+    boot.height = h
+    paintRgbaOntoCanvas(boot, rgba, w, h)
+    const img = new FabricImage(boot, {
+      originX: 'left',
+      originY: 'top',
+      left: 0,
+      top: 0,
+      scaleX: 1,
+      scaleY: 1,
+    })
+    ;(img as FabricObject & { ttMain?: boolean }).ttMain = true
+    lockMainImage(img)
+    syncDocumentSize(w, h)
+    workspace.updateMeta({ width: w, height: h })
+    canvas.add(img)
+    canvas.sendObjectToBack(img)
+    syncScaleRendering()
+    canvas.requestRenderAll()
+  }
+
+  /** Playback-only swap: prefer in-place pixels when caller has rgba; URL fallback. */
+  async function swapMainForPlayback(url: string) {
+    const canvas = canvasRef.value
+    if (!canvas) return
+    const prev = getMainImage()
+    if (prev) {
+      try {
+        await prev.setSrc(url)
+        prev.set({
+          originX: 'left',
+          originY: 'top',
+          left: prev.left ?? 0,
+          top: prev.top ?? 0,
+          scaleX: prev.scaleX ?? 1,
+          scaleY: prev.scaleY ?? 1,
+          angle: prev.angle ?? 0,
+          flipX: Boolean(prev.flipX),
+          flipY: Boolean(prev.flipY),
+          dirty: true,
+        })
+        lockMainImage(prev)
+        canvas.requestRenderAll()
+        return
+      } catch {
+        // fall through to recreate
+      }
+    }
+    let img: FabricImage
+    try {
+      img = await FabricImage.fromURL(url)
+    } catch {
+      img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
+    }
+    ;(img as FabricObject & { ttMain?: boolean }).ttMain = true
+    lockMainImage(img)
+    img.set({
+      originX: 'left',
+      originY: 'top',
+      left: prev?.left ?? 0,
+      top: prev?.top ?? 0,
+      scaleX: prev?.scaleX ?? 1,
+      scaleY: prev?.scaleY ?? 1,
+      angle: prev?.angle ?? 0,
+      flipX: Boolean(prev?.flipX),
+      flipY: Boolean(prev?.flipY),
+    })
+    if (prev) canvas.remove(prev)
+    canvas.add(img)
+    canvas.sendObjectToBack(img)
+    syncScaleRendering()
+    canvas.requestRenderAll()
+  }
+
   async function commitPendingEdits() {
     if (isCropping()) await applyCrop()
     if (annotationObjects().length > 0) await flattenAnnotationsIntoMain({ history: false })
+  }
+
+  function hasAnnotationOverlays() {
+    return annotationObjects().length > 0
+  }
+
+  /** Clear crop chrome only — no pose restore / fit (next replace owns the stage). */
+  function abortCropSession() {
+    clearAllCropSnapState()
+    cropSession = null
+    cropSessionDirty = false
+    straightenSession = null
+    pendingAdjustRecipe = null
+    workspace.setCropping(false)
+    const canvas = canvasRef.value
+    if (canvas) {
+      canvas.clipPath = undefined
+      canvas.discardActiveObject()
+    }
   }
 
   /** Scale the selection/document view to the stage (crop frame stays fixed on screen). */
@@ -3614,7 +3863,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.requestRenderAll()
     }
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   function fitMainToDocument() {
@@ -3744,7 +3993,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     syncCropSnapEdges()
     // Pasteboard may have grown with angle; recenter so the hole stays stage-centered (A.1).
     fitViewToStage()
-    workspace.markDirty()
+    touchCropSession()
+    markEditDirty()
     if (opts?.history !== false) history.push()
   }
 
@@ -3875,7 +4125,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       fitMainToDocument()
     }
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   function setAngle(deg: number, opts?: { history?: boolean; straighten?: boolean }) {
@@ -3896,7 +4146,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         )
         workspace.setCropAngle(next)
         afterCropImageTransform({ scale: true, snap: false })
-        workspace.markDirty()
+        markEditDirty()
         if (opts?.history !== false) history.push()
         return
       }
@@ -3922,7 +4172,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       angle: next,
     })
     fitMainToDocument()
-    workspace.markDirty()
+    markEditDirty()
     if (opts?.history !== false) history.push()
   }
 
@@ -3958,7 +4208,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.sendObjectToBack(next)
     fitToView()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
     workspace.updateMeta({ width: Math.round(w), height: Math.round(h) })
   }
 
@@ -3983,6 +4233,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const wasCropping = Boolean(cropSession?.active)
     if (!cropSession?.active) {
       exitShapeBleed()
+      cropSessionDirty = false
       cropSession = {
         active: true,
         sourceW: Math.max(1, Math.round(canvas.getWidth())),
@@ -4016,6 +4267,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       cropSession.aspect = frame.aspect
       cropSession.fixedOutput = frame.fixedOutput
       cropSession.sizeLocked = frame.sizeLocked
+      // Preset / size / ratio picks count as an edit once the session was already live.
+      if (wasCropping) cropSessionDirty = true
+    }
+    if (opts?.shape != null || typeof opts?.cornerRadius === 'number') {
+      if (wasCropping) cropSessionDirty = true
     }
 
     workspace.setCropping(true)
@@ -4034,12 +4290,65 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.setCropAngle(Number.isFinite(liveAngle) ? Number(liveAngle) : 0)
     // Fit the selection view to the stage; keep image pan/zoom from layoutCropStage.
     fitViewToStage()
-    scheduleFitToView()
+    // Frame scrub re-entry skips the deferred double-rAF fit (feels like hitch).
+    if (!opts?.quick) scheduleFitToView()
   }
 
   function setCropCornerRadius(radius: number) {
     cropCornerRadius = Math.max(0, radius)
     workspace.setCropStyle(cropShape, cropCornerRadius)
+    touchCropSession()
+  }
+
+  function captureAdjustRecipe(): AdjustRecipe | null {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    const session = cropSession
+    if (!canvas || !img || !session?.active) return null
+    quantizeSessionFrame()
+    return {
+      boardW: Math.max(1, Math.round(canvas.getWidth())),
+      boardH: Math.max(1, Math.round(canvas.getHeight())),
+      frame: {
+        left: session.frameLeft,
+        top: session.frameTop,
+        width: session.frameW,
+        height: session.frameH,
+      },
+      outputW: Math.max(1, Math.round(session.outputW)),
+      outputH: Math.max(1, Math.round(session.outputH)),
+      fixedOutput: Boolean(session.fixedOutput),
+      shape: cropShape,
+      cornerRadius: cropCornerRadius,
+      nearest: cropUsesNearestScale(),
+      image: {
+        left: img.left || 0,
+        top: img.top || 0,
+        scaleX: img.scaleX || 1,
+        scaleY: img.scaleY || 1,
+        angle: img.angle || 0,
+        flipX: Boolean(img.flipX),
+        flipY: Boolean(img.flipY),
+        originX: String(img.originX || 'left'),
+        originY: String(img.originY || 'top'),
+        elementW: Math.max(1, img.width || 1),
+        elementH: Math.max(1, img.height || 1),
+      },
+    }
+  }
+
+  function takePendingAdjustRecipe(): AdjustRecipe | null {
+    const recipe = pendingAdjustRecipe
+    pendingAdjustRecipe = null
+    return recipe
+  }
+
+  function isCropSessionDirty() {
+    return Boolean(cropSession?.active && cropSessionDirty)
+  }
+
+  function touchCropSession() {
+    if (cropSession?.active) cropSessionDirty = true
   }
 
   async function applyCrop() {
@@ -4050,7 +4359,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const session = cropSession
     if (!canvas || !img || !session?.active) return
 
+    // No user edits in this adjust session — drop crop UI without rasterizing
+    // or stashing an all-frame recipe (avoids GIF freezes on bare frame switch).
+    if (!cropSessionDirty) {
+      pendingAdjustRecipe = null
+      cancelCrop()
+      return
+    }
+
     const generation = cropApplyGeneration
+    // Capture before async rasterize / session teardown so animation can replay.
+    pendingAdjustRecipe = captureAdjustRecipe()
     applyCropInflight = (async () => {
       canvas.clipPath = undefined
       canvas.discardActiveObject()
@@ -4061,6 +4380,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       if (generation !== cropApplyGeneration || cropSession !== session) return
       if (!captured) {
         // §0 leave must still exit crop UI; keep entry pose rather than hang mid-session.
+        pendingAdjustRecipe = null
         cancelCrop()
         return
       }
@@ -4082,6 +4402,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       canvas.getObjects().slice().forEach((obj) => canvas.remove(obj))
       clearAllCropSnapState()
       cropSession = null
+      cropSessionDirty = false
       straightenSession = null
       workspace.setCropping(false)
       canvas.clipPath = undefined
@@ -4092,7 +4413,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       workspace.updateMeta({ width: outW, height: outH })
       fitToView()
       history.push()
-      workspace.markDirty()
+      markEditDirty()
     })().finally(() => {
       applyCropInflight = null
     })
@@ -4107,6 +4428,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas || !session?.active) {
       clearAllCropSnapState()
       cropSession = null
+      cropSessionDirty = false
       straightenSession = null
       workspace.setCropping(false)
       if (canvas) canvas.clipPath = undefined
@@ -4115,6 +4437,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     clearAllCropSnapState()
     cropSession = null
+    cropSessionDirty = false
     straightenSession = null
     workspace.setCropping(false)
     canvas.clipPath = undefined
@@ -4375,6 +4698,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       pinHeld: edged,
       skipExpand: true,
     })
+    touchCropSession()
   }
 
   /**
@@ -4791,6 +5115,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     layoutCropStage({ preserveImage: true, constrain: { scale: true, snap: false } })
     if (opts?.relayout !== false) fitViewToStage()
+    touchCropSession()
   }
 
   /**
@@ -4819,6 +5144,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     // Latch flush edges so the next wheel zoom can pin those sides (same as pan-end).
     latchEdgeHoldsFromPose()
     syncCropSnapEdges()
+    touchCropSession()
   }
 
   function addText(at?: { x: number; y: number }) {
@@ -4893,7 +5219,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   async function addIcon(
@@ -4980,7 +5306,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   type StickerObject = FabricImage & {
@@ -5114,7 +5440,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       sealCreatedAnnotation(img)
       if (!isCropping()) refreshShapeBleed({ allowShrink: false })
       history.push()
-      workspace.markDirty()
+      markEditDirty()
       canvas.requestRenderAll()
       return true
     } catch (err) {
@@ -5420,7 +5746,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   async function composePdfSheet(
@@ -5614,7 +5940,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       refreshShapeBleed({ allowShrink: false })
       canvas.requestRenderAll()
       history.push()
-      workspace.markDirty()
+      markEditDirty()
       return true
     } catch (err) {
       console.warn('[tututool] clipboard image paste failed', err)
@@ -5747,7 +6073,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
     return true
   }
 
@@ -5849,7 +6175,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
     return true
   }
 
@@ -5870,7 +6196,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (isStickerObject(active)) {
       applyStickerAppearance(active)
       history.push()
-      workspace.markDirty()
+      markEditDirty()
     }
     // Keep cursor-follow ghost in sync with detail toolbar.
     if (stickerGhost) applyStickerAppearance(stickerGhost as StickerObject)
@@ -5887,7 +6213,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     applyStickerAppearance(active)
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
     return true
   }
 
@@ -5900,7 +6226,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     active.setCoords()
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   function styleActiveShape(patch: Record<string, unknown>) {
@@ -5924,7 +6250,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     active.setCoords()
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   function buildFabricFilter(name: string, value: number | number[] = 0) {
@@ -5999,7 +6325,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     img.applyFilters()
     canvas.requestRenderAll()
     if (opts?.history !== false) history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   function applyFilterPreset(ops: FilterOp[], opts?: { history?: boolean }) {
@@ -6017,7 +6343,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     img.applyFilters()
     canvas.requestRenderAll()
     if (opts?.history !== false) history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   function applyCommonPreset(id: string) {
@@ -6065,7 +6391,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.sendObjectToBack(next)
     fitToView()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
     workspace.updateMeta({ width: docW, height: docH })
     canvas.requestRenderAll()
     return true
@@ -6073,7 +6399,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   function commitFilters() {
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   function clearFilters() {
@@ -6084,7 +6410,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     img.applyFilters()
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   function deleteActive() {
@@ -6099,7 +6425,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     refreshShapeBleed({ allowShrink: true })
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
   }
 
   function isAnnotationObject(obj: FabricObject) {
@@ -6172,7 +6498,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     refreshShapeBleed({ allowShrink: false })
     canvas.requestRenderAll()
     history.push()
-    workspace.markDirty()
+    markEditDirty()
     return true
   }
 
@@ -6680,7 +7006,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
           refreshShapeBleed({ allowShrink: false })
           canvas.requestRenderAll()
           history.push()
-          workspace.markDirty()
+          markEditDirty()
         })
         return
       }
@@ -6902,7 +7228,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         refreshShapeBleed({ allowShrink: true })
         canvas.requestRenderAll()
         history.push()
-        workspace.markDirty()
+        markEditDirty()
       })
     },
   )
@@ -6915,7 +7241,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     mount,
     loadFromUrl,
     replaceMainFromUrl,
+    swapMainForPlayback,
+    swapMainFromPixels,
     commitPendingEdits,
+    hasAnnotationOverlays,
+    captureAdjustRecipe,
+    takePendingAdjustRecipe,
+    isCropSessionDirty,
+    abortCropSession,
     setInteractive,
     fitToView,
     setZoom,
