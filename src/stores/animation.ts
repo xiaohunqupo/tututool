@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, markRaw, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
   blobToRgbaFrame,
@@ -20,6 +20,45 @@ export type AnimationFrame = {
   url: string
   /** Kept for encode without re-fetch when possible. */
   rgba: Uint8ClampedArray
+}
+
+/**
+ * Scrub surfaces live outside Pinia reactivity (canvas nodes must not be proxied).
+ * Keyed by frame id; invalidated whenever that frame's pixels are rewritten.
+ */
+const frameSurfaces = new Map<string, HTMLCanvasElement>()
+
+/** Paint rgba into a canvas. Copies once into an ArrayBuffer-backed view for ImageData. */
+function paintRgba(surface: HTMLCanvasElement, rgba: Uint8ClampedArray, width: number, height: number) {
+  const ctx = surface.getContext('2d')
+  if (!ctx) throw new Error('2d context unavailable')
+  // ImageData requires ArrayBuffer (not SharedArrayBuffer) — always materialize a copy.
+  const pixels = new Uint8ClampedArray(rgba)
+  ctx.putImageData(new ImageData(pixels, width, height), 0, 0)
+}
+
+/** Ensure a GPU-friendly canvas for scrubbing (drawImage). Built lazily from rgba. */
+export function ensureFrameSurface(frame: AnimationFrame): HTMLCanvasElement {
+  const w = Math.max(1, Math.round(frame.width))
+  const h = Math.max(1, Math.round(frame.height))
+  let surface = frameSurfaces.get(frame.id)
+  if (!surface || surface.width !== w || surface.height !== h) {
+    surface = markRaw(document.createElement('canvas'))
+    surface.width = w
+    surface.height = h
+    paintRgba(surface, frame.rgba, w, h)
+    frameSurfaces.set(frame.id, surface)
+    return surface
+  }
+  return surface
+}
+
+function dropFrameSurface(id: string) {
+  frameSurfaces.delete(id)
+}
+
+function clearAllFrameSurfaces() {
+  frameSurfaces.clear()
 }
 
 function newId(): string {
@@ -110,6 +149,7 @@ export const useAnimationStore = defineStore('animation', () => {
     kind.value = null
     loop.value = 0
     canvasDirty.value = false
+    clearAllFrameSurfaces()
   }
 
   async function loadFromDecoded(decoded: DecodedAnimation) {
@@ -134,6 +174,34 @@ export const useAnimationStore = defineStore('animation', () => {
     if (first) {
       activeId.value = first.id
       selectedIds.value = [first.id]
+      // First paint path: build surfaces for the first few frames off the hot click path.
+      queueMicrotask(() => warmSurfacesAround(first.id, 2))
+    }
+  }
+
+  /** Build scrub surfaces around an id (sync for center, idle for neighbors). */
+  function warmSurfacesAround(id: string, radius = 1) {
+    const list = frames.value
+    const idx = list.findIndex((f) => f.id === id)
+    if (idx < 0) return
+    const center = list[idx]
+    if (center) ensureFrameSurface(center)
+    const warmNeighbors = () => {
+      // Re-read list in case frames changed while idle.
+      const live = frames.value
+      const at = live.findIndex((f) => f.id === id)
+      if (at < 0) return
+      for (let d = 1; d <= radius; d++) {
+        const a = live[at - d]
+        const b = live[at + d]
+        if (a) ensureFrameSurface(a)
+        if (b) ensureFrameSurface(b)
+      }
+    }
+    if (typeof requestIdleCallback === 'function') {
+      requestIdleCallback(() => warmNeighbors(), { timeout: 200 })
+    } else {
+      queueMicrotask(warmNeighbors)
     }
   }
 
@@ -217,13 +285,17 @@ export const useAnimationStore = defineStore('animation', () => {
         delayMs: f.delayMs,
       })
       revokeUrl(f.url)
-      next[i] = {
+      dropFrameSurface(f.id)
+      const updated: AnimationFrame = {
         ...f,
         width,
         height,
         rgba: copy,
         url: URL.createObjectURL(blob),
       }
+      // Refresh scrub surface immediately so the next click stays drawImage-fast.
+      ensureFrameSurface(updated)
+      next[i] = updated
     }
     frames.value = next
   }
@@ -246,13 +318,16 @@ export const useAnimationStore = defineStore('animation', () => {
       const u = map.get(f.id)
       if (!u) continue
       revokeUrl(f.url)
-      next[i] = {
+      dropFrameSurface(f.id)
+      const updated: AnimationFrame = {
         ...f,
         width: u.width,
         height: u.height,
         rgba: u.rgba,
         url: URL.createObjectURL(u.blob),
       }
+      ensureFrameSurface(updated)
+      next[i] = updated
     }
     frames.value = next
   }
@@ -361,7 +436,10 @@ export const useAnimationStore = defineStore('animation', () => {
     const kept = frames.value.filter((f) => !ids.has(f.id))
     if (!kept.length) return
     for (const f of frames.value) {
-      if (ids.has(f.id)) revokeUrl(f.url)
+      if (ids.has(f.id)) {
+        revokeUrl(f.url)
+        dropFrameSurface(f.id)
+      }
     }
     frames.value = kept
     const nextActive =
@@ -488,6 +566,8 @@ export const useAnimationStore = defineStore('animation', () => {
     reorder,
     writePixelsToIds,
     replaceFramesFromBatch,
+    ensureFrameSurface,
+    warmSurfacesAround,
     bakeBlobToIds,
     bakeBlobToSelection,
     duplicateSelection,

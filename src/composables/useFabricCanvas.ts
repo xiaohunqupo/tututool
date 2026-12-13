@@ -158,11 +158,12 @@ export interface FabricCanvasApi {
    */
   swapMainForPlayback: (url: string) => Promise<void>
   /**
-   * Fast frame scrub: reuse the existing FabricImage, write pixels in place.
+   * Fast frame scrub: reuse the existing FabricImage.
+   * Prefer HTMLCanvasElement / ImageBitmap via drawImage; rgba falls back to putImageData.
    * Same-size frames skip setDimensions / remove+add. Works under crop too.
    */
   swapMainFromPixels: (
-    rgba: Uint8ClampedArray,
+    source: CanvasImageSource | Uint8ClampedArray,
     width: number,
     height: number,
   ) => Promise<void>
@@ -3200,63 +3201,100 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }
   }
 
-  function paintRgbaOntoCanvas(
+  function paintSourceOntoCanvas(
     target: HTMLCanvasElement,
-    rgba: Uint8ClampedArray,
+    source: CanvasImageSource | Uint8ClampedArray,
     width: number,
     height: number,
   ) {
     const ctx = target.getContext('2d')
     if (!ctx) throw new Error('2d context unavailable')
-    const copy = new Uint8ClampedArray(rgba)
-    ctx.putImageData(new ImageData(copy, width, height), 0, 0)
+    if (source instanceof Uint8ClampedArray) {
+      // ImageData needs ArrayBuffer-backed data — copy once then upload.
+      const pixels = new Uint8ClampedArray(source)
+      ctx.putImageData(new ImageData(pixels, width, height), 0, 0)
+      return
+    }
+    // Canvas/ImageBitmap/Image → GPU blit (orders of magnitude faster than putImageData).
+    ctx.drawImage(source, 0, 0, width, height)
+  }
+
+  function ttPerfEnabled() {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('ttPerf') === '1'
+    } catch {
+      return false
+    }
   }
 
   /**
    * Fast animation scrub / playback: keep the same FabricImage object.
-   * Avoids fromURL + remove/add; same-size frames skip Fabric setDimensions.
+   * Prefer drawImage from a cached frame surface; rgba uses putImageData.
    */
   async function swapMainFromPixels(
-    rgba: Uint8ClampedArray,
+    source: CanvasImageSource | Uint8ClampedArray,
     width: number,
     height: number,
   ) {
     const canvas = canvasRef.value
     if (!canvas) return
+    const t0 = ttPerfEnabled() ? performance.now() : 0
     const w = Math.max(1, Math.round(width))
     const h = Math.max(1, Math.round(height))
     const prev = getMainImage()
     const cropping = Boolean(cropSession?.active)
+    let path = 'boot'
 
     if (prev) {
       const el = prev.getElement?.() as CanvasImageSource | undefined
       if (el instanceof HTMLCanvasElement && el.width === w && el.height === h) {
-        paintRgbaOntoCanvas(el, rgba, w, h)
+        // Never drawImage a canvas onto itself.
+        if (el === source) {
+          prev.set({ dirty: true })
+          canvas.requestRenderAll()
+          return
+        }
+        paintSourceOntoCanvas(el, source, w, h)
+        path = source instanceof Uint8ClampedArray ? 'put-same' : 'draw-same'
         prev.set({ dirty: true, width: w, height: h })
         if (!cropping) {
-          prev.set({
-            originX: 'left',
-            originY: 'top',
-            left: 0,
-            top: 0,
-            scaleX: 1,
-            scaleY: 1,
-            angle: 0,
-            flipX: false,
-            flipY: false,
-          })
+          const needsReset =
+            (prev.left ?? 0) !== 0 ||
+            (prev.top ?? 0) !== 0 ||
+            (prev.scaleX ?? 1) !== 1 ||
+            (prev.scaleY ?? 1) !== 1 ||
+            (prev.angle ?? 0) !== 0 ||
+            Boolean(prev.flipX) ||
+            Boolean(prev.flipY) ||
+            prev.originX !== 'left' ||
+            prev.originY !== 'top'
+          if (needsReset) {
+            prev.set({
+              originX: 'left',
+              originY: 'top',
+              left: 0,
+              top: 0,
+              scaleX: 1,
+              scaleY: 1,
+              angle: 0,
+              flipX: false,
+              flipY: false,
+            })
+          }
           history.reset()
         } else if (cropSession) {
           cropSession.image = snapshotMainImage(prev)
         }
         canvas.requestRenderAll()
+        if (t0) console.info(`[ttPerf] swapMain ${path} ${(performance.now() - t0).toFixed(1)}ms ${w}x${h}`)
         return
       }
 
       const nextEl = document.createElement('canvas')
       nextEl.width = w
       nextEl.height = h
-      paintRgbaOntoCanvas(nextEl, rgba, w, h)
+      paintSourceOntoCanvas(nextEl, source, w, h)
+      path = source instanceof Uint8ClampedArray ? 'put-setEl' : 'draw-setEl'
       const prevW = Math.round(prev.width || 0)
       const prevH = Math.round(prev.height || 0)
       prev.setElement(nextEl, { width: w, height: h })
@@ -3293,6 +3331,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         lockMainImage(prev)
       }
       canvas.requestRenderAll()
+      if (t0) console.info(`[ttPerf] swapMain ${path} ${(performance.now() - t0).toFixed(1)}ms ${w}x${h}`)
       return
     }
 
@@ -3300,7 +3339,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const boot = document.createElement('canvas')
     boot.width = w
     boot.height = h
-    paintRgbaOntoCanvas(boot, rgba, w, h)
+    paintSourceOntoCanvas(boot, source, w, h)
     const img = new FabricImage(boot, {
       originX: 'left',
       originY: 'top',
@@ -3317,6 +3356,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.sendObjectToBack(img)
     syncScaleRendering()
     canvas.requestRenderAll()
+    if (t0) console.info(`[ttPerf] swapMain ${path} ${(performance.now() - t0).toFixed(1)}ms ${w}x${h}`)
   }
 
   /** Playback-only swap: prefer in-place pixels when caller has rgba; URL fallback. */

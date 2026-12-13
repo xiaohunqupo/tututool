@@ -23,7 +23,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useEditorStore } from '@/stores/editor'
 import { useConvertStore } from '@/stores/convert'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
-import { useAnimationStore } from '@/stores/animation'
+import { useAnimationStore, type AnimationFrame } from '@/stores/animation'
 import { useThemeStore } from '@/stores/theme'
 import { useI18n } from '@/composables/useI18n'
 import { useWorkspaceSession } from '@/composables/useWorkspaceSession'
@@ -329,12 +329,14 @@ async function restartAdjustCropIfNeeded() {
   })
 }
 
-/** Prefer in-place pixel swap; URL replace only when pixels are unavailable. */
+/** Prefer cached frame surface (drawImage); URL replace only as last resort. */
 async function loadActiveAnimationFrame(opts?: { fit?: boolean; light?: boolean }) {
   const frame = animation.activeFrame
   if (!frame) return
-  if (frame.rgba?.length && opts?.light !== false) {
-    await api.swapMainFromPixels(frame.rgba, frame.width, frame.height)
+  if (opts?.light !== false && frame.rgba?.length) {
+    const surface = animation.ensureFrameSurface(frame)
+    await api.swapMainFromPixels(surface, frame.width, frame.height)
+    animation.warmSurfacesAround(frame.id, 1)
     return
   }
   await api.replaceMainFromUrl(frame.url, {
@@ -353,19 +355,31 @@ async function onAnimationSelect(id: string, opts: { toggle: boolean; range: boo
   skipToolBake = true
   const wasAdjust = editor.activeTool === 'adjust'
   const keepCrop = wasAdjust && api.isCropping() && !api.isCropSessionDirty() && !api.hasAnnotationOverlays()
+  const perf =
+    typeof localStorage !== 'undefined' && localStorage.getItem('ttPerf') === '1'
+      ? performance.now()
+      : 0
+  let bakeMs = 0
   try {
     animation.stopPlayback()
     if (!keepCrop && (animationNeedsCanvasBake() || api.isCropping())) {
+      const b0 = perf ? performance.now() : 0
       await bakeAnimationSelection()
+      if (perf) bakeMs = performance.now() - b0
     }
     animation.select(id, opts)
-    // In-place pixel swap — no FabricImage recreate / setDimensions for same-size frames.
+    // drawImage from cached surface — no putImageData / FabricImage recreate.
     await loadActiveAnimationFrame({ fit: false, light: true })
   } catch (e) {
     MessagePlugin.error(e instanceof Error ? e.message : t('animation.bakeFailed'))
   } finally {
     animationBusy = false
     skipToolBake = false
+    if (perf) {
+      console.info(
+        `[ttPerf] frameSelect total ${(performance.now() - perf).toFixed(1)}ms bake=${bakeMs.toFixed(1)}ms dirty=${animation.canvasDirty} crop=${api.isCropping()}`,
+      )
+    }
   }
   // Only rebuild crop when we had to tear it down (dirty bake path).
   if (wasAdjust && !api.isCropping()) await restartAdjustCropIfNeeded()
@@ -455,11 +469,13 @@ function onAnimationLoopChange(n: number) {
 }
 
 async function showAnimFrame(
-  frameOrUrl: { url: string; rgba?: Uint8ClampedArray; width: number; height: number } | string,
+  frameOrUrl: AnimationFrame | string,
   opts?: { playback?: boolean },
 ) {
   if (typeof frameOrUrl !== 'string' && frameOrUrl.rgba?.length) {
-    await api.swapMainFromPixels(frameOrUrl.rgba, frameOrUrl.width, frameOrUrl.height)
+    const surface = animation.ensureFrameSurface(frameOrUrl)
+    await api.swapMainFromPixels(surface, frameOrUrl.width, frameOrUrl.height)
+    animation.warmSurfacesAround(frameOrUrl.id, 1)
     return
   }
   const url = typeof frameOrUrl === 'string' ? frameOrUrl : frameOrUrl.url
@@ -473,7 +489,7 @@ async function showAnimFrame(
 function onAnimationStopPlay() {
   const frame = animation.activeFrame
   if (frame?.rgba?.length) {
-    void api.swapMainFromPixels(frame.rgba, frame.width, frame.height)
+    void api.swapMainFromPixels(animation.ensureFrameSurface(frame), frame.width, frame.height)
     return
   }
   if (frame) void api.swapMainForPlayback(frame.url)
