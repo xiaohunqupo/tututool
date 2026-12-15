@@ -82,6 +82,7 @@ describe('isWorkspaceSessionDraft', () => {
             watermarkPattern: 'tile',
             exportMode: 'merge',
             exportKind: 'image',
+            keepOriginalText: true,
             editScope: 'page',
             sortMode: 'name',
             outputPageIndex: 0,
@@ -91,6 +92,20 @@ describe('isWorkspaceSessionDraft', () => {
           },
         }),
       ),
+      true,
+    )
+  })
+
+  it('accepts empty Word compose shell', () => {
+    assert.equal(
+      isWorkspaceSessionDraft({
+        version: 1,
+        savedAt: Date.now(),
+        mode: 'word',
+        dirty: false,
+        image: null,
+        pdf: null,
+      }),
       true,
     )
   })

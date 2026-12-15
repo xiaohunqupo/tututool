@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
-import type { EditorTool } from '@/types'
+import { isComposeMode, type EditorTool } from '@/types'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
@@ -38,7 +38,7 @@ const pdfToolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon:
 ]
 
 const tools = computed(() => {
-  const defs = workspace.mode === 'pdf' ? pdfToolDefs : editToolDefs
+  const defs = isComposeMode(workspace.mode) ? pdfToolDefs : editToolDefs
   return defs.map((item) => ({ ...item, label: t(item.labelKey) }))
 })
 </script>

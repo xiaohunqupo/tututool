@@ -92,11 +92,11 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
   async function buildDraft(): Promise<WorkspaceSessionDraft | null> {
     if (!isEnabled(options.enabled) || restoring || disposed) return null
 
-    const inPdf = workspace.mode === 'pdf'
+    const inCompose = workspace.mode === 'pdf' || workspace.mode === 'word'
     const hasPdfPages = pdfConvert.pageCount > 0
     const imageBlob = workspace.hasImage ? await captureImageBlob() : null
-    // Keep an empty PDF tool open across refresh; otherwise require content.
-    if (!imageBlob && !hasPdfPages && !inPdf) return null
+    // Keep an empty compose tool open across refresh; otherwise require content.
+    if (!imageBlob && !hasPdfPages && !inCompose) return null
 
     const meta = workspace.meta
     const image =
@@ -138,8 +138,8 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
       mode: workspace.mode,
       dirty: workspace.dirty,
       image,
-      // Always snapshot while in PDF mode so an empty list + layout settings survive refresh.
-      pdf: inPdf || hasPdfPages ? pdfConvert.snapshotForSession() : null,
+      // Always snapshot while in compose mode so an empty list + layout settings survive refresh.
+      pdf: inCompose || hasPdfPages ? pdfConvert.snapshotForSession() : null,
     }
   }
 
@@ -154,7 +154,12 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
     if (animation.playing) return
     const draft = await buildDraft()
     if (!draft) {
-      if (!workspace.hasImage && pdfConvert.pageCount === 0 && workspace.mode !== 'pdf') {
+      if (
+        !workspace.hasImage &&
+        pdfConvert.pageCount === 0 &&
+        workspace.mode !== 'pdf' &&
+        workspace.mode !== 'word'
+      ) {
         await clearWorkspaceSession()
       }
       return
@@ -238,8 +243,8 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
       if (mode === 'edit') {
         workspace.setMode('edit')
         editor.activeTool = 'common'
-      } else if (mode === 'pdf') {
-        workspace.setMode('pdf')
+      } else if (mode === 'pdf' || mode === 'word') {
+        workspace.setMode(mode)
         editor.activeTool = 'pdfLayout'
       } else {
         workspace.setMode('preview')
@@ -251,12 +256,12 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
         if (draft.dirty) workspace.markDirty(true)
       }
 
-      // Hydrate even with zero pages so empty PDF tool + layout settings return.
+      // Hydrate even with zero pages so empty compose tool + layout settings return.
       if (draft.pdf) {
         pdfConvert.hydrateFromSession(draft.pdf)
       }
 
-      if (mode === 'pdf') {
+      if (mode === 'pdf' || mode === 'word') {
         options.api.setInteractive(true)
         await options.refreshPdfCompose()
       } else if (mode === 'edit') {
@@ -332,6 +337,7 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
         pdfConvert.marginPt,
         pdfConvert.exportMode,
         pdfConvert.exportKind,
+        pdfConvert.keepOriginalText,
         pdfConvert.outputPageIndex,
         pdfConvert.sortMode,
         pdfConvert.activeSourceId,

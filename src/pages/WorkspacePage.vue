@@ -46,12 +46,17 @@ import { ConvertActionError, type ConvertErrorCode } from '@/utils/convertErrors
 import { extractCardBlob } from '@/utils/cardExtract'
 import { blobToFlatCanvas } from '@/utils/flatCanvas'
 import { tableToLines } from '@/utils/ocrTable'
-import { recognizeImage } from '@/utils/ocrRecognize'
-import { imageToPpt, linesToDocx, tableToXlsx } from '@/utils/officeExport'
+import { ensureOcrReady, isOcrReady, recognizeImage } from '@/utils/ocrRecognize'
+import { exportDocxFromSheetImages, imageToPpt, tableToXlsx } from '@/utils/officeExport'
 import { exportPdfFromSheetImages } from '@/utils/pdfExport'
 import { buildPdfComposeSheet, rasterizePdfComposeSheet } from '@/utils/pdfCompose'
+import {
+  overlayGlyphsForSheet,
+  prepareComposeSourcesForTextExport,
+  textLinesForSheet,
+} from '@/utils/composeOcrOverlay'
 import { scanImageBlob } from '@/utils/scanImage'
-import type { ExportFormat, ImageMeta, ThemePreference } from '@/types'
+import { isComposeMode, type ExportFormat, type ImageMeta, type ThemePreference } from '@/types'
 import type { MessageKey } from '@/i18n/messages'
 
 const props = withDefaults(
@@ -82,6 +87,8 @@ const pdfSourceList = ref<{ importFiles: (files: FileList | File[] | null) => Pr
 )
 const leaveVisible = ref(false)
 const leaveBusy = ref(false)
+/** Which leave-dialog action is in flight — drives that button's loading state only. */
+const leaveAction = ref<'save' | 'discard' | null>(null)
 const convertBusy = ref(false)
 const textVisible = ref(false)
 const extractedText = ref('')
@@ -113,9 +120,11 @@ const api = useFabricCanvas(stageBox)
 provide(fabricApiKey, api)
 
 const isEdit = computed(() => workspace.mode === 'edit')
-const isPdf = computed(() => workspace.mode === 'pdf')
+const isWord = computed(() => workspace.mode === 'word')
+const isCompose = computed(() => isComposeMode(workspace.mode))
 const isPreview = computed(() => workspace.mode === 'preview')
-const showRightMenu = computed(() => isEdit.value || isPdf.value)
+const showRightMenu = computed(() => isEdit.value || isCompose.value)
+const composeChromeKind = computed<'pdf' | 'word'>(() => (isWord.value ? 'word' : 'pdf'))
 const showFrameList = computed(() => isEdit.value && animation.active)
 /** Guards re-entrant bake while switching frames / mutating the list. */
 let animationBusy = false
@@ -160,7 +169,11 @@ async function openStaticFile(file: File) {
   api.setInteractive(workspace.mode === 'edit')
 }
 
-async function openAnimatedFile(file: File, kind: AnimatedKind) {
+async function openAnimatedFile(
+  file: File,
+  kind: AnimatedKind,
+  opts?: { autoplay?: boolean },
+) {
   await animation.loadFromBlob(file)
   const frame = animation.activeFrame
   if (!frame) throw new Error('动画无有效帧')
@@ -180,12 +193,14 @@ async function openAnimatedFile(file: File, kind: AnimatedKind) {
   )
   await api.loadFromUrl(url)
   api.setInteractive(workspace.mode === 'edit')
+  // Browse (preview): multi-frame GIF/APNG autoplays on open (unless caller restores first).
+  if (opts?.autoplay !== false && workspace.mode === 'preview') startAnimPlayback()
 }
 
 async function openFile(file: File) {
   try {
     if (!isOpenableImageFile(file)) throw new Error('不支持的图片格式')
-    if (workspace.mode === 'pdf') {
+    if (isComposeMode(workspace.mode)) {
       const page = await pdfConvert.addFromBlob(file, file.name)
       if (pdfConvert.stitchMode === 'free') {
         pdfConvert.addSourceToCurrentSheet(page.id)
@@ -513,6 +528,16 @@ async function bakeBeforeAnimTransport() {
   await bakeAnimationSelection()
 }
 
+/** Start frame playback from the current active frame (no bake). */
+function startAnimPlayback() {
+  if (!animation.active || animation.frameCount < 2) return
+  const seq = beginAnimTransport()
+  animation.startPlay(async (frame) => {
+    if (seq !== animTransportSeq || !animation.playing) return
+    await showAnimFrame(frame, { playback: true })
+  })
+}
+
 async function onStatusAnimPlayToggle() {
   if (!animation.active || animation.frameCount < 2) return
   if (animation.playing) {
@@ -607,7 +632,7 @@ function onPick() {
 async function onFileChange(e: Event) {
   const input = e.target as HTMLInputElement
   const files = input.files
-  if (workspace.mode === 'pdf' && files?.length) {
+  if (isComposeMode(workspace.mode) && files?.length) {
     await pdfSourceList.value?.importFiles(files)
   } else {
     const file = files?.[0]
@@ -618,7 +643,7 @@ async function onFileChange(e: Event) {
 
 function onDrop(e: DragEvent) {
   e.preventDefault()
-  if (workspace.mode === 'pdf') {
+  if (isComposeMode(workspace.mode)) {
     const files = Array.from(e.dataTransfer?.files ?? []).filter(isOpenableImageFile)
     if (files.length) void pdfSourceList.value?.importFiles(files)
     return
@@ -629,7 +654,7 @@ function onDrop(e: DragEvent) {
 
 async function enterEdit() {
   if (!workspace.hasImage || !workspace.objectUrl) return
-  if (workspace.mode === 'pdf') {
+  if (isComposeMode(workspace.mode)) {
     pdfConvert.clearPages()
     pdfBrowseMeta.value = null
   }
@@ -661,7 +686,7 @@ function clearPdfStage() {
 }
 
 async function refreshPdfCompose() {
-  if (workspace.mode !== 'pdf') return
+  if (!isComposeMode(workspace.mode)) return
   pdfComposeSeq += 1
   if (pdfComposeRunning) {
     pdfComposeQueued = true
@@ -673,7 +698,7 @@ async function refreshPdfCompose() {
     do {
       pdfComposeQueued = false
       seq = pdfComposeSeq
-      // Empty source list: stay in PDF mode, just clear the preview stage.
+      // Empty source list: stay in compose mode, just clear the preview stage.
       if (!pdfConvert.pageCount || !pdfConvert.outputPageCount) {
         if (seq === pdfComposeSeq) clearPdfStage()
         break
@@ -690,7 +715,7 @@ async function refreshPdfCompose() {
         freeSheets: pdfConvert.freeSheets,
       })
       await api.composePdfSheet(sheet.paperW, sheet.paperH, sheet.items, {
-        isCurrent: () => seq === pdfComposeSeq && workspace.mode === 'pdf',
+        isCurrent: () => seq === pdfComposeSeq && isComposeMode(workspace.mode),
       })
       // Newer page list / index arrived while composing — rebuild once more.
     } while (pdfComposeQueued || seq !== pdfComposeSeq)
@@ -699,7 +724,7 @@ async function refreshPdfCompose() {
   }
 }
 
-async function leavePdfMode() {
+async function leaveComposeMode() {
   pdfConvert.clearPages()
   editor.activeTool = null
   workspace.setMode('preview')
@@ -719,9 +744,9 @@ async function leavePdfMode() {
   api.fitToView()
 }
 
-/** Re-initialize the PDF tool in place: clear sources, sheets, and layout settings. */
-async function resetPdfWorkspace() {
-  if (pdfConvert.busy || workspace.mode !== 'pdf') return
+/** Re-initialize the compose tool in place: clear sources, sheets, and layout settings. */
+async function resetComposeWorkspace() {
+  if (pdfConvert.busy || !isComposeMode(workspace.mode)) return
   pdfConvert.resetAll()
   editor.activeTool = 'pdfLayout'
   workspace.markDirty(false)
@@ -729,14 +754,14 @@ async function resetPdfWorkspace() {
   await nextTick()
 }
 
-/** Source list emptied — keep PDF tool open, only clear the stage preview. */
+/** Source list emptied — keep compose tool open, only clear the stage preview. */
 function onPdfSourcesEmpty() {
-  if (workspace.mode !== 'pdf') return
+  if (!isComposeMode(workspace.mode)) return
   editor.activeTool = 'pdfLayout'
   clearPdfStage()
 }
 
-async function enterPdfMode() {
+async function enterComposeMode(kind: 'pdf' | 'word') {
   pdfConvert.clearPages()
   if (workspace.hasImage) {
     const png = await api.exportBlob('image/png', 1)
@@ -746,11 +771,19 @@ async function enterPdfMode() {
   } else {
     pdfBrowseMeta.value = null
   }
-  workspace.setMode('pdf')
+  workspace.setMode(kind)
   editor.activeTool = 'pdfLayout'
   api.setInteractive(true)
   if (pdfConvert.stitchMode === 'free') pdfConvert.ensureFreeSheets()
   await refreshPdfCompose()
+}
+
+async function enterPdfMode() {
+  await enterComposeMode('pdf')
+}
+
+async function enterWordMode() {
+  await enterComposeMode('word')
 }
 
 /** Persist across refresh for standalone app; skip embed / host-provided file. */
@@ -768,6 +801,8 @@ const {
   refreshPdfCompose,
   onRestored: () => {
     MessagePlugin.info(t('session.restored'))
+    // Preview restore of a multi-frame animation should behave like a fresh open.
+    if (workspace.mode === 'preview') startAnimPlayback()
   },
 })
 
@@ -805,8 +840,9 @@ const pdfExportDownloadLabel = computed(() => {
   return `${base} (${formatBytes(total)})`
 })
 
-async function runPdfExport() {
-  if (!pdfConvert.pageCount || pdfConvert.busy) return
+async function runComposeExport() {
+  if (!pdfConvert.pageCount || pdfConvert.busy || !isComposeMode(workspace.mode)) return
+  const exportTarget = workspace.mode === 'word' ? 'word' : 'pdf'
   pdfConvert.busy = true
   pdfExportAbort = false
   pdfExportFiles.value = []
@@ -816,8 +852,59 @@ async function runPdfExport() {
   pdfExportStatus.value = t('convert.pdf.exportDialog.preparing')
   pdfExportVisible.value = true
 
+  let revokePrepared: (() => void) | null = null
   try {
-    const sheets: { blob: Blob; name?: string }[] = []
+    const kind = pdfConvert.exportKind
+    const needsOcr = kind === 'mixed' || kind === 'text'
+    let exportPages = pdfConvert.pages
+    let wordsById: Record<string, import('@/utils/ocrTable').OcrWord[]> = {}
+    let textLinesById: Record<string, string[]> = {}
+
+    if (needsOcr) {
+      // First visit: load OCR module/assets with its own progress, then export OCR.
+      if (!isOcrReady()) {
+        pdfExportStatus.value = t('convert.pdf.exportDialog.ocrLoading')
+        pdfExportProgress.value = 0
+        await ensureOcrReady({
+          isAborted: () => pdfExportAbort,
+          onProgress: ({ progress }) => {
+            pdfExportProgress.value = Math.round(progress * 100)
+            pdfExportStatus.value = t('convert.pdf.exportDialog.ocrLoading')
+          },
+        })
+        throwIfPdfExportAborted()
+      }
+
+      pdfExportStatus.value = t('convert.busy.ocr')
+      pdfExportProgress.value = 4
+      const prepared = await prepareComposeSourcesForTextExport(pdfConvert.pages, {
+        // Text-only never wipes; mixed honors keepOriginalText.
+        keepOriginalText: kind === 'text' ? true : pdfConvert.keepOriginalText,
+        isAborted: () => pdfExportAbort,
+        onProgress: ({ pageIndex, pageCount, worker }) => {
+          const pageFrac = (pageIndex + (worker?.progress ?? 0)) / Math.max(1, pageCount)
+          pdfExportProgress.value = Math.round(4 + pageFrac * 14)
+          pdfExportStatus.value = t('convert.pdf.exportDialog.ocrPage')
+            .replace('{current}', String(pageIndex + 1))
+            .replace('{total}', String(pageCount))
+        },
+      })
+      throwIfPdfExportAborted()
+      // Pure text keeps original source blobs; mixed may use wiped copies.
+      exportPages = kind === 'mixed' ? prepared.pages : pdfConvert.pages
+      wordsById = prepared.wordsById
+      textLinesById = prepared.textLinesById
+      revokePrepared = prepared.revoke
+      pdfExportProgress.value = 18
+    }
+
+    const pageById = new Map(exportPages.map((page) => [page.id, page]))
+    const sheets: {
+      blob: Blob
+      name?: string
+      overlays?: import('@/utils/composeOcrOverlay').ComposeOverlayGlyph[]
+      textLines?: string[]
+    }[] = []
     const total = Math.max(1, pdfConvert.outputPageCount)
     const watermark = pdfConvert.watermarkRecipe()
     for (let i = 0; i < total; i++) {
@@ -825,10 +912,11 @@ async function runPdfExport() {
       pdfExportStatus.value = t('convert.pdf.exportDialog.rendering')
         .replace('{current}', String(i + 1))
         .replace('{total}', String(total))
-      // Leave headroom for PDF packaging after all pages are rasterized.
-      pdfExportProgress.value = Math.round(((i + 0.35) / total) * 85)
-      // Offscreen raster — do not touch the live stage (avoids page/canvas flicker).
-      const sheet = buildPdfComposeSheet(pdfConvert.pages, {
+      // Leave headroom for packaging after all pages are rasterized.
+      const base = needsOcr ? 20 : 0
+      const span = needsOcr ? 65 : 85
+      pdfExportProgress.value = Math.round(base + ((i + 0.35) / total) * span)
+      const sheet = buildPdfComposeSheet(exportPages, {
         paper: pdfConvert.paper,
         orientation: pdfConvert.orientation,
         marginPt: pdfConvert.effectiveMarginPt(),
@@ -840,29 +928,48 @@ async function runPdfExport() {
         freeSheets: pdfConvert.freeSheets,
       })
       throwIfPdfExportAborted()
-      const blob = await rasterizePdfComposeSheet(sheet, {
-        watermark,
-        quality: 0.92,
-      })
-      throwIfPdfExportAborted()
       const first =
         pdfConvert.stitchMode === 'free'
-          ? pdfConvert.pages.find((page) => pdfConvert.freeSheets[i]?.includes(page.id))
-          : pdfConvert.pages[i * pdfConvert.cellsPerPage]
-      sheets.push({ blob, name: first?.name })
-      pdfExportProgress.value = Math.round(((i + 1) / total) * 85)
+          ? exportPages.find((page) => pdfConvert.freeSheets[i]?.includes(page.id))
+          : exportPages[i * pdfConvert.cellsPerPage]
+
+      if (kind === 'text') {
+        sheets.push({
+          blob: first?.blob ?? new Blob(),
+          name: first?.name,
+          textLines: textLinesForSheet(sheet.items, wordsById, textLinesById),
+        })
+      } else {
+        // Offscreen raster — do not touch the live stage (avoids page/canvas flicker).
+        const blob = await rasterizePdfComposeSheet(sheet, {
+          watermark,
+          quality: 0.92,
+        })
+        throwIfPdfExportAborted()
+        const overlays =
+          kind === 'mixed'
+            ? overlayGlyphsForSheet(sheet.items, pageById, wordsById)
+            : undefined
+        sheets.push({ blob, name: first?.name, overlays })
+      }
+      pdfExportProgress.value = Math.round(base + ((i + 1) / total) * span)
     }
 
     throwIfPdfExportAborted()
     pdfExportStatus.value = t('convert.pdf.exportDialog.building')
     pdfExportProgress.value = 90
-    const result = await exportPdfFromSheetImages(sheets, {
+    const common = {
       paper: pdfConvert.paper,
       orientation: pdfConvert.orientation,
       exportMode: pdfConvert.exportMode,
       exportKind: pdfConvert.exportKind,
+      keepOriginalText: pdfConvert.keepOriginalText,
       fileStem: fileStem(workspace.fileName || pdfConvert.pages[0]?.name || 'images'),
-    })
+    }
+    const result =
+      exportTarget === 'word'
+        ? await exportDocxFromSheetImages(sheets, common)
+        : await exportPdfFromSheetImages(sheets, common)
     throwIfPdfExportAborted()
 
     pdfExportFiles.value =
@@ -881,12 +988,18 @@ async function runPdfExport() {
       pdfExportStatus.value = t('convert.pdf.exportDialog.cancelled')
     } else {
       console.error(e)
-      const msg = e instanceof Error && e.message ? e.message : t('convert.pdf.exportFailed')
+      const msg =
+        e instanceof ConvertActionError
+          ? t(CONVERT_ERROR_KEY[e.code])
+          : e instanceof Error && e.message
+            ? e.message
+            : t('convert.pdf.exportFailed')
       pdfExportPhase.value = 'error'
       pdfExportError.value = msg
       emit('error', msg)
     }
   } finally {
+    revokePrepared?.()
     pdfConvert.busy = false
     pdfExportAbort = false
   }
@@ -897,25 +1010,34 @@ async function backToPreview() {
   editor.activeTool = null
   workspace.setMode('preview')
   workspace.markDirty(false)
+  animation.clearCanvasDirty()
   api.setInteractive(false)
   leaveVisible.value = false
   // Wait until RightMenu unmounts and stage width recovers, then fit to window.
   await nextTick()
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
   api.fitToView()
+  // Resume browse autoplay for multi-frame animations.
+  startAnimPlayback()
 }
 
 function leaveEdit() {
+  // No edits → return immediately; do not prompt or re-decode the GIF/APNG.
+  if (!workspace.dirty && !animation.canvasDirty) {
+    void backToPreview()
+    return
+  }
   leaveVisible.value = true
 }
 
-async function applyCacheBlob(blob: Blob) {
+async function applyCacheBlob(blob: Blob, opts?: { autoplay?: boolean }) {
   const kind = await detectAnimatedKind(blob)
   if (kind) {
     const ext = kind === 'gif' ? 'gif' : 'apng'
     const base = (workspace.fileName || 'image').replace(/\.[^.]+$/, '') || 'image'
     const file = new File([blob], `${base}.${ext}`, { type: mimeForAnimatedKind(kind) })
-    await openAnimatedFile(file, kind)
+    // Leave/save restore paths start playback after fitToView.
+    await openAnimatedFile(file, kind, { autoplay: opts?.autoplay ?? false })
     return
   }
   animation.clearFrames()
@@ -936,6 +1058,7 @@ async function applyCacheBlob(blob: Blob) {
 }
 
 async function saveAndLeave() {
+  leaveAction.value = 'save'
   leaveBusy.value = true
   try {
     let blob: Blob
@@ -946,8 +1069,8 @@ async function saveAndLeave() {
       blob = await api.exportBlob('image/png', 1)
     }
     editBaseline.value = blob
-    await applyCacheBlob(blob)
-    backToPreview()
+    await applyCacheBlob(blob, { autoplay: false })
+    await backToPreview()
     MessagePlugin.success('已保存到缓存')
   } catch (e) {
     const msg = e instanceof Error ? e.message : '保存失败'
@@ -955,20 +1078,36 @@ async function saveAndLeave() {
     emit('error', msg)
   } finally {
     leaveBusy.value = false
+    leaveAction.value = null
   }
 }
 
 async function discardAndLeave() {
+  leaveAction.value = 'discard'
   leaveBusy.value = true
+  const baseline = editBaseline.value
+  // Close dialog immediately so the Save button never looks like it was chosen.
+  leaveVisible.value = false
   try {
-    if (editBaseline.value) await applyCacheBlob(editBaseline.value)
-    backToPreview()
+    // Drop edit chrome first; heavy GIF restore then happens in browse mode.
+    animation.stopPlayback()
+    editor.activeTool = null
+    workspace.setMode('preview')
+    workspace.markDirty(false)
+    animation.clearCanvasDirty()
+    api.setInteractive(false)
+    if (baseline) await applyCacheBlob(baseline, { autoplay: false })
+    await nextTick()
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    api.fitToView()
+    startAnimPlayback()
   } catch (e) {
     const msg = e instanceof Error ? e.message : '恢复失败'
     MessagePlugin.error(msg)
     emit('error', msg)
   } finally {
     leaveBusy.value = false
+    leaveAction.value = null
   }
 }
 
@@ -1045,11 +1184,12 @@ async function onConvertAction(action: BrowseConvertAction) {
     convert.open('convert')
     return
   }
-  if (action === 'pdf') {
-    if (convertBusy.value || workspace.mode === 'pdf') return
+  if (action === 'pdf' || action === 'word') {
+    if (convertBusy.value || isComposeMode(workspace.mode)) return
     convertBusy.value = true
     try {
-      await enterPdfMode()
+      if (action === 'pdf') await enterPdfMode()
+      else await enterWordMode()
     } catch (e) {
       const msg = e instanceof Error ? e.message : t('convert.failed')
       MessagePlugin.error(msg)
@@ -1059,9 +1199,9 @@ async function onConvertAction(action: BrowseConvertAction) {
     }
     return
   }
-  if (!workspace.hasImage || convertBusy.value || workspace.mode === 'pdf') return
+  if (!workspace.hasImage || convertBusy.value || isComposeMode(workspace.mode)) return
   convertBusy.value = true
-  const loading = MessagePlugin.loading({
+  let loading = MessagePlugin.loading({
     content: t(convertBusyText(action)),
     duration: 0,
   })
@@ -1076,7 +1216,20 @@ async function onConvertAction(action: BrowseConvertAction) {
       const canvas = await blobToFlatCanvas(png, 3200)
       downloadBlob(await imageToPpt(canvas), `${stem}.pptx`)
       done = t('convert.done.ppt')
-    } else if (action === 'excel' || action === 'word' || action === 'text') {
+    } else if (action === 'excel' || action === 'text') {
+      if (!isOcrReady()) {
+        MessagePlugin.close(loading)
+        loading = MessagePlugin.loading({
+          content: t('convert.pdf.exportDialog.ocrLoading'),
+          duration: 0,
+        })
+        await ensureOcrReady()
+        MessagePlugin.close(loading)
+        loading = MessagePlugin.loading({
+          content: t(convertBusyText(action)),
+          duration: 0,
+        })
+      }
       const canvas = await blobToFlatCanvas(png, 2400)
       const recognized = await recognizeImage(canvas)
       if (action === 'text') {
@@ -1087,13 +1240,8 @@ async function onConvertAction(action: BrowseConvertAction) {
       } else {
         const lines = tableToLines(recognized.rows)
         if (!lines.length) throw new ConvertActionError('ocr-empty')
-        if (action === 'excel') {
-          downloadBlob(await tableToXlsx(recognized.rows), `${stem}.xlsx`)
-          done = t('convert.done.excel')
-        } else {
-          downloadBlob(await linesToDocx(lines), `${stem}.docx`)
-          done = t('convert.done.word')
-        }
+        downloadBlob(await tableToXlsx(recognized.rows), `${stem}.xlsx`)
+        done = t('convert.done.excel')
       }
     } else if (action === 'card') {
       await applyCacheBlob(await extractCardBlob(png))
@@ -1203,7 +1351,7 @@ async function imageBlobFromSystemClipboard(): Promise<Blob | null> {
 }
 
 function onKeydown(e: KeyboardEvent) {
-  if (workspace.mode !== 'edit' && workspace.mode !== 'pdf') return
+  if (workspace.mode !== 'edit' && !isComposeMode(workspace.mode)) return
   const meta = e.ctrlKey || e.metaKey
   const key = e.key.toLowerCase()
   if (meta && key === 'z' && !e.shiftKey) {
@@ -1239,8 +1387,8 @@ async function onPaste(e: ClipboardEvent) {
   if (image) {
     e.preventDefault()
     const file = clipboardImageAsFile(image)
-    // Browse: open as the document. PDF: append a page. Edit: paste as a sticker.
-    if (workspace.mode === 'pdf') {
+    // Browse: open as the document. Compose: append a page. Edit: paste as a sticker.
+    if (isComposeMode(workspace.mode)) {
       await pdfSourceList.value?.importFiles([file])
       return
     }
@@ -1255,7 +1403,7 @@ async function onPaste(e: ClipboardEvent) {
   }
 
   // Separate path: duplicate in-app annotations (Ctrl+C selection), annotate tool only.
-  if (workspace.mode !== 'edit' && workspace.mode !== 'pdf') return
+  if (workspace.mode !== 'edit' && !isComposeMode(workspace.mode)) return
   if (editor.activeTool !== 'annotate' || !api.hasAnnotationClipboard()) return
   e.preventDefault()
   void api.pasteAnnotations()
@@ -1277,7 +1425,7 @@ watch(
       pdfConvert.freeSheets.map((sheet) => sheet.join('+')).join('|'),
     ] as const,
   () => {
-    if (workspace.mode !== 'pdf') return
+    if (!isComposeMode(workspace.mode)) return
     if (pdfConvert.composeSuspended) return
     if (!pdfConvert.outputPageCount) return
     void refreshPdfCompose()
@@ -1302,7 +1450,7 @@ watch(
     if (watermarkTimer) clearTimeout(watermarkTimer)
     watermarkTimer = setTimeout(() => {
       watermarkTimer = null
-      if (workspace.mode !== 'pdf') return
+      if (!isComposeMode(workspace.mode)) return
       void api.setPdfWatermarkOverlay(pdfConvert.watermarkRecipe())
     }, 80)
   },
@@ -1311,7 +1459,7 @@ watch(
 watch(
   () => pdfConvert.outputPageCount,
   (count) => {
-    if (workspace.mode !== 'pdf') return
+    if (!isComposeMode(workspace.mode)) return
     if (!count) {
       pdfConvert.setOutputPageIndex(0)
       return
@@ -1397,11 +1545,12 @@ watch(
       @open="onPick"
     />
     <PdfConvertChrome
-      v-else-if="!sessionBooting && isPdf"
+      v-else-if="!sessionBooting && isCompose"
       :embedded="embedded"
-      @back="leavePdfMode"
-      @reset="resetPdfWorkspace"
-      @export="runPdfExport"
+      :kind="composeChromeKind"
+      @back="leaveComposeMode"
+      @reset="resetComposeWorkspace"
+      @export="runComposeExport"
     />
     <EditChrome
       v-else-if="!sessionBooting"
@@ -1415,7 +1564,7 @@ watch(
 
     <div class="body">
       <PdfSourceList
-        v-if="!sessionBooting && isPdf"
+        v-if="!sessionBooting && isCompose"
         ref="pdfSourceList"
         @empty="onPdfSourcesEmpty"
         @compose="refreshPdfCompose"
@@ -1435,7 +1584,7 @@ watch(
         <div ref="stageBox" class="stage-wrap">
           <CanvasStage />
           <EmptyDropzone
-            v-if="!sessionBooting && !workspace.hasImage && !isPdf"
+            v-if="!sessionBooting && !workspace.hasImage && !isCompose"
             @open="onPick"
           />
         </div>
@@ -1479,10 +1628,21 @@ watch(
         }}<em>{{ t('leave.browse') }}</em>{{ t('leave.bodyAfter') }}
       </p>
       <div class="leave-actions">
-        <t-button theme="primary" :loading="leaveBusy" @click="saveAndLeave">
+        <t-button
+          theme="primary"
+          :loading="leaveBusy && leaveAction === 'save'"
+          :disabled="leaveBusy"
+          @click="saveAndLeave"
+        >
           {{ t('leave.save') }}
         </t-button>
-        <t-button theme="default" variant="outline" :disabled="leaveBusy" @click="discardAndLeave">
+        <t-button
+          theme="default"
+          variant="outline"
+          :loading="leaveBusy && leaveAction === 'discard'"
+          :disabled="leaveBusy"
+          @click="discardAndLeave"
+        >
           {{ t('leave.discard') }}
         </t-button>
         <t-button theme="default" variant="outline" :disabled="leaveBusy" @click="leaveVisible = false">

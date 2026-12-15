@@ -17,6 +17,7 @@ import {
   DEFAULT_PDF_WATERMARK,
   MARGIN_PT,
   marginPresetForPt,
+  normalizePdfExportKind,
   resolveMarginPt,
 } from '@/utils/pdfLayouts'
 
@@ -69,6 +70,8 @@ const DEFAULTS = {
   watermarkPattern: DEFAULT_PDF_WATERMARK.pattern,
   exportMode: 'merge' as PdfExportMode,
   exportKind: 'image' as PdfExportKind,
+  /** When exportKind is mixed (图文型): keep OCR text painted over the original glyphs. */
+  keepOriginalText: true,
   editScope: 'page' as PdfEditScope,
 }
 
@@ -93,6 +96,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   const watermarkPattern = ref<PdfWatermarkPattern>(DEFAULTS.watermarkPattern)
   const exportMode = ref<PdfExportMode>(DEFAULTS.exportMode)
   const exportKind = ref<PdfExportKind>(DEFAULTS.exportKind)
+  const keepOriginalText = ref(DEFAULTS.keepOriginalText)
   const busy = ref(false)
   /**
    * When true, WorkspacePage skips auto compose refreshes (batch import).
@@ -337,6 +341,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     watermarkPattern.value = DEFAULTS.watermarkPattern
     exportMode.value = DEFAULTS.exportMode
     exportKind.value = DEFAULTS.exportKind
+    keepOriginalText.value = DEFAULTS.keepOriginalText
     editScope.value = DEFAULTS.editScope
   }
 
@@ -430,6 +435,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     watermarkPattern: PdfWatermarkPattern
     exportMode: PdfExportMode
     exportKind: PdfExportKind
+    keepOriginalText?: boolean
     editScope: PdfEditScope
     sortMode: PdfPageSortMode
     outputPageIndex: number
@@ -475,7 +481,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     watermarkSpacing.value = input.watermarkSpacing
     watermarkPattern.value = input.watermarkPattern
     exportMode.value = input.exportMode
-    exportKind.value = input.exportKind
+    exportKind.value = normalizePdfExportKind(input.exportKind)
+    keepOriginalText.value = input.keepOriginalText ?? DEFAULTS.keepOriginalText
     editScope.value = input.editScope
     sortMode.value = input.sortMode
     freePoses.value = { ...input.freePoses }
@@ -511,6 +518,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
       watermarkPattern: watermarkPattern.value,
       exportMode: exportMode.value,
       exportKind: exportKind.value,
+      keepOriginalText: keepOriginalText.value,
       editScope: editScope.value,
       sortMode: sortMode.value,
       outputPageIndex: outputPageIndex.value,
@@ -587,6 +595,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     watermarkPattern,
     exportMode,
     exportKind,
+    keepOriginalText,
     busy,
     composeSuspended,
     sortMode,

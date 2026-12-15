@@ -5,6 +5,8 @@ export type OcrWord = {
   x1: number
   y1: number
   confidence: number
+  /** Optional ink color sampled from the source image (0–255). */
+  color?: { r: number; g: number; b: number }
 }
 
 function median(values: number[]) {

@@ -433,7 +433,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function isInteractiveMode() {
-    return workspace.mode === 'edit' || workspace.mode === 'pdf'
+    return workspace.mode === 'edit' || workspace.mode === 'pdf' || workspace.mode === 'word'
   }
   const locale = useLocaleStore()
   let afterHistoryRestore: (() => void) | null = null
@@ -2590,7 +2590,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         guardAnnotationNearDocument(opt.target, opt.e)
         unlockEditViewportScrollForAnnotationDrag()
       }
-      if (workspace.mode === 'pdf' && isStickerObject(opt.target as FabricObject)) {
+      if (
+        (workspace.mode === 'pdf' || workspace.mode === 'word') &&
+        isStickerObject(opt.target as FabricObject)
+      ) {
         const sticker = opt.target as StickerObject
         if (sticker.ttPdfSourceId) {
           pdfConvert.setFreePose(sticker.ttPdfSourceId, {
@@ -5869,7 +5872,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
     for (const mark of watermarkObjects()) canvas.remove(mark)
 
-    if (workspace.mode !== 'pdf') {
+    if (workspace.mode !== 'pdf' && workspace.mode !== 'word') {
       canvas.requestRenderAll()
       return
     }

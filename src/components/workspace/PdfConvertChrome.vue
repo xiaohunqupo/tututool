@@ -1,12 +1,21 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { ChevronLeftIcon, ClearIcon, DownloadIcon } from 'tdesign-icons-vue-next'
 import AboutMenu from '@/components/workspace/AboutMenu.vue'
 import BrandLockup from '@/components/workspace/BrandLockup.vue'
 import SettingsMenu from '@/components/workspace/SettingsMenu.vue'
 import { useI18n } from '@/composables/useI18n'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
+import type { MessageKey } from '@/i18n/messages'
 
-defineProps<{ embedded?: boolean }>()
+const props = withDefaults(
+  defineProps<{
+    embedded?: boolean
+    /** Which compose export chrome to show. */
+    kind?: 'pdf' | 'word'
+  }>(),
+  { kind: 'pdf' },
+)
 
 const emit = defineEmits<{
   back: []
@@ -16,6 +25,10 @@ const emit = defineEmits<{
 
 const pdf = usePdfConvertStore()
 const { t } = useI18n()
+
+const titleKey = computed<MessageKey>(() =>
+  props.kind === 'word' ? 'convert.menu.word' : 'convert.menu.pdf',
+)
 </script>
 
 <template>
@@ -37,7 +50,7 @@ const { t } = useI18n()
         {{ t('convert.pdf.clearWorkspace') }}
       </t-button>
     </div>
-    <div class="center">{{ t('convert.menu.pdf') }}</div>
+    <div class="center">{{ t(titleKey) }}</div>
     <div class="right">
       <t-button
         class="tt-chrome-btn"

@@ -6,6 +6,7 @@ import { useI18n } from '@/composables/useI18n'
 import { fabricApiKey } from '@/composables/canvasContext'
 import type { MessageKey } from '@/i18n/messages'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
+import { isComposeMode } from '@/types'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import PdfEditScopeSeg from '@/components/convert/PdfEditScopeSeg.vue'
@@ -15,7 +16,8 @@ const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
-const isPdf = computed(() => workspace.mode === 'pdf')
+
+const isPdf = computed(() => isComposeMode(workspace.mode))
 
 type ToneKey =
   | 'brightness'

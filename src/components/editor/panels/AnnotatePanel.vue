@@ -16,6 +16,7 @@ import ColorField from '@/components/editor/ColorField.vue'
 import PdfEditScopeSeg from '@/components/convert/PdfEditScopeSeg.vue'
 import { normalizeColor } from '@/utils/colorFormat'
 import { brushDetailControls } from '@/utils/brushLayouts'
+import { isComposeMode } from '@/types'
 
 const STICKER_OPACITY_MIN = 0
 const STICKER_OPACITY_MAX = 100
@@ -43,7 +44,7 @@ const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
-const isPdf = computed(() => workspace.mode === 'pdf')
+const isPdf = computed(() => isComposeMode(workspace.mode))
 
 type LayoutItem = {
   key: AnnotateLayout

@@ -64,6 +64,7 @@ export type WorkspaceSessionPdf = {
   watermarkPattern: PdfWatermarkPattern
   exportMode: PdfExportMode
   exportKind: PdfExportKind
+  keepOriginalText?: boolean
   editScope: 'page' | 'all'
   sortMode: 'custom' | 'name' | 'nameDesc'
   outputPageIndex: number
@@ -87,7 +88,7 @@ export type WorkspaceSessionStore = {
   clear(): Promise<void>
 }
 
-const MODES: ReadonlySet<string> = new Set(['preview', 'edit', 'pdf'])
+const MODES: ReadonlySet<string> = new Set(['preview', 'edit', 'pdf', 'word'])
 
 export function estimateDraftBytes(draft: WorkspaceSessionDraft): number {
   let total = 0
@@ -111,8 +112,8 @@ export function isWorkspaceSessionDraft(value: unknown): value is WorkspaceSessi
   if (typeof d.dirty !== 'boolean') return false
   if (d.image != null && !isSessionImage(d.image)) return false
   if (d.pdf != null && !isSessionPdf(d.pdf)) return false
-  // PDF tool shell (empty source list) is a valid session; preview/edit need content.
-  if (!d.image && !d.pdf && d.mode !== 'pdf') return false
+  // Compose tool shell (empty source list) is a valid session; preview/edit need content.
+  if (!d.image && !d.pdf && d.mode !== 'pdf' && d.mode !== 'word') return false
   return true
 }
 

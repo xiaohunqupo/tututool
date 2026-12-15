@@ -24,7 +24,19 @@ export type PdfStitchMode = 'template' | 'free'
 
 export type PdfExportMode = 'merge' | 'perPage'
 
-export type PdfExportKind = 'searchable' | 'image'
+/**
+ * - `image`: raster pages only
+ * - `mixed`: raster + OCR text overlay (图文型)
+ * - `text`: OCR plain text only, no page image (文字型)
+ * Legacy session value `searchable` maps to `mixed`.
+ */
+export type PdfExportKind = 'image' | 'mixed' | 'text'
+
+export function normalizePdfExportKind(value: unknown): PdfExportKind {
+  if (value === 'text') return 'text'
+  if (value === 'mixed' || value === 'searchable') return 'mixed'
+  return 'image'
+}
 
 /** How watermark is written into the PDF on export. */
 export type PdfWatermarkMode = 'baked' | 'object'

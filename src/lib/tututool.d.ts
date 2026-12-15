@@ -1,6 +1,6 @@
 import type { DefineComponent } from 'vue'
 
-export type WorkspaceMode = 'preview' | 'edit' | 'pdf'
+export type WorkspaceMode = 'preview' | 'edit' | 'pdf' | 'word'
 export type ThemePreference = 'light' | 'dark' | 'system'
 export type LocaleCode = 'zh' | 'en'
 export type EditorTool =

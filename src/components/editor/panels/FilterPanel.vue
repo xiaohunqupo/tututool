@@ -18,12 +18,13 @@ import {
   type FilterPreset,
 } from '@/utils/filterPresets'
 import { buildMarks, snapEnabled, snapToMarks, watchSnapModifier } from '@/utils/snapModifier'
+import { isComposeMode } from '@/types'
 
 const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
-const isPdf = computed(() => workspace.mode === 'pdf')
+const isPdf = computed(() => isComposeMode(workspace.mode))
 
 const INTENSITY_MIN = 0
 const INTENSITY_MAX = 100

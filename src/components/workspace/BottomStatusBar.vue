@@ -21,7 +21,7 @@ import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useAnimationStore } from '@/stores/animation'
 import { formatBytes } from '@/composables/useImageIO'
 import { useI18n } from '@/composables/useI18n'
-import type { ViewScaleMode } from '@/types'
+import { isComposeMode, type ViewScaleMode } from '@/types'
 import ZoomSelect from '@/components/workspace/ZoomSelect.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 
@@ -44,7 +44,7 @@ const pdf = usePdfConvertStore()
 const animation = useAnimationStore()
 const { t } = useI18n()
 
-const isPdf = computed(() => workspace.mode === 'pdf')
+const isPdf = computed(() => isComposeMode(workspace.mode))
 const showAnimTransport = computed(() => !isPdf.value && animation.active)
 const animCanStep = computed(() => animation.frameCount > 1)
 const animAtStart = computed(() => animation.activeFrameIndex <= 0)

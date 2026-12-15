@@ -191,7 +191,7 @@ const canRemoveFreeSheet = computed(
               class="margin-preset"
               :model-value="pdf.margin"
               :options="marginOptions"
-              @change="(v: PdfMarginPreset) => onMarginPreset(v)"
+              @change="(v) => onMarginPreset(String(v) as PdfMarginPreset)"
             />
             <t-input-number
               class="margin-input"
@@ -218,10 +218,16 @@ const canRemoveFreeSheet = computed(
 
         <div class="field field-inline">
           <span>{{ t('convert.pdf.exportKind') }}</span>
-          <t-radio-group v-model="pdf.exportKind" variant="primary-filled" class="seg">
-            <t-radio-button value="searchable">{{ t('convert.pdf.export.searchable') }}</t-radio-button>
+          <t-radio-group v-model="pdf.exportKind" variant="primary-filled" class="seg seg-kinds">
             <t-radio-button value="image">{{ t('convert.pdf.export.image') }}</t-radio-button>
+            <t-radio-button value="mixed">{{ t('convert.pdf.export.mixed') }}</t-radio-button>
+            <t-radio-button value="text">{{ t('convert.pdf.export.text') }}</t-radio-button>
           </t-radio-group>
+        </div>
+
+        <div v-if="pdf.exportKind === 'mixed'" class="field field-inline">
+          <span>{{ t('convert.pdf.keepOriginalText') }}</span>
+          <t-switch v-model="pdf.keepOriginalText" size="small" />
         </div>
       </div>
 
