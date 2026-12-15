@@ -4,7 +4,7 @@ import {
 } from '@/utils/composeOcrOverlay'
 import { canvasToJpegBytes, fitBox } from '@/utils/flatCanvas'
 import { padTable } from '@/utils/ocrTable'
-import { PDF_COMPOSE_SCALE } from '@/utils/pdfCompose'
+import { PDF_COMPOSE_SCALE, type PdfComposeTile } from '@/utils/pdfCompose'
 import {
   pageSizePt,
   type PdfExportKind,
@@ -95,8 +95,11 @@ export async function tableToXlsx(rows: string[][]) {
 }
 
 export type DocxSheetImage = {
-  blob: Blob
+  /** @deprecated Prefer tiles. */
+  blob?: Blob
   name?: string
+  tiles?: PdfComposeTile[]
+  watermarkBlob?: Blob | null
   overlays?: ComposeOverlayGlyph[]
   textLines?: string[]
 }
@@ -341,48 +344,98 @@ async function buildDocxFromSheets(
   }
 
   const mixed = kind === 'mixed'
+  const scale = PDF_COMPOSE_SCALE
+  const emuPerComposePx = 914400 / (scale * 72) // compose px → inch → EMU
+
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i]
-    const bytes = await blobToPngBytes(sheet.blob)
-    // Image + OCR textboxes share one paragraph so VML floats share a page anchor.
-    children.push(
-      new Paragraph({
-        children: [
-          new ImageRun({
-            type: 'png',
-            data: bytes,
-            transformation: {
-              // Display size in CSS pixels at 96dpi (= oriented page inches).
-              width: Math.round(size.widthIn * 96),
-              height: Math.round(size.heightIn * 96),
+    const tiles: PdfComposeTile[] = sheet.tiles?.length
+      ? sheet.tiles
+      : sheet.blob
+        ? [
+            {
+              id: 'sheet',
+              blob: sheet.blob,
+              left: 0,
+              top: 0,
+              width: size.widthIn * scale * 72,
+              height: size.heightIn * scale * 72,
             },
-            floating: {
-              horizontalPosition: { relative: 'page', align: 'left', offset: 0 },
-              verticalPosition: { relative: 'page', align: 'top', offset: 0 },
-              wrap: { type: TextWrappingType.NONE },
-              allowOverlap: true,
-              // Mixed export: sheet image must sit under OCR textboxes.
-              behindDocument: mixed,
-              // docx maps `relativeHeight` with `zIndex ? zIndex : …`, so 0 is ignored.
-              zIndex: mixed ? 1 : undefined,
+          ]
+        : []
+
+    const runs: (InstanceType<typeof ImageRun> | InstanceType<typeof Textbox>)[] = []
+    for (let ti = 0; ti < tiles.length; ti++) {
+      const tile = tiles[ti]!
+      const bytes = await blobToPngBytes(tile.blob)
+      const widthIn = tile.width / scale / 72
+      const heightIn = tile.height / scale / 72
+      runs.push(
+        new ImageRun({
+          type: 'png',
+          data: bytes,
+          transformation: {
+            width: Math.max(1, Math.round(widthIn * 96)),
+            height: Math.max(1, Math.round(heightIn * 96)),
+          },
+          floating: {
+            // Use offset only — docx drops posOffset when align is also set.
+            horizontalPosition: {
+              relative: 'page',
+              offset: Math.round(Math.max(0, tile.left) * emuPerComposePx),
             },
-          }),
-          ...(mixed
-            ? overlayTextboxes(
-                Textbox,
-                Paragraph,
-                TextRun,
-                ShadingType,
-                LineRuleType,
-                sheet.overlays,
-                keepOriginalText,
-                size.widthIn,
-                size.heightIn,
-              )
-            : []),
-        ],
-      }),
-    )
+            verticalPosition: {
+              relative: 'page',
+              offset: Math.round(Math.max(0, tile.top) * emuPerComposePx),
+            },
+            wrap: { type: TextWrappingType.NONE },
+            allowOverlap: true,
+            behindDocument: mixed,
+            zIndex: mixed ? 1 + ti : undefined,
+          },
+        }),
+      )
+    }
+
+    if (sheet.watermarkBlob) {
+      const markBytes = await blobToPngBytes(sheet.watermarkBlob)
+      runs.push(
+        new ImageRun({
+          type: 'png',
+          data: markBytes,
+          transformation: {
+            width: Math.round(size.widthIn * 96),
+            height: Math.round(size.heightIn * 96),
+          },
+          floating: {
+            horizontalPosition: { relative: 'page', align: 'left', offset: 0 },
+            verticalPosition: { relative: 'page', align: 'top', offset: 0 },
+            wrap: { type: TextWrappingType.NONE },
+            allowOverlap: true,
+            behindDocument: false,
+            zIndex: 100,
+          },
+        }),
+      )
+    }
+
+    if (mixed) {
+      runs.push(
+        ...overlayTextboxes(
+          Textbox,
+          Paragraph,
+          TextRun,
+          ShadingType,
+          LineRuleType,
+          sheet.overlays,
+          keepOriginalText,
+          size.widthIn,
+          size.heightIn,
+        ),
+      )
+    }
+
+    children.push(new Paragraph({ children: runs }))
     if (i < sheets.length - 1) {
       children.push(new Paragraph({ children: [new PageBreak()] }))
     }

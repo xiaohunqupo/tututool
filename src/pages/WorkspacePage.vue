@@ -49,7 +49,7 @@ import { tableToLines } from '@/utils/ocrTable'
 import { ensureOcrReady, isOcrReady, recognizeImage } from '@/utils/ocrRecognize'
 import { exportDocxFromSheetImages, imageToPpt, tableToXlsx } from '@/utils/officeExport'
 import { exportPdfFromSheetImages } from '@/utils/pdfExport'
-import { buildPdfComposeSheet, rasterizePdfComposeSheet } from '@/utils/pdfCompose'
+import { buildPdfComposeSheet, rasterizePdfComposeTiles } from '@/utils/pdfCompose'
 import {
   overlayGlyphsForSheet,
   prepareComposeSourcesForTextExport,
@@ -900,8 +900,10 @@ async function runComposeExport() {
 
     const pageById = new Map(exportPages.map((page) => [page.id, page]))
     const sheets: {
-      blob: Blob
+      blob?: Blob
       name?: string
+      tiles?: import('@/utils/pdfCompose').PdfComposeTile[]
+      watermarkBlob?: Blob | null
       overlays?: import('@/utils/composeOcrOverlay').ComposeOverlayGlyph[]
       textLines?: string[]
     }[] = []
@@ -940,8 +942,8 @@ async function runComposeExport() {
           textLines: textLinesForSheet(sheet.items, wordsById, textLinesById),
         })
       } else {
-        // Offscreen raster — do not touch the live stage (avoids page/canvas flicker).
-        const blob = await rasterizePdfComposeSheet(sheet, {
+        // Content-sized tiles (no full-page letterbox baked into the image).
+        const { tiles, watermarkBlob } = await rasterizePdfComposeTiles(sheet, {
           watermark,
           quality: 0.92,
         })
@@ -950,7 +952,12 @@ async function runComposeExport() {
           kind === 'mixed'
             ? overlayGlyphsForSheet(sheet.items, pageById, wordsById)
             : undefined
-        sheets.push({ blob, name: first?.name, overlays })
+        sheets.push({
+          tiles,
+          watermarkBlob,
+          name: first?.name,
+          overlays,
+        })
       }
       pdfExportProgress.value = Math.round(base + ((i + 1) / total) * span)
     }

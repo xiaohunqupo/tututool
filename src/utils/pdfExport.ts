@@ -9,7 +9,7 @@ import {
   embedLatinFont,
   safeWidthOfMixedText,
 } from '@/utils/pdfFont'
-import { PDF_COMPOSE_SCALE } from '@/utils/pdfCompose'
+import { PDF_COMPOSE_SCALE, type PdfComposeTile } from '@/utils/pdfCompose'
 import {
   pageSizePt,
   type PdfExportKind,
@@ -19,8 +19,13 @@ import {
 } from '@/utils/pdfLayouts'
 
 export type PdfSheetImage = {
-  blob: Blob
+  /** @deprecated Prefer tiles — kept for text-only placeholder blobs. */
+  blob?: Blob
   name?: string
+  /** Content-sized images placed by page rect (compose px). */
+  tiles?: PdfComposeTile[]
+  /** Full-paper transparent watermark PNG. */
+  watermarkBlob?: Blob | null
   /** Compose-pixel overlays drawn as real PDF text on top of the sheet image. */
   overlays?: ComposeOverlayGlyph[]
   /** Plain OCR lines for text-only export. */
@@ -44,6 +49,19 @@ export type PdfExportResult =
   | { mode: 'merge'; blob: Blob; name: string }
   | { mode: 'perPage'; files: { blob: Blob; name: string }[] }
 
+async function embedTileImage(pdf: PdfDoc, blob: Blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  if (blob.type === 'image/png') {
+    return pdf.embedPng(bytes)
+  }
+  try {
+    return await pdf.embedJpg(bytes)
+  } catch {
+    const canvas = await blobToFlatCanvas(blob, 3600)
+    return pdf.embedJpg(await canvasToJpegBytes(canvas, 0.92))
+  }
+}
+
 async function appendMixedSheet(
   pdf: PdfDoc,
   font: PdfFont | null,
@@ -53,20 +71,41 @@ async function appendMixedSheet(
   keepOriginalText: boolean,
 ) {
   const { rgb, degrees } = await import('pdf-lib')
-  const canvas = await blobToFlatCanvas(sheet.blob, 3600)
-  const jpg = await pdf.embedJpg(await canvasToJpegBytes(canvas, 0.92))
   const page = pdf.addPage([size.width, size.height])
-  // Paint order: full-page sheet image first (bottom), OCR text after (top).
-  page.drawImage(jpg, {
-    x: 0,
-    y: 0,
-    width: size.width,
-    height: size.height,
-  })
+  const scale = PDF_COMPOSE_SCALE
+
+  const tiles = sheet.tiles?.length
+    ? sheet.tiles
+    : sheet.blob
+      ? [
+          {
+            id: 'sheet',
+            blob: sheet.blob,
+            left: 0,
+            top: 0,
+            width: size.width * scale,
+            height: size.height * scale,
+          } satisfies PdfComposeTile,
+        ]
+      : []
+
+  // Content tiles first (bottom), then watermark, then OCR text.
+  for (const tile of tiles) {
+    const img = await embedTileImage(pdf, tile.blob)
+    const x = composePxToPdfPt(tile.left, scale)
+    const w = composePxToPdfPt(tile.width, scale)
+    const h = composePxToPdfPt(tile.height, scale)
+    const y = size.height - composePxToPdfPt(tile.top, scale) - h
+    page.drawImage(img, { x, y, width: w, height: h })
+  }
+
+  if (sheet.watermarkBlob) {
+    const mark = await embedTileImage(pdf, sheet.watermarkBlob)
+    page.drawImage(mark, { x: 0, y: 0, width: size.width, height: size.height })
+  }
 
   if (!font || !latinFont || !sheet.overlays?.length) return
 
-  const scale = PDF_COMPOSE_SCALE
   for (const glyph of sheet.overlays) {
     const text = glyph.text
     if (!text) continue
@@ -96,7 +135,6 @@ async function appendMixedSheet(
       ? rgb(ink.r / 255, ink.g / 255, ink.b / 255)
       : rgb(0.08, 0.08, 0.08)
 
-    // Do not pass maxWidth — some fontkit layouts throw on odd glyph runs.
     drawPdfTextSafe(page, text, {
       x: cx - width / 2 + fontSize * 0.05,
       y: cy - fontSize * 0.25,
@@ -140,7 +178,6 @@ async function appendTextSheet(
       ) {
         fit -= 1
       }
-      // Prefer breaking at spaces when the whole remainder is too wide.
       if (fit < rest.length) {
         const spaced = rest.lastIndexOf(' ', fit)
         if (spaced > 0) fit = spaced
@@ -172,7 +209,7 @@ async function appendTextSheet(
   for (const line of lines) writeLine(line)
 }
 
-/** Build a PDF from full-page canvas rasters (already composed at paper aspect). */
+/** Build a PDF from content tiles + optional OCR overlays (page-sized layout). */
 export async function exportPdfFromSheetImages(
   sheets: PdfSheetImage[],
   options: Pick<

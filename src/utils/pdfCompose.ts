@@ -136,9 +136,134 @@ export function buildPdfComposeSheet(
   return { paperW: paper.width, paperH: paper.height, items }
 }
 
+/** One source image as placed on the compose paper (no page letterbox baked in). */
+export type PdfComposeTile = {
+  id: string
+  blob: Blob
+  /** Top-left of the tile on the compose paper (px, top-left origin). */
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+export type PdfComposeTilesResult = {
+  tiles: PdfComposeTile[]
+  /** Full-paper transparent PNG with watermark only; null when none. */
+  watermarkBlob: Blob | null
+  paperW: number
+  paperH: number
+}
+
+function itemDisplayScale(item: PdfComposeItem, natW: number, natH: number) {
+  let scaleX = item.scaleX
+  let scaleY = item.scaleY
+  if (scaleX == null || scaleY == null) {
+    const fit = Math.min(item.boxW / natW, item.boxH / natH)
+    scaleX = fit
+    scaleY = fit
+  }
+  return { scaleX, scaleY }
+}
+
+async function canvasToBlob(
+  canvas: HTMLCanvasElement,
+  type: string,
+  quality?: number,
+): Promise<Blob> {
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((next) => resolve(next), type, quality)
+  })
+  if (!blob) throw new Error('导出页面失败')
+  return blob
+}
+
 /**
- * Rasterize a compose sheet off the live stage so export does not flicker the UI.
- * Matches Fabric placement: center origin, optional free pose scale/angle.
+ * Rasterize each compose item to its own content-sized bitmap and page rect.
+ * Page letterboxing stays outside the image objects (PDF/Word place tiles by rect).
+ */
+export async function rasterizePdfComposeTiles(
+  sheet: PdfComposeSheet,
+  options?: {
+    watermark?: PdfWatermarkRecipe
+    quality?: number
+  },
+): Promise<PdfComposeTilesResult> {
+  const quality = options?.quality ?? 0.92
+  const tiles: PdfComposeTile[] = []
+
+  for (const item of sheet.items) {
+    const img = await loadImageElement(item.url)
+    const natW = Math.max(1, img.naturalWidth || img.width || 1)
+    const natH = Math.max(1, img.naturalHeight || img.height || 1)
+    const { scaleX, scaleY } = itemDisplayScale(item, natW, natH)
+    const dispW = Math.max(1, natW * scaleX)
+    const dispH = Math.max(1, natH * scaleY)
+    const angleDeg = item.angle ?? 0
+    const rad = (angleDeg * Math.PI) / 180
+
+    let tileW: number
+    let tileH: number
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Canvas 不可用')
+
+    if (Math.abs(angleDeg) < 0.01) {
+      tileW = Math.max(1, Math.round(dispW))
+      tileH = Math.max(1, Math.round(dispH))
+      canvas.width = tileW
+      canvas.height = tileH
+      ctx.drawImage(img, 0, 0, tileW, tileH)
+    } else {
+      // Bake rotation into the tile; AABB becomes the page rect.
+      const cos = Math.abs(Math.cos(rad))
+      const sin = Math.abs(Math.sin(rad))
+      tileW = Math.max(1, Math.round(dispW * cos + dispH * sin))
+      tileH = Math.max(1, Math.round(dispW * sin + dispH * cos))
+      canvas.width = tileW
+      canvas.height = tileH
+      ctx.translate(tileW / 2, tileH / 2)
+      ctx.rotate(rad)
+      ctx.drawImage(img, -dispW / 2, -dispH / 2, dispW, dispH)
+    }
+
+    const left = item.left - tileW / 2
+    const top = item.top - tileH / 2
+    tiles.push({
+      id: item.id,
+      blob: await canvasToBlob(canvas, 'image/jpeg', quality),
+      left,
+      top,
+      width: tileW,
+      height: tileH,
+    })
+  }
+
+  let watermarkBlob: Blob | null = null
+  const recipe = options?.watermark
+  if (recipe && recipe.style && recipe.style !== 'none') {
+    const width = Math.max(1, Math.round(sheet.paperW))
+    const height = Math.max(1, Math.round(sheet.paperH))
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Canvas 不可用')
+    ctx.clearRect(0, 0, width, height)
+    paintPdfWatermark(ctx, width, height, recipe)
+    watermarkBlob = await canvasToBlob(canvas, 'image/png')
+  }
+
+  return {
+    tiles,
+    watermarkBlob,
+    paperW: sheet.paperW,
+    paperH: sheet.paperH,
+  }
+}
+
+/**
+ * Full-page raster (legacy / preview). Prefer {@link rasterizePdfComposeTiles} for export.
  */
 export async function rasterizePdfComposeSheet(
   sheet: PdfComposeSheet,
@@ -158,34 +283,15 @@ export async function rasterizePdfComposeSheet(
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, width, height)
 
-  for (const item of sheet.items) {
-    const img = await loadImageElement(item.url)
-    const natW = Math.max(1, img.naturalWidth || img.width || 1)
-    const natH = Math.max(1, img.naturalHeight || img.height || 1)
-    let scaleX = item.scaleX
-    let scaleY = item.scaleY
-    if (scaleX == null || scaleY == null) {
-      const fit = Math.min(item.boxW / natW, item.boxH / natH)
-      scaleX = fit
-      scaleY = fit
-    }
-    const angle = ((item.angle ?? 0) * Math.PI) / 180
-    ctx.save()
-    ctx.translate(item.left, item.top)
-    ctx.rotate(angle)
-    ctx.scale(scaleX, scaleY)
-    ctx.drawImage(img, -natW / 2, -natH / 2, natW, natH)
-    ctx.restore()
+  const { tiles, watermarkBlob } = await rasterizePdfComposeTiles(sheet, options)
+  for (const tile of tiles) {
+    const img = await loadImageElement(tile.blob)
+    ctx.drawImage(img, tile.left, tile.top, tile.width, tile.height)
+  }
+  if (watermarkBlob) {
+    const mark = await loadImageElement(watermarkBlob)
+    ctx.drawImage(mark, 0, 0, width, height)
   }
 
-  if (options?.watermark) {
-    paintPdfWatermark(ctx, width, height, options.watermark)
-  }
-
-  const quality = options?.quality ?? 0.92
-  const blob = await new Promise<Blob | null>((resolve) => {
-    canvas.toBlob((next) => resolve(next), 'image/jpeg', quality)
-  })
-  if (!blob) throw new Error('导出页面失败')
-  return blob
+  return canvasToBlob(canvas, 'image/jpeg', options?.quality ?? 0.92)
 }
