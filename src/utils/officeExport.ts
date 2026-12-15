@@ -5,12 +5,18 @@ import {
 import { canvasToJpegBytes, fitBox } from '@/utils/flatCanvas'
 import { padTable } from '@/utils/ocrTable'
 import { PDF_COMPOSE_SCALE } from '@/utils/pdfCompose'
-import type {
-  PdfExportKind,
-  PdfExportMode,
-  PdfOrientation,
-  PdfPaperSize,
+import {
+  pageSizePt,
+  type PdfExportKind,
+  type PdfExportMode,
+  type PdfOrientation,
+  type PdfPaperSize,
 } from '@/utils/pdfLayouts'
+
+/** docx `w:pgSz` uses twentieths of a point (twips). 1pt = 20 twip. */
+function ptToTwip(pt: number) {
+  return Math.round(pt * 20)
+}
 
 const A4_SHORT = 595.28
 const A4_LONG = 841.89
@@ -132,11 +138,52 @@ async function blobToPngBytes(blob: Blob): Promise<Uint8Array> {
   return new Uint8Array(await png.arrayBuffer())
 }
 
+/** Approximate YaHei advance width in points (CJK ≈ em, Latin ≈ 0.55em). */
+function estimateTextWidthPt(text: string, fontPt: number) {
+  let units = 0
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0
+    units += code > 0xff ? 1 : 0.55
+  }
+  return Math.max(fontPt * 0.4, units * fontPt)
+}
+
+/**
+ * docx Textbox always emits `mso-fit-shape-to-text:t` and omits `inset`, so Word
+ * keeps ~0.1" padding on each side and the shaded box looks much larger than
+ * the glyphs. Patch the packed document to zero insets and keep fixed size.
+ */
+async function patchDocxTextboxTightness(blob: Blob): Promise<Blob> {
+  const { default: JSZip } = await import('jszip')
+  const zip = await JSZip.loadAsync(blob)
+  const file = zip.file('word/document.xml')
+  if (!file) return blob
+  let xml = await file.async('string')
+  xml = xml
+    .replace(/mso-fit-shape-to-text:t/g, 'mso-fit-shape-to-text:f')
+    .replace(/<v:textbox\b([^>]*)>/g, (_m, attrs: string) => {
+      let next = String(attrs)
+      if (/\binset\s*=/.test(next)) {
+        next = next.replace(/\binset\s*=\s*"[^"]*"/, 'inset="0,0,0,0"')
+      } else {
+        next += ' inset="0,0,0,0"'
+      }
+      return `<v:textbox${next}>`
+    })
+  zip.file('word/document.xml', xml)
+  return zip.generateAsync({
+    type: 'blob',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    compression: 'DEFLATE',
+  })
+}
+
 function overlayTextboxes(
   Textbox: typeof import('docx').Textbox,
   Paragraph: typeof import('docx').Paragraph,
   TextRun: typeof import('docx').TextRun,
   ShadingType: typeof import('docx').ShadingType,
+  LineRuleType: typeof import('docx').LineRuleType,
   overlays: ComposeOverlayGlyph[] | undefined,
   keepOriginalText: boolean,
   paperW: number,
@@ -148,16 +195,33 @@ function overlayTextboxes(
   for (const glyph of overlays) {
     const text = glyph.text.trim()
     if (!text) continue
-    const widthIn = Math.max(0.15, glyph.width / scale / 72)
-    const heightIn = Math.max(0.12, glyph.height / scale / 72)
-    const leftIn = Math.max(0, glyph.x / scale / 72 - widthIn / 2)
-    const topIn = Math.max(0, glyph.y / scale / 72 - heightIn / 2)
+    // OCR box top-left in inches (compose center → top-left of OCR rect).
+    const ocrWIn = Math.max(0.08, glyph.width / scale / 72)
+    const ocrHIn = Math.max(0.08, glyph.height / scale / 72)
+    const leftIn = Math.max(0, glyph.x / scale / 72 - ocrWIn / 2)
+    const topIn = Math.max(0, glyph.y / scale / 72 - ocrHIn / 2)
     if (leftIn > paperW || topIn > paperH) continue
-    const fontPt = Math.max(6, Math.round((glyph.fontSize / scale) * 2) / 2)
+
+    const fontPt = Math.max(5, Math.round((glyph.fontSize / scale) * 2) / 2)
+    // Prefer tight text metrics; OCR boxes are often padded larger than glyphs.
+    const textWIn = estimateTextWidthPt(text, fontPt) / 72
+    const widthIn = Math.max(0.08, Math.min(ocrWIn, textWIn * 1.08))
+    const heightIn = Math.max(fontPt / 72, Math.min(ocrHIn, (fontPt * 1.2) / 72))
+
+    // Word VML absolute shapes use margin-left/top from the page anchor.
+    const marginLeft = `${(leftIn * 72).toFixed(2)}pt` as `${number}pt`
+    const marginTop = `${(topIn * 72).toFixed(2)}pt` as `${number}pt`
     children.push(
       new Textbox({
         children: [
           new Paragraph({
+            spacing: {
+              before: 0,
+              after: 0,
+              line: Math.max(100, Math.round(fontPt * 20)),
+              lineRule: LineRuleType.EXACT,
+            },
+            indent: { left: 0, right: 0 },
             shading: keepOriginalText
               ? { type: ShadingType.CLEAR, fill: 'FFFFFF' }
               : undefined,
@@ -179,12 +243,13 @@ function overlayTextboxes(
           width: `${widthIn.toFixed(3)}in` as `${number}in`,
           height: `${heightIn.toFixed(3)}in` as `${number}in`,
           position: 'absolute',
-          left: `${leftIn.toFixed(3)}in` as `${number}in`,
-          top: `${topIn.toFixed(3)}in` as `${number}in`,
+          marginLeft,
+          marginTop,
           wrapStyle: 'none',
+          positionHorizontal: 'absolute',
+          positionVertical: 'absolute',
           positionHorizontalRelative: 'page',
           positionVerticalRelative: 'page',
-          // Keep textboxes above the full-page sheet image (image uses zIndex 0).
           zIndex: 251660288,
         },
       }),
@@ -205,14 +270,24 @@ async function buildDocxFromSheets(
     Textbox,
     TextRun,
     PageBreak,
+    PageOrientation,
     ShadingType,
+    LineRuleType,
     TextWrappingType,
   } = await import('docx')
+  // Oriented size for image + OCR overlay placement (matches compose raster).
   const size = paperSizeInches(options.paper, options.orientation)
+  // docx createPageSize swaps w/h when orientation is landscape — pass physical
+  // (portrait) paper twips + orient flag, not already-swapped inches-as-EMU.
+  const physical = pageSizePt(options.paper, 'portrait')
+  const pageWidthTwip = ptToTwip(physical.width)
+  const pageHeightTwip = ptToTwip(physical.height)
+  const pageOrientation =
+    options.orientation === 'landscape'
+      ? PageOrientation.LANDSCAPE
+      : PageOrientation.PORTRAIT
   const keepOriginalText = options.keepOriginalText ?? true
   const kind = options.exportKind
-  const widthEmu = Math.round(size.widthIn * 914400)
-  const heightEmu = Math.round(size.heightIn * 914400)
   const children: (InstanceType<typeof Paragraph> | InstanceType<typeof Textbox>)[] = []
 
   if (kind === 'text') {
@@ -245,7 +320,11 @@ async function buildDocxFromSheets(
         {
           properties: {
             page: {
-              size: { width: widthEmu, height: heightEmu },
+              size: {
+                width: pageWidthTwip,
+                height: pageHeightTwip,
+                orientation: pageOrientation,
+              },
               margin: {
                 top: marginTwip,
                 right: marginTwip,
@@ -265,6 +344,7 @@ async function buildDocxFromSheets(
   for (let i = 0; i < sheets.length; i++) {
     const sheet = sheets[i]
     const bytes = await blobToPngBytes(sheet.blob)
+    // Image + OCR textboxes share one paragraph so VML floats share a page anchor.
     children.push(
       new Paragraph({
         children: [
@@ -272,6 +352,7 @@ async function buildDocxFromSheets(
             type: 'png',
             data: bytes,
             transformation: {
+              // Display size in CSS pixels at 96dpi (= oriented page inches).
               width: Math.round(size.widthIn * 96),
               height: Math.round(size.heightIn * 96),
             },
@@ -286,23 +367,22 @@ async function buildDocxFromSheets(
               zIndex: mixed ? 1 : undefined,
             },
           }),
+          ...(mixed
+            ? overlayTextboxes(
+                Textbox,
+                Paragraph,
+                TextRun,
+                ShadingType,
+                LineRuleType,
+                sheet.overlays,
+                keepOriginalText,
+                size.widthIn,
+                size.heightIn,
+              )
+            : []),
         ],
       }),
     )
-    if (mixed) {
-      children.push(
-        ...overlayTextboxes(
-          Textbox,
-          Paragraph,
-          TextRun,
-          ShadingType,
-          sheet.overlays,
-          keepOriginalText,
-          size.widthIn,
-          size.heightIn,
-        ),
-      )
-    }
     if (i < sheets.length - 1) {
       children.push(new Paragraph({ children: [new PageBreak()] }))
     }
@@ -314,8 +394,9 @@ async function buildDocxFromSheets(
         properties: {
           page: {
             size: {
-              width: widthEmu,
-              height: heightEmu,
+              width: pageWidthTwip,
+              height: pageHeightTwip,
+              orientation: pageOrientation,
             },
             margin: {
               top: 0,
@@ -329,7 +410,8 @@ async function buildDocxFromSheets(
       },
     ],
   })
-  return Packer.toBlob(doc)
+  const packed = await Packer.toBlob(doc)
+  return mixed ? patchDocxTextboxTightness(packed) : packed
 }
 
 export async function exportDocxFromSheetImages(
