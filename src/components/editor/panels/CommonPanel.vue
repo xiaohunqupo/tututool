@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import { fabricApiKey } from '@/composables/canvasContext'
 import { useEditorStore } from '@/stores/editor'
@@ -8,7 +8,7 @@ import { useI18n } from '@/composables/useI18n'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
-import { captureMainImageThumb } from '@/utils/mainImageThumb'
+import { previewUrlForPreset } from '@/utils/filterPreviewSamples'
 import {
   commonFilterShortcuts,
   getFilterPreset,
@@ -33,7 +33,6 @@ const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const { t } = useI18n()
 
-const thumbUrl = ref('')
 const intensity = ref(100)
 const sliding = ref(false)
 const busy = ref(false)
@@ -49,8 +48,9 @@ const showDetails = computed(() => {
   return presetSupportsDetails(activePreset.value)
 })
 
-function refreshThumb() {
-  thumbUrl.value = captureMainImageThumb(api?.getMainImage())
+function previewStyle(presetId: string) {
+  const url = previewUrlForPreset(presetId)
+  return url ? { backgroundImage: `url(${url})` } : undefined
 }
 
 function scrollActivePresetIntoView() {
@@ -122,7 +122,6 @@ async function runMatting(item: MattingActionDef) {
     await api.bakeAnnotations?.()
     const ok = await api.applyMatting(item.action)
     if (!ok) MessagePlugin.error(t('matting.failed'))
-    else refreshThumb()
   } catch {
     MessagePlugin.error(t('matting.failed'))
   } finally {
@@ -168,12 +167,10 @@ async function runAdjust(item: CommonAdjustAction) {
     await api.bakeAnnotations?.()
     if (item.kind === 'flip') {
       api.flip(item.axis)
-      refreshThumb()
       return
     }
     if (item.kind === 'rotate') {
       api.rotateBy(item.deg)
-      refreshThumb()
       return
     }
     const cur = currentDocSize()
@@ -182,7 +179,6 @@ async function runAdjust(item: CommonAdjustAction) {
         ? { width: item.width, height: item.height }
         : sizeForRatio(cur.width, cur.height, item.ratioW, item.ratioH)
     await api.resizeImage(next.width, next.height)
-    refreshThumb()
   } catch {
     MessagePlugin.error(t('common.adjust.failed'))
   } finally {
@@ -257,23 +253,6 @@ function titleOf(preset: FilterPreset) {
   return name
 }
 
-onMounted(refreshThumb)
-
-watch(
-  () =>
-    [
-      workspace.objectUrl,
-      workspace.meta?.width,
-      workspace.meta?.height,
-      workspace.canvasWidth,
-      workspace.canvasHeight,
-      editor.activeTool,
-    ] as const,
-  () => {
-    if (editor.activeTool === 'common') refreshThumb()
-  },
-)
-
 watch(
   () => editor.activeFilterPreset,
   (id) => {
@@ -301,7 +280,7 @@ watch(showDetails, (visible, wasVisible) => {
         <div class="common-group">
           <div class="common-group-head">
             <div class="common-group-label">{{ t('tool.adjust') }}</div>
-            <TtTooltip :content="t('common.more')">
+            <TtTooltip :content="t('common.more.hint')">
               <t-button
                 class="common-more-btn"
                 size="small"
@@ -321,7 +300,7 @@ watch(showDetails, (visible, wasVisible) => {
               :key="item.id"
               class="common-layout-cell"
             >
-              <TtTooltip stretch :content="t(item.labelKey)">
+              <TtTooltip stretch :content="t(item.hintKey)">
                 <button
                   type="button"
                   class="common-layout-btn"
@@ -340,7 +319,7 @@ watch(showDetails, (visible, wasVisible) => {
         <div class="common-group">
           <div class="common-group-head">
             <div class="common-group-label">{{ t('tool.annotate') }}</div>
-            <TtTooltip :content="t('common.more')">
+            <TtTooltip :content="t('common.more.hint')">
               <t-button
                 class="common-more-btn"
                 size="small"
@@ -360,21 +339,19 @@ watch(showDetails, (visible, wasVisible) => {
               :key="item.id"
               class="common-layout-cell"
             >
-              <TtTooltip stretch :content="t(item.labelKey)">
-                <button
-                  type="button"
-                  class="common-layout-btn"
-                  :class="{
-                    active: editor.annotateLayout === item.layout,
-                    disabled: busy,
-                  }"
-                  :disabled="busy"
-                  @click="armAnnotate(item)"
-                >
-                  <SvgIcon :name="item.icon" :size="22" />
-                  <span>{{ t(item.labelKey) }}</span>
-                </button>
-              </TtTooltip>
+              <button
+                type="button"
+                class="common-layout-btn"
+                :class="{
+                  active: editor.annotateLayout === item.layout,
+                  disabled: busy,
+                }"
+                :disabled="busy"
+                @click="armAnnotate(item)"
+              >
+                <SvgIcon :name="item.icon" :size="22" />
+                <span>{{ t(item.labelKey) }}</span>
+              </button>
             </div>
           </div>
         </div>
@@ -382,7 +359,7 @@ watch(showDetails, (visible, wasVisible) => {
         <div class="common-group">
           <div class="common-group-head">
             <div class="common-group-label">{{ t('tool.filter') }}</div>
-            <TtTooltip :content="t('common.more')">
+            <TtTooltip :content="t('common.more.hint')">
               <t-button
                 class="common-more-btn"
                 size="small"
@@ -416,10 +393,7 @@ watch(showDetails, (visible, wasVisible) => {
               >
                 <span
                   class="preview-media"
-                  :style="{
-                    backgroundImage: thumbUrl ? `url(${thumbUrl})` : undefined,
-                    filter: preset.cssPreview || 'none',
-                  }"
+                  :style="previewStyle(preset.id)"
                   aria-hidden="true"
                 />
                 <span class="preview-label">{{ labelOf(preset.labelKey) }}</span>
@@ -431,7 +405,7 @@ watch(showDetails, (visible, wasVisible) => {
         <div class="common-group">
           <div class="common-group-head">
             <div class="common-group-label">{{ t('tool.matting') }}</div>
-            <TtTooltip :content="t('common.more')">
+            <TtTooltip :content="t('common.more.hint')">
               <t-button
                 class="common-more-btn"
                 size="small"

@@ -18,6 +18,7 @@ export const MATTING_ACTIONS: MattingActionDef[] = [
     id: 'remove-bg',
     action: 'removeBg',
     labelKey: 'matting.removeBg',
+    hintKey: 'matting.removeBg.hint',
     icon: 'mattingRemoveBg',
   },
   {

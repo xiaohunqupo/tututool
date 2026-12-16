@@ -76,72 +76,85 @@ function pickKind(id: ComposeChromeKind) {
     <div class="left">
       <BrandLockup v-if="!embedded" />
       <span v-if="!embedded" class="tt-divider" />
-      <t-button class="tt-chrome-btn" variant="outline" @click="emit('back')">
-        <template #icon><chevron-left-icon /></template>
-        {{ t('chrome.back') }}
-      </t-button>
-      <t-popup
-        v-model:visible="switchVisible"
-        trigger="click"
-        placement="bottom-left"
-        :disabled="pdf.busy"
-        :overlay-inner-style="{ padding: '0', borderRadius: '12px' }"
-      >
+      <t-tooltip :content="t('chrome.back.hint')">
+        <t-button class="tt-chrome-btn" variant="outline" @click="emit('back')">
+          <template #icon><chevron-left-icon /></template>
+          {{ t('chrome.back') }}
+        </t-button>
+      </t-tooltip>
+      <t-tooltip :content="t('chrome.switchCompose.hint')">
+        <t-popup
+          v-model:visible="switchVisible"
+          trigger="click"
+          placement="bottom-left"
+          :disabled="pdf.busy"
+          :overlay-inner-style="{ padding: '0', borderRadius: '12px' }"
+        >
+          <t-button
+            class="tt-chrome-btn kind-btn"
+            variant="outline"
+            :disabled="pdf.busy"
+            aria-haspopup="menu"
+            :aria-expanded="switchVisible"
+          >
+            <template #icon>
+              <component :is="currentIcon" />
+            </template>
+            {{ t(titleKey) }}
+            <template #suffix>
+              <chevron-down-icon />
+            </template>
+          </t-button>
+          <template #content>
+            <div class="kind-menu" role="menu" :aria-label="t(titleKey)">
+              <t-tooltip
+                v-for="item in kinds"
+                :key="item.id"
+                :content="t(`${item.label}.hint` as MessageKey)"
+                placement="right"
+              >
+                <button
+                  type="button"
+                  class="kind-item"
+                  :class="{ active: item.id === kind }"
+                  role="menuitem"
+                  :aria-current="item.id === kind ? 'true' : undefined"
+                  @click="pickKind(item.id)"
+                >
+                  <component :is="item.icon" size="18px" />
+                  <span>{{ t(item.label) }}</span>
+                </button>
+              </t-tooltip>
+            </div>
+          </template>
+        </t-popup>
+      </t-tooltip>
+      <t-tooltip :content="t('chrome.resetWorkspace.hint')">
         <t-button
-          class="tt-chrome-btn kind-btn"
+          class="tt-chrome-btn"
           variant="outline"
           :disabled="pdf.busy"
-          aria-haspopup="menu"
-          :aria-expanded="switchVisible"
+          @click="emit('reset')"
         >
-          <template #icon>
-            <component :is="currentIcon" />
-          </template>
-          {{ t(titleKey) }}
-          <template #suffix>
-            <chevron-down-icon />
-          </template>
+          <template #icon><clear-icon /></template>
+          {{ t('convert.pdf.clearWorkspace') }}
         </t-button>
-        <template #content>
-          <div class="kind-menu" role="menu" :aria-label="t(titleKey)">
-            <button
-              v-for="item in kinds"
-              :key="item.id"
-              type="button"
-              class="kind-item"
-              :class="{ active: item.id === kind }"
-              role="menuitem"
-              :aria-current="item.id === kind ? 'true' : undefined"
-              @click="pickKind(item.id)"
-            >
-              <component :is="item.icon" size="18px" />
-              <span>{{ t(item.label) }}</span>
-            </button>
-          </div>
-        </template>
-      </t-popup>
-      <t-button
-        class="tt-chrome-btn"
-        variant="outline"
-        :disabled="pdf.busy"
-        @click="emit('reset')"
-      >
-        <template #icon><clear-icon /></template>
-        {{ t('convert.pdf.clearWorkspace') }}
-      </t-button>
+      </t-tooltip>
     </div>
     <div class="center">{{ t(titleKey) }}</div>
     <div class="right">
-      <t-button
-        class="tt-chrome-btn"
-        theme="primary"
-        :loading="pdf.busy"
-        :disabled="!pdf.pageCount || pdf.busy"
-        @click="emit('export')"
-      >
-        <template #icon><download-icon /></template>
-        {{ t('convert.pdf.export') }}
-      </t-button>
+      <t-tooltip :content="t('chrome.export.hint')">
+        <t-button
+          class="tt-chrome-btn"
+          theme="primary"
+          :loading="pdf.busy"
+          :disabled="!pdf.pageCount || pdf.busy"
+          @click="emit('export')"
+        >
+          <template #icon><download-icon /></template>
+          {{ t('convert.pdf.export') }}
+        </t-button>
+      </t-tooltip>
       <AboutMenu />
       <SettingsMenu />
     </div>
@@ -189,6 +202,10 @@ function pickKind(id: ComposeChromeKind) {
   border: 1px solid var(--tt-border);
   border-radius: 12px;
   box-shadow: 0 12px 32px color-mix(in srgb, #000 18%, transparent);
+}
+.kind-menu :deep(.t-popup__reference) {
+  display: block;
+  width: 100%;
 }
 .kind-item {
   width: 100%;

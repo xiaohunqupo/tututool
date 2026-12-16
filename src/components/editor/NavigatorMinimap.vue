@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useI18n } from '@/composables/useI18n'
 
 const props = defineProps<{
   imageSrc: string
@@ -7,6 +8,8 @@ const props = defineProps<{
   view: { x: number; y: number; w: number; h: number }
   docAspect: number
 }>()
+
+const { t } = useI18n()
 
 const emit = defineEmits<{
   'update:view': [next: { x: number; y: number }]
@@ -114,30 +117,37 @@ watch(
 </script>
 
 <template>
-  <div
-    ref="rootRef"
-    class="nav"
-    :class="{ dragging }"
-    :style="{ width: `${mapSize.width}px`, height: `${mapSize.height}px` }"
-    title="导航器：拖拽矩形移动视图"
-    @pointerdown="onMapPointerDown"
-  >
-    <img class="thumb" :src="imageSrc" alt="" draggable="false" />
-    <div
-      class="view-rect"
-      :style="rectStyle"
-      @pointerdown="onRectPointerDown"
-    />
+  <!-- Host keeps absolute placement; t-tooltip must not own the positioned node. -->
+  <div class="nav-host">
+    <t-tooltip :content="t('navigator.hint')" placement="left">
+      <div
+        ref="rootRef"
+        class="nav"
+        :class="{ dragging }"
+        :style="{ width: `${mapSize.width}px`, height: `${mapSize.height}px` }"
+        @pointerdown="onMapPointerDown"
+      >
+        <img class="thumb" :src="imageSrc" alt="" draggable="false" />
+        <div
+          class="view-rect"
+          :style="rectStyle"
+          @pointerdown="onRectPointerDown"
+        />
+      </div>
+    </t-tooltip>
   </div>
 </template>
 
 <style scoped>
-.nav {
+.nav-host {
   /* absolute: stay inside stage; do not use relative (overrides parent .navigator) */
   position: absolute;
   right: 12px;
   bottom: 12px;
   z-index: 8;
+  pointer-events: auto;
+}
+.nav {
   box-sizing: content-box;
   border-radius: var(--td-radius-medium);
   overflow: hidden;
@@ -147,6 +157,7 @@ watch(
   user-select: none;
   touch-action: none;
   pointer-events: auto;
+  position: relative;
 }
 
 .thumb {

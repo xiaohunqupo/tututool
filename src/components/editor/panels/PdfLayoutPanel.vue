@@ -6,6 +6,7 @@ import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import PdfLayoutIcon from '@/components/convert/PdfLayoutIcon.vue'
 import PdfWatermarkStyleIcon from '@/components/convert/PdfWatermarkStyleIcon.vue'
+import StitchModeHint from '@/components/convert/StitchModeHint.vue'
 import { useI18n } from '@/composables/useI18n'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -131,26 +132,42 @@ const canRemoveFreeSheet = computed(
           class="mode-tabs"
           @change="onStitchMode"
         >
-          <t-radio-button value="template">{{ t('convert.pdf.stitch.template') }}</t-radio-button>
-          <t-radio-button value="free">{{ t('convert.pdf.stitch.free') }}</t-radio-button>
+          <t-radio-button value="template">
+            <t-tooltip>
+              <template #content>
+                <div class="tt-hint">
+                  <div class="tt-hint-art"><StitchModeHint mode="template" /></div>
+                  <p>{{ t('convert.pdf.stitch.templateHint') }}</p>
+                </div>
+              </template>
+              <span>{{ t('convert.pdf.stitch.template') }}</span>
+            </t-tooltip>
+          </t-radio-button>
+          <t-radio-button value="free">
+            <t-tooltip>
+              <template #content>
+                <div class="tt-hint">
+                  <div class="tt-hint-art"><StitchModeHint mode="free" /></div>
+                  <p>{{ t('convert.pdf.stitch.freeHint') }}</p>
+                </div>
+              </template>
+              <span>{{ t('convert.pdf.stitch.free') }}</span>
+            </t-tooltip>
+          </t-radio-button>
         </t-radio-group>
 
         <div v-if="pdf.stitchMode === 'template'" class="layouts">
-          <TtTooltip
+          <button
             v-for="layout in PDF_LAYOUTS"
             :key="layout.id"
-            stretch
-            :content="t(layoutTitleKey[layout.id])"
+            type="button"
+            class="layout-btn"
+            :class="{ active: pdf.layoutId === layout.id }"
+            :aria-label="t(layoutTitleKey[layout.id])"
+            @click="pickLayout(layout.id)"
           >
-            <button
-              type="button"
-              class="layout-btn"
-              :class="{ active: pdf.layoutId === layout.id }"
-              @click="pickLayout(layout.id)"
-            >
-              <PdfLayoutIcon :layout="layout.id" :active="pdf.layoutId === layout.id" />
-            </button>
-          </TtTooltip>
+            <PdfLayoutIcon :layout="layout.id" :active="pdf.layoutId === layout.id" />
+          </button>
         </div>
         <div v-else class="free-stitch">
           <div class="free-page-actions">
@@ -176,7 +193,9 @@ const canRemoveFreeSheet = computed(
         <div class="pdf-group-label">{{ t('convert.pdf.output') }}</div>
 
         <label v-if="showPaperOptions" class="field field-inline">
-          <span>{{ t('convert.pdf.paper') }}</span>
+          <t-tooltip :content="t('convert.pdf.paper.hint')">
+            <span>{{ t('convert.pdf.paper') }}</span>
+          </t-tooltip>
           <t-select v-model="pdf.paper" :options="paperOptions" />
         </label>
 
@@ -189,7 +208,9 @@ const canRemoveFreeSheet = computed(
         </div>
 
         <div class="field field-inline">
-          <span>{{ t('convert.pdf.margin') }}</span>
+          <t-tooltip :content="t('convert.pdf.margin.hint')">
+            <span>{{ t('convert.pdf.margin') }}</span>
+          </t-tooltip>
           <div class="margin-controls">
             <t-select
               class="margin-preset"
@@ -223,14 +244,28 @@ const canRemoveFreeSheet = computed(
         <div class="field field-inline">
           <span>{{ t('convert.pdf.exportKind') }}</span>
           <t-radio-group v-model="pdf.exportKind" variant="primary-filled" class="seg seg-kinds">
-            <t-radio-button value="image">{{ t('convert.pdf.export.image') }}</t-radio-button>
-            <t-radio-button value="mixed">{{ t('convert.pdf.export.mixed') }}</t-radio-button>
-            <t-radio-button value="text">{{ t('convert.pdf.export.text') }}</t-radio-button>
+            <t-radio-button value="image">
+              <t-tooltip :content="t('convert.pdf.export.image.hint')">
+                <span>{{ t('convert.pdf.export.image') }}</span>
+              </t-tooltip>
+            </t-radio-button>
+            <t-radio-button value="mixed">
+              <t-tooltip :content="t('convert.pdf.export.mixed.hint')">
+                <span>{{ t('convert.pdf.export.mixed') }}</span>
+              </t-tooltip>
+            </t-radio-button>
+            <t-radio-button value="text">
+              <t-tooltip :content="t('convert.pdf.export.text.hint')">
+                <span>{{ t('convert.pdf.export.text') }}</span>
+              </t-tooltip>
+            </t-radio-button>
           </t-radio-group>
         </div>
 
         <div v-if="pdf.exportKind === 'mixed'" class="field field-inline">
-          <span>{{ t('convert.pdf.keepOriginalText') }}</span>
+          <t-tooltip :content="t('convert.pdf.keepOriginalText.hint')">
+            <span>{{ t('convert.pdf.keepOriginalText') }}</span>
+          </t-tooltip>
           <t-switch v-model="pdf.keepOriginalText" size="small" />
         </div>
 
@@ -248,21 +283,27 @@ const canRemoveFreeSheet = computed(
         <div class="pdf-group-label">{{ t('convert.pdf.watermark') }}</div>
 
         <div class="wm-styles">
-          <TtTooltip
-            v-for="style in PDF_WATERMARK_STYLES"
-            :key="style"
-            stretch
-            :content="t(styleTitleKey[style])"
-          >
-            <button
-              type="button"
-              class="layout-btn"
-              :class="{ active: pdf.watermarkStyle === style }"
-              @click="pickWatermarkStyle(style)"
-            >
-              <PdfWatermarkStyleIcon :style-id="style" :active="pdf.watermarkStyle === style" />
-            </button>
-          </TtTooltip>
+          <div v-for="style in PDF_WATERMARK_STYLES" :key="style" class="layout-cell">
+            <t-tooltip placement="top">
+              <template #content>
+                <div class="tt-hint" :class="{ 'tt-hint--wm': style !== 'none' }">
+                  <div v-if="style !== 'none'" class="tt-hint-art">
+                    <PdfWatermarkStyleIcon :style-id="style" large />
+                  </div>
+                  <p>{{ t(styleTitleKey[style]) }}</p>
+                </div>
+              </template>
+              <button
+                type="button"
+                class="layout-btn"
+                :class="{ active: pdf.watermarkStyle === style }"
+                :aria-label="t(styleTitleKey[style])"
+                @click="pickWatermarkStyle(style)"
+              >
+                <PdfWatermarkStyleIcon :style-id="style" :active="pdf.watermarkStyle === style" />
+              </button>
+            </t-tooltip>
+          </div>
         </div>
 
         <template v-if="watermarkEnabled">
@@ -324,22 +365,28 @@ const canRemoveFreeSheet = computed(
             </MarkRailSlider>
 
             <div class="prop-row">
-              <span class="prop-label with-icon">
-                <SvgIcon name="pdfLayout" :size="15" />
-                {{ t('convert.pdf.watermark.pattern') }}
-              </span>
+              <t-tooltip :content="t('convert.pdf.watermark.pattern.hint')">
+                <span class="prop-label with-icon">
+                  <SvgIcon name="pdfLayout" :size="15" />
+                  {{ t('convert.pdf.watermark.pattern') }}
+                </span>
+              </t-tooltip>
               <div class="prop-controls">
                 <t-radio-group
                   v-model="pdf.watermarkPattern"
                   variant="primary-filled"
                   class="wm-seg"
                 >
-                  <t-radio-button value="tile">{{
-                    t('convert.pdf.watermark.pattern.tile')
-                  }}</t-radio-button>
-                  <t-radio-button value="single">{{
-                    t('convert.pdf.watermark.pattern.single')
-                  }}</t-radio-button>
+                  <t-radio-button value="tile">
+                    <t-tooltip :content="t('convert.pdf.watermark.pattern.tile.hint')">
+                      <span>{{ t('convert.pdf.watermark.pattern.tile') }}</span>
+                    </t-tooltip>
+                  </t-radio-button>
+                  <t-radio-button value="single">
+                    <t-tooltip :content="t('convert.pdf.watermark.pattern.single.hint')">
+                      <span>{{ t('convert.pdf.watermark.pattern.single') }}</span>
+                    </t-tooltip>
+                  </t-radio-button>
                 </t-radio-group>
               </div>
             </div>
@@ -361,35 +408,47 @@ const canRemoveFreeSheet = computed(
             </MarkRailSlider>
 
             <div class="prop-row">
-              <span class="prop-label with-icon">
-                <SvgIcon name="mattingWatermark" :size="15" />
-                {{ t('convert.pdf.watermarkMode') }}
-              </span>
+              <t-tooltip :content="t('convert.pdf.watermarkMode.hint')">
+                <span class="prop-label with-icon">
+                  <SvgIcon name="mattingWatermark" :size="15" />
+                  {{ t('convert.pdf.watermarkMode') }}
+                </span>
+              </t-tooltip>
               <div class="prop-controls">
                 <t-radio-group v-model="pdf.watermarkMode" variant="primary-filled" class="wm-seg">
-                  <t-radio-button value="baked">{{
-                    t('convert.pdf.watermarkMode.baked')
-                  }}</t-radio-button>
-                  <t-radio-button value="object">{{
-                    t('convert.pdf.watermarkMode.object')
-                  }}</t-radio-button>
+                  <t-radio-button value="baked">
+                    <t-tooltip :content="t('convert.pdf.watermarkMode.baked.hint')">
+                      <span>{{ t('convert.pdf.watermarkMode.baked') }}</span>
+                    </t-tooltip>
+                  </t-radio-button>
+                  <t-radio-button value="object">
+                    <t-tooltip :content="t('convert.pdf.watermarkMode.object.hint')">
+                      <span>{{ t('convert.pdf.watermarkMode.object') }}</span>
+                    </t-tooltip>
+                  </t-radio-button>
                 </t-radio-group>
               </div>
             </div>
 
             <div class="prop-row">
-              <span class="prop-label with-icon">
-                <SvgIcon name="pdfLayout" :size="15" />
-                {{ t('convert.pdf.watermarkScope') }}
-              </span>
+              <t-tooltip :content="t('convert.pdf.watermarkScope.hint')">
+                <span class="prop-label with-icon">
+                  <SvgIcon name="pdfLayout" :size="15" />
+                  {{ t('convert.pdf.watermarkScope') }}
+                </span>
+              </t-tooltip>
               <div class="prop-controls">
                 <t-radio-group v-model="pdf.watermarkScope" variant="primary-filled" class="wm-seg">
-                  <t-radio-button value="image">{{
-                    t('convert.pdf.watermarkScope.image')
-                  }}</t-radio-button>
-                  <t-radio-button value="page">{{
-                    t('convert.pdf.watermarkScope.page')
-                  }}</t-radio-button>
+                  <t-radio-button value="image">
+                    <t-tooltip :content="t('convert.pdf.watermarkScope.image.hint')">
+                      <span>{{ t('convert.pdf.watermarkScope.image') }}</span>
+                    </t-tooltip>
+                  </t-radio-button>
+                  <t-radio-button value="page">
+                    <t-tooltip :content="t('convert.pdf.watermarkScope.page.hint')">
+                      <span>{{ t('convert.pdf.watermarkScope.page') }}</span>
+                    </t-tooltip>
+                  </t-radio-button>
                 </t-radio-group>
               </div>
             </div>
@@ -452,6 +511,13 @@ const canRemoveFreeSheet = computed(
 }
 .layouts {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.layout-cell {
+  min-width: 0;
+}
+.layout-cell :deep(.t-popup__reference) {
+  width: 100%;
+  display: block;
 }
 .layout-btn {
   width: 100%;

@@ -32,15 +32,20 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const visible = ref(false)
 
-const items: { id: BrowseConvertAction; label: MessageKey; icon: Component }[] = [
-  { id: 'pdf', label: 'convert.menu.pdf', icon: FilePdfIcon },
-  { id: 'word', label: 'convert.menu.word', icon: FileWordIcon },
-  { id: 'ppt', label: 'convert.menu.ppt', icon: FilePowerpointIcon },
-  { id: 'excel', label: 'convert.menu.excel', icon: FileExcelIcon },
-  { id: 'text', label: 'convert.menu.text', icon: TextIcon },
-  { id: 'format', label: 'convert.menu.format', icon: SwapIcon },
-  { id: 'card', label: 'convert.menu.card', icon: CertificateIcon },
-  { id: 'scan', label: 'convert.menu.scan', icon: ScanIcon },
+const items: {
+  id: BrowseConvertAction
+  label: MessageKey
+  hint: MessageKey
+  icon: Component
+}[] = [
+  { id: 'pdf', label: 'convert.menu.pdf', hint: 'convert.menu.pdf.hint', icon: FilePdfIcon },
+  { id: 'word', label: 'convert.menu.word', hint: 'convert.menu.word.hint', icon: FileWordIcon },
+  { id: 'ppt', label: 'convert.menu.ppt', hint: 'convert.menu.ppt.hint', icon: FilePowerpointIcon },
+  { id: 'excel', label: 'convert.menu.excel', hint: 'convert.menu.excel.hint', icon: FileExcelIcon },
+  { id: 'text', label: 'convert.menu.text', hint: 'convert.menu.text.hint', icon: TextIcon },
+  { id: 'format', label: 'convert.menu.format', hint: 'convert.menu.format.hint', icon: SwapIcon },
+  { id: 'card', label: 'convert.menu.card', hint: 'convert.menu.card.hint', icon: CertificateIcon },
+  { id: 'scan', label: 'convert.menu.scan', hint: 'convert.menu.scan.hint', icon: ScanIcon },
 ]
 
 watch(
@@ -64,29 +69,36 @@ function pick(id: BrowseConvertAction) {
     :disabled="disabled"
     :overlay-inner-style="{ padding: '0', borderRadius: '12px' }"
   >
-    <t-button
-      class="tt-chrome-btn"
-      variant="text"
-      :disabled="disabled"
-      aria-haspopup="menu"
-      :aria-expanded="visible"
-    >
-      <template #icon><swap-icon /></template>
-      {{ t('chrome.convert') }}
-    </t-button>
+    <t-tooltip :content="t('chrome.convert.hint')">
+      <t-button
+        class="tt-chrome-btn"
+        variant="text"
+        :disabled="disabled"
+        aria-haspopup="menu"
+        :aria-expanded="visible"
+      >
+        <template #icon><swap-icon /></template>
+        {{ t('chrome.convert') }}
+      </t-button>
+    </t-tooltip>
     <template #content>
       <div class="menu" role="menu" :aria-label="t('chrome.convert')">
-        <button
+        <t-tooltip
           v-for="item in items"
           :key="item.id"
-          type="button"
-          class="item"
-          role="menuitem"
-          @click="pick(item.id)"
+          :content="t(item.hint)"
+          placement="right"
         >
-          <component :is="item.icon" size="18px" />
-          <span>{{ t(item.label) }}</span>
-        </button>
+          <button
+            type="button"
+            class="item"
+            role="menuitem"
+            @click="pick(item.id)"
+          >
+            <component :is="item.icon" size="18px" />
+            <span>{{ t(item.label) }}</span>
+          </button>
+        </t-tooltip>
       </div>
     </template>
   </t-popup>
@@ -100,6 +112,10 @@ function pick(id: BrowseConvertAction) {
   border: 1px solid var(--tt-border);
   border-radius: 12px;
   box-shadow: 0 12px 32px color-mix(in srgb, #000 18%, transparent);
+}
+.menu :deep(.t-popup__reference) {
+  display: block;
+  width: 100%;
 }
 .item {
   width: 100%;

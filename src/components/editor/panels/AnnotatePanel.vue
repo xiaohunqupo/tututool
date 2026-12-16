@@ -10,6 +10,7 @@ import type { AnnotateLayout, StickerShape } from '@/types'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import BrushStrokeHint from '@/components/editor/icons/BrushStrokeHint.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
 import ColorField from '@/components/editor/ColorField.vue'
@@ -538,17 +539,15 @@ function setTextStrokeWidth(value: number) {
             <div class="annotate-group-label">{{ t('annotate.group.select') }}</div>
             <div class="layout-grid layout-grid--select">
               <div v-for="item in selectLayouts" :key="item.key" class="layout-cell">
-                <TtTooltip stretch :content="t(item.labelKey)">
-                  <button
-                    type="button"
-                    class="layout-btn layout-btn--compact"
-                    :class="{ active: layout === item.key }"
-                    @click="pickLayout(item.key)"
-                  >
-                    <SvgIcon :name="item.icon" :size="22" />
-                    <span>{{ t(item.labelKey) }}</span>
-                  </button>
-                </TtTooltip>
+                <button
+                  type="button"
+                  class="layout-btn layout-btn--compact"
+                  :class="{ active: layout === item.key }"
+                  @click="pickLayout(item.key)"
+                >
+                  <SvgIcon :name="item.icon" :size="22" />
+                  <span>{{ t(item.labelKey) }}</span>
+                </button>
               </div>
             </div>
           </div>
@@ -557,17 +556,15 @@ function setTextStrokeWidth(value: number) {
             <div class="annotate-group-label">{{ t('annotate.group.cut') }}</div>
             <div class="layout-grid layout-grid--cut">
               <div v-for="item in cutLayouts" :key="item.key" class="layout-cell">
-                <TtTooltip stretch :content="t(item.labelKey)">
-                  <button
-                    type="button"
-                    class="layout-btn layout-btn--compact"
-                    :class="{ active: layout === item.key }"
-                    @click="pickLayout(item.key)"
-                  >
-                    <SvgIcon :name="item.icon" :size="22" />
-                    <span>{{ t(item.labelKey) }}</span>
-                  </button>
-                </TtTooltip>
+                <button
+                  type="button"
+                  class="layout-btn layout-btn--compact"
+                  :class="{ active: layout === item.key }"
+                  @click="pickLayout(item.key)"
+                >
+                  <SvgIcon :name="item.icon" :size="22" />
+                  <span>{{ t(item.labelKey) }}</span>
+                </button>
               </div>
             </div>
           </div>
@@ -577,7 +574,15 @@ function setTextStrokeWidth(value: number) {
           <div class="annotate-group-label">{{ t('annotate.group.brush') }}</div>
           <div class="layout-grid">
             <div v-for="item in brushLayouts" :key="item.key" class="layout-cell">
-              <TtTooltip stretch :content="t(item.labelKey)">
+              <TtTooltip v-if="item.key !== 'fill'" stretch>
+                <template #content>
+                  <div class="tt-hint tt-hint--brush">
+                    <div class="tt-hint-art">
+                      <BrushStrokeHint :kind="item.key" />
+                    </div>
+                    <p>{{ t(item.labelKey) }}</p>
+                  </div>
+                </template>
                 <button
                   type="button"
                   class="layout-btn"
@@ -588,6 +593,16 @@ function setTextStrokeWidth(value: number) {
                   <span>{{ t(item.labelKey) }}</span>
                 </button>
               </TtTooltip>
+              <button
+                v-else
+                type="button"
+                class="layout-btn"
+                :class="{ active: layout === item.key }"
+                @click="pickLayout(item.key)"
+              >
+                <SvgIcon :name="item.icon" :size="22" />
+                <span>{{ t(item.labelKey) }}</span>
+              </button>
             </div>
           </div>
         </div>
@@ -596,17 +611,15 @@ function setTextStrokeWidth(value: number) {
           <div class="annotate-group-label">{{ t('annotate.group.shape') }}</div>
           <div class="layout-grid">
             <div v-for="item in shapeLayouts" :key="item.key" class="layout-cell">
-              <TtTooltip stretch :content="t(item.labelKey)">
-                <button
-                  type="button"
-                  class="layout-btn"
-                  :class="{ active: layout === item.key }"
-                  @click="pickLayout(item.key)"
-                >
-                  <SvgIcon :name="item.icon" :size="22" />
-                  <span>{{ t(item.labelKey) }}</span>
-                </button>
-              </TtTooltip>
+              <button
+                type="button"
+                class="layout-btn"
+                :class="{ active: layout === item.key }"
+                @click="pickLayout(item.key)"
+              >
+                <SvgIcon :name="item.icon" :size="22" />
+                <span>{{ t(item.labelKey) }}</span>
+              </button>
             </div>
           </div>
         </div>
@@ -618,35 +631,33 @@ function setTextStrokeWidth(value: number) {
               <t-button
                 size="small"
                 variant="text"
+                shape="square"
                 class="sticker-clear-btn"
                 :disabled="editor.stickerPalette.length === 0"
+                :aria-label="t('annotate.clearStickersHint')"
                 @click="clearStickerPalette"
               >
-                {{ t('annotate.clearStickers') }}
+                <template #icon><SvgIcon name="clearStickers" :size="16" /></template>
               </t-button>
             </TtTooltip>
           </div>
           <div class="layout-grid sticker-grid">
             <div class="layout-cell">
-              <TtTooltip stretch :content="t('annotate.addSticker')">
-                <button type="button" class="layout-btn" @click="pickStickerFile">
-                  <SvgIcon name="sticker" :size="22" />
-                  <span>{{ t('annotate.addSticker') }}</span>
-                </button>
-              </TtTooltip>
+              <button type="button" class="layout-btn" @click="pickStickerFile">
+                <SvgIcon name="sticker" :size="22" />
+                <span>{{ t('annotate.addSticker') }}</span>
+              </button>
             </div>
             <div v-for="item in editor.stickerPalette" :key="item.id" class="layout-cell">
-              <TtTooltip stretch :content="item.name">
-                <button
-                  type="button"
-                  class="layout-btn sticker-thumb"
-                  :class="{ active: editor.activeStickerId === item.id }"
-                  :aria-label="item.name"
-                  @click="pickSticker(item.id)"
-                >
-                  <img :src="item.url" alt="" />
-                </button>
-              </TtTooltip>
+              <button
+                type="button"
+                class="layout-btn sticker-thumb"
+                :class="{ active: editor.activeStickerId === item.id }"
+                :aria-label="item.name"
+                @click="pickSticker(item.id)"
+              >
+                <img :src="item.url" alt="" />
+              </button>
             </div>
           </div>
           <input

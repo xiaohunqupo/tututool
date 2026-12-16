@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, ref, watch } from 'vue'
 import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
@@ -8,10 +8,11 @@ import type { MessageKey } from '@/i18n/messages'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import PdfEditScopeSeg from '@/components/convert/PdfEditScopeSeg.vue'
-import { captureMainImageThumb } from '@/utils/mainImageThumb'
+import { previewUrlForPreset } from '@/utils/filterPreviewSamples'
 import {
   FILTER_CATEGORIES,
   getFilterPreset,
+  isOriginalFilterPreset,
   presetSupportsDetails,
   presetsByCategory,
   scaleFilterOps,
@@ -32,7 +33,6 @@ const INTENSITY_MARK_STEP = 10
 const INTENSITY_SNAP = 2
 const intensityMarks = buildMarks(INTENSITY_MIN, INTENSITY_MAX, INTENSITY_MARK_STEP)
 
-const thumbUrl = ref('')
 const intensity = ref(100)
 const sliding = ref(false)
 const filterScrollEl = ref<HTMLElement | null>(null)
@@ -40,8 +40,18 @@ const filterScrollEl = ref<HTMLElement | null>(null)
 const activePreset = computed(() => getFilterPreset(editor.activeFilterPreset))
 const showDetails = computed(() => presetSupportsDetails(activePreset.value))
 
-function refreshThumb() {
-  thumbUrl.value = captureMainImageThumb(api?.getMainImage())
+function previewStyle(presetId: string) {
+  const url = previewUrlForPreset(presetId)
+  return url ? { backgroundImage: `url(${url})` } : undefined
+}
+
+/** All category「原图」tiles share clear-filter state. */
+function isPresetActive(preset: FilterPreset) {
+  if (isOriginalFilterPreset(preset)) {
+    const cur = getFilterPreset(editor.activeFilterPreset)
+    return !editor.activeFilterPreset || isOriginalFilterPreset(cur)
+  }
+  return editor.activeFilterPreset === preset.id
 }
 
 function scrollActivePresetIntoView() {
@@ -200,23 +210,6 @@ function labelOf(key: string) {
   return t(key as MessageKey)
 }
 
-onMounted(refreshThumb)
-
-watch(
-  () =>
-    [
-      workspace.objectUrl,
-      workspace.meta?.width,
-      workspace.meta?.height,
-      workspace.canvasWidth,
-      workspace.canvasHeight,
-      editor.activeTool,
-    ] as const,
-  () => {
-    if (editor.activeTool === 'filter') refreshThumb()
-  },
-)
-
 watch(
   () => editor.activeFilterPreset,
   (id) => {
@@ -251,18 +244,31 @@ watch(showDetails, (visible, wasVisible) => {
               v-for="preset in presetsByCategory(cat.id)"
               :key="preset.id"
               stretch
-              :content="
-                preset.comingSoon
-                  ? `${labelOf(preset.labelKey)}（${t('common.comingSoon')}）`
-                  : labelOf(preset.labelKey)
-              "
             >
+              <template #content>
+                <div class="tt-hint tt-hint--filter">
+                  <div class="tt-hint-art">
+                    <span
+                      class="filter-tip-preview"
+                      :style="previewStyle(preset.id)"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <p>
+                    {{
+                      preset.comingSoon
+                        ? `${labelOf(preset.labelKey)}（${t('common.comingSoon')}）`
+                        : labelOf(preset.labelKey)
+                    }}
+                  </p>
+                </div>
+              </template>
               <button
                 type="button"
                 class="preset-tile"
                 :data-preset-id="preset.id"
                 :class="{
-                  active: editor.activeFilterPreset === preset.id,
+                  active: isPresetActive(preset),
                   soon: preset.comingSoon,
                 }"
                 :disabled="preset.comingSoon"
@@ -270,10 +276,7 @@ watch(showDetails, (visible, wasVisible) => {
               >
                 <span
                   class="preset-preview"
-                  :style="{
-                    backgroundImage: thumbUrl ? `url(${thumbUrl})` : undefined,
-                    filter: preset.cssPreview || 'none',
-                  }"
+                  :style="previewStyle(preset.id)"
                   aria-hidden="true"
                 />
                 <span class="preset-label">{{ labelOf(preset.labelKey) }}</span>

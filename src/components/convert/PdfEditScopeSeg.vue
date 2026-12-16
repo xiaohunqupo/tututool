@@ -19,8 +19,16 @@ function onChange(value: string | number | boolean) {
     :model-value="pdf.editScope"
     @change="onChange"
   >
-    <t-radio-button value="page">{{ t('convert.pdf.scope.page') }}</t-radio-button>
-    <t-radio-button value="all">{{ t('convert.pdf.scope.all') }}</t-radio-button>
+    <t-radio-button value="page">
+      <t-tooltip :content="t('convert.pdf.scope.page.hint')">
+        <span>{{ t('convert.pdf.scope.page') }}</span>
+      </t-tooltip>
+    </t-radio-button>
+    <t-radio-button value="all">
+      <t-tooltip :content="t('convert.pdf.scope.all.hint')">
+        <span>{{ t('convert.pdf.scope.all') }}</span>
+      </t-tooltip>
+    </t-radio-button>
   </t-radio-group>
 </template>
 

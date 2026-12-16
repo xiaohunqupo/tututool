@@ -68,10 +68,12 @@ function onSave(item: any) {
     <div class="left">
       <BrandLockup v-if="!embedded" />
       <span v-if="!embedded" class="tt-divider" />
-      <t-button class="tt-chrome-btn" variant="outline" @click="emit('back')">
-        <template #icon><chevron-left-icon /></template>
-        {{ t('chrome.back') }}
-      </t-button>
+      <t-tooltip :content="t('chrome.back.hint')">
+        <t-button class="tt-chrome-btn" variant="outline" @click="emit('back')">
+          <template #icon><chevron-left-icon /></template>
+          {{ t('chrome.back') }}
+        </t-button>
+      </t-tooltip>
       <span class="tt-divider" />
       <t-tooltip :content="t('chrome.undo')">
         <t-button variant="text" shape="square" :disabled="!editor.canUndo" @click="emit('undo')">
@@ -93,12 +95,14 @@ function onSave(item: any) {
       {{ workspace.fileName || t('chrome.editing') }}
     </div>
     <div class="right">
-      <t-dropdown :options="saveOptions" trigger="click" @click="onSave">
-        <t-button class="tt-chrome-btn" theme="primary">
-          <template #icon><download-icon /></template>
-          {{ t('chrome.save') }}
-        </t-button>
-      </t-dropdown>
+      <t-tooltip :content="t('chrome.save.hint')">
+        <t-dropdown :options="saveOptions" trigger="click" @click="onSave">
+          <t-button class="tt-chrome-btn" theme="primary">
+            <template #icon><download-icon /></template>
+            {{ t('chrome.save') }}
+          </t-button>
+        </t-dropdown>
+      </t-tooltip>
       <AboutMenu />
       <SettingsMenu />
     </div>

@@ -49,8 +49,8 @@ const SHARPEN_MATRIX = [0, -1, 0, -1, 5, -1, 0, -1, 0]
 export const FILTER_CATEGORIES: { id: FilterCategory; labelKey: string }[] = [
   { id: 'basic', labelKey: 'filter.cat.basic' },
   { id: 'film', labelKey: 'filter.cat.film' },
-  { id: 'text', labelKey: 'filter.cat.text' },
   { id: 'portrait', labelKey: 'filter.cat.portrait' },
+  { id: 'text', labelKey: 'filter.cat.text' },
   { id: 'drawing', labelKey: 'filter.cat.drawing' },
   { id: 'landscape', labelKey: 'filter.cat.landscape' },
   { id: 'food', labelKey: 'filter.cat.food' },
@@ -183,6 +183,13 @@ export const FILTER_PRESETS: FilterPreset[] = [
 
   // —— 胶片 ——
   {
+    id: 'originalFilm',
+    labelKey: 'filter.preset.original',
+    category: 'film',
+    ops: [],
+    cssPreview: 'none',
+  },
+  {
     id: 'vintage',
     labelKey: 'filter.preset.vintage',
     category: 'film',
@@ -255,6 +262,20 @@ export const FILTER_PRESETS: FilterPreset[] = [
 
   // —— 文本（自常用迁入）——
   {
+    id: 'originalText',
+    labelKey: 'filter.preset.original',
+    category: 'text',
+    ops: [],
+    cssPreview: 'none',
+  },
+  {
+    id: 'textInvert',
+    labelKey: 'filter.preset.invert',
+    category: 'text',
+    ops: [{ type: 'Invert' }],
+    cssPreview: 'invert(1)',
+  },
+  {
     id: 'textSoft',
     labelKey: 'filter.preset.textSoft',
     category: 'text',
@@ -295,6 +316,13 @@ export const FILTER_PRESETS: FilterPreset[] = [
   },
 
   // —— 人像 ——
+  {
+    id: 'originalPortrait',
+    labelKey: 'filter.preset.original',
+    category: 'portrait',
+    ops: [],
+    cssPreview: 'none',
+  },
   {
     id: 'portraitBeauty',
     labelKey: 'filter.preset.portraitBeauty',
@@ -402,6 +430,20 @@ export const FILTER_PRESETS: FilterPreset[] = [
 
   // —— 图纸（自常用迁入）——
   {
+    id: 'originalDrawing',
+    labelKey: 'filter.preset.original',
+    category: 'drawing',
+    ops: [],
+    cssPreview: 'none',
+  },
+  {
+    id: 'drawingInvert',
+    labelKey: 'filter.preset.invert',
+    category: 'drawing',
+    ops: [{ type: 'Invert' }],
+    cssPreview: 'invert(1)',
+  },
+  {
     id: 'drawingLine',
     labelKey: 'filter.preset.drawingLine',
     category: 'drawing',
@@ -439,6 +481,13 @@ export const FILTER_PRESETS: FilterPreset[] = [
   },
 
   // —— 风景 ——
+  {
+    id: 'originalLandscape',
+    labelKey: 'filter.preset.original',
+    category: 'landscape',
+    ops: [],
+    cssPreview: 'none',
+  },
   {
     id: 'vividLand',
     labelKey: 'filter.preset.vividLand',
@@ -537,6 +586,13 @@ export const FILTER_PRESETS: FilterPreset[] = [
   },
 
   // —— 美食 ——
+  {
+    id: 'originalFood',
+    labelKey: 'filter.preset.original',
+    category: 'food',
+    ops: [],
+    cssPreview: 'none',
+  },
   {
     id: 'foodVivid',
     labelKey: 'filter.preset.foodVivid',
@@ -642,6 +698,13 @@ export const FILTER_PRESETS: FilterPreset[] = [
   },
 
   // —— 创意 ——
+  {
+    id: 'originalCreative',
+    labelKey: 'filter.preset.original',
+    category: 'creative',
+    ops: [],
+    cssPreview: 'none',
+  },
   {
     id: 'clay',
     labelKey: 'filter.preset.clay',
@@ -783,6 +846,11 @@ export function presetsByCategory(category: FilterCategory) {
 
 export function getFilterPreset(id: string): FilterPreset | undefined {
   return FILTER_PRESETS.find((p) => p.id === id)
+}
+
+/** Category "原图" tiles — clear filters; empty ops and not comingSoon. */
+export function isOriginalFilterPreset(preset: FilterPreset | undefined): boolean {
+  return Boolean(preset && !preset.comingSoon && preset.ops.length === 0)
 }
 
 /** 常用 panel filter shortcuts (文本强化 / 人像美颜). */

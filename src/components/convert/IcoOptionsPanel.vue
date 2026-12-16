@@ -212,7 +212,7 @@ defineExpose({
                   @change="onCustomWidth"
                 />
                 <span class="unit">px</span>
-                <TtTooltip :content="t('convert.ico.lockRatio')">
+                <TtTooltip :content="t(lockRatio ? 'adjust.lockRatio.on' : 'adjust.lockRatio.off')">
                   <t-button
                     size="small"
                     variant="text"

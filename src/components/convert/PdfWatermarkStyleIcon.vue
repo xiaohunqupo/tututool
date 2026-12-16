@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import type { PdfWatermarkStyle } from '@/utils/pdfLayouts'
 
-defineProps<{
-  styleId: PdfWatermarkStyle
-  active?: boolean
-}>()
+withDefaults(
+  defineProps<{
+    styleId: PdfWatermarkStyle
+    active?: boolean
+    /** Tip preview uses a larger glyph. */
+    large?: boolean
+  }>(),
+  { large: false },
+)
 </script>
 
 <template>
-  <span class="icon" :class="{ active }">
+  <span class="icon" :class="{ active, large }">
     <!-- none -->
     <svg v-if="styleId === 'none'" viewBox="0 0 32 32" aria-hidden="true">
       <rect x="4" y="4" width="24" height="24" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -180,5 +185,17 @@ defineProps<{
   height: 34px;
   display: block;
   overflow: visible;
+}
+.icon.large {
+  width: 72px;
+  height: 72px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+}
+.icon.large svg {
+  width: 72px;
+  height: 72px;
 }
 </style>

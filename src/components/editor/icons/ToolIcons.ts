@@ -102,6 +102,7 @@ export const toolIcons = {
   selectFree: { component: Lasso, source: 'lucide' },
   selectWand: { component: WandSparkles, source: 'lucide' },
   sticker: { component: ImageAddIcon, source: 'tdesign' },
+  clearStickers: { component: ClearIcon, source: 'tdesign' },
   removeBg: { component: FilterClearIcon, source: 'tdesign' },
   stickerEdit: { component: ImageEditIcon, source: 'tdesign' },
 

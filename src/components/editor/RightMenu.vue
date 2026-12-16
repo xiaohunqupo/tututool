@@ -20,26 +20,44 @@ const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const { t } = useI18n()
 
-const editToolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: ToolSvgName }[] =
-  [
-    { key: 'common', labelKey: 'tool.common', icon: 'common' },
-    { key: 'adjust', labelKey: 'tool.adjust', icon: 'adjust' },
-    { key: 'annotate', labelKey: 'tool.annotate', icon: 'annotate' },
-    { key: 'filter', labelKey: 'tool.filter', icon: 'filter' },
-    { key: 'tone', labelKey: 'tool.tone', icon: 'tone' },
-    { key: 'matting', labelKey: 'tool.matting', icon: 'matting' },
-  ]
+const editToolDefs: {
+  key: Exclude<EditorTool, null>
+  labelKey: MessageKey
+  hintKey: MessageKey
+  icon: ToolSvgName
+}[] = [
+  { key: 'common', labelKey: 'tool.common', hintKey: 'tool.common.hint', icon: 'common' },
+  { key: 'adjust', labelKey: 'tool.adjust', hintKey: 'tool.adjust.hint', icon: 'adjust' },
+  { key: 'annotate', labelKey: 'tool.annotate', hintKey: 'tool.annotate.hint', icon: 'annotate' },
+  { key: 'filter', labelKey: 'tool.filter', hintKey: 'tool.filter.hint', icon: 'filter' },
+  { key: 'tone', labelKey: 'tool.tone', hintKey: 'tool.tone.hint', icon: 'tone' },
+  { key: 'matting', labelKey: 'tool.matting', hintKey: 'tool.matting.hint', icon: 'matting' },
+]
 
-const pdfToolDefs: { key: Exclude<EditorTool, null>; labelKey: MessageKey; icon: ToolSvgName }[] = [
-  { key: 'pdfLayout', labelKey: 'tool.pdfLayout', icon: 'pdfLayout' },
-  { key: 'annotate', labelKey: 'tool.annotate', icon: 'annotate' },
-  { key: 'filter', labelKey: 'tool.filter', icon: 'filter' },
-  { key: 'tone', labelKey: 'tool.tone', icon: 'tone' },
+const pdfToolDefs: {
+  key: Exclude<EditorTool, null>
+  labelKey: MessageKey
+  hintKey: MessageKey
+  icon: ToolSvgName
+}[] = [
+  {
+    key: 'pdfLayout',
+    labelKey: 'tool.pdfLayout',
+    hintKey: 'tool.pdfLayout.hint',
+    icon: 'pdfLayout',
+  },
+  { key: 'annotate', labelKey: 'tool.annotate', hintKey: 'tool.annotate.hint', icon: 'annotate' },
+  { key: 'filter', labelKey: 'tool.filter', hintKey: 'tool.filter.hint', icon: 'filter' },
+  { key: 'tone', labelKey: 'tool.tone', hintKey: 'tool.tone.hint', icon: 'tone' },
 ]
 
 const tools = computed(() => {
   const defs = isComposeMode(workspace.mode) ? pdfToolDefs : editToolDefs
-  return defs.map((item) => ({ ...item, label: t(item.labelKey) }))
+  return defs.map((item) => ({
+    ...item,
+    label: t(item.labelKey),
+    hint: t(item.hintKey),
+  }))
 })
 </script>
 
@@ -57,7 +75,7 @@ const tools = computed(() => {
       </div>
     </div>
     <nav class="rail" :aria-label="t('tool.rail')">
-      <TtTooltip v-for="tool in tools" :key="tool.key" stretch :content="tool.label">
+      <TtTooltip v-for="tool in tools" :key="tool.key" stretch :content="tool.hint">
         <t-button
           class="rail-item"
           variant="text"

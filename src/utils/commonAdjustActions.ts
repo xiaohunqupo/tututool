@@ -4,10 +4,40 @@ import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
 
 export type CommonAdjustAction =
-  | { id: string; kind: 'ratio'; ratioW: number; ratioH: number; labelKey: MessageKey; icon: ToolSvgName }
-  | { id: string; kind: 'size'; width: number; height: number; labelKey: MessageKey; icon: ToolSvgName }
-  | { id: string; kind: 'rotate'; deg: number; labelKey: MessageKey; icon: ToolSvgName }
-  | { id: string; kind: 'flip'; axis: 'x' | 'y'; labelKey: MessageKey; icon: ToolSvgName }
+  | {
+      id: string
+      kind: 'ratio'
+      ratioW: number
+      ratioH: number
+      labelKey: MessageKey
+      hintKey: MessageKey
+      icon: ToolSvgName
+    }
+  | {
+      id: string
+      kind: 'size'
+      width: number
+      height: number
+      labelKey: MessageKey
+      hintKey: MessageKey
+      icon: ToolSvgName
+    }
+  | {
+      id: string
+      kind: 'rotate'
+      deg: number
+      labelKey: MessageKey
+      hintKey: MessageKey
+      icon: ToolSvgName
+    }
+  | {
+      id: string
+      kind: 'flip'
+      axis: 'x' | 'y'
+      labelKey: MessageKey
+      hintKey: MessageKey
+      icon: ToolSvgName
+    }
 
 export const COMMON_ADJUST_ACTIONS: CommonAdjustAction[] = [
   {
@@ -16,6 +46,7 @@ export const COMMON_ADJUST_ACTIONS: CommonAdjustAction[] = [
     ratioW: 1,
     ratioH: 1,
     labelKey: 'common.adjust.ratio11',
+    hintKey: 'common.adjust.ratio11.hint',
     icon: 'crop',
   },
   {
@@ -24,6 +55,7 @@ export const COMMON_ADJUST_ACTIONS: CommonAdjustAction[] = [
     ratioW: 16,
     ratioH: 9,
     labelKey: 'common.adjust.ratio169',
+    hintKey: 'common.adjust.ratio169.hint',
     icon: 'crop',
   },
   {
@@ -32,6 +64,7 @@ export const COMMON_ADJUST_ACTIONS: CommonAdjustAction[] = [
     width: 512,
     height: 512,
     labelKey: 'common.adjust.size512',
+    hintKey: 'common.adjust.size512.hint',
     icon: 'resize',
   },
   {
@@ -40,6 +73,7 @@ export const COMMON_ADJUST_ACTIONS: CommonAdjustAction[] = [
     width: 1024,
     height: 768,
     labelKey: 'common.adjust.size1024x768',
+    hintKey: 'common.adjust.size1024x768.hint',
     icon: 'resize',
   },
   {
@@ -47,6 +81,7 @@ export const COMMON_ADJUST_ACTIONS: CommonAdjustAction[] = [
     kind: 'rotate',
     deg: -90,
     labelKey: 'common.adjust.rotateLeft',
+    hintKey: 'common.adjust.rotateLeft.hint',
     icon: 'rotateLeft',
   },
   {
@@ -54,6 +89,7 @@ export const COMMON_ADJUST_ACTIONS: CommonAdjustAction[] = [
     kind: 'rotate',
     deg: 90,
     labelKey: 'common.adjust.rotateRight',
+    hintKey: 'common.adjust.rotateRight.hint',
     icon: 'rotateRight',
   },
   {
@@ -61,6 +97,7 @@ export const COMMON_ADJUST_ACTIONS: CommonAdjustAction[] = [
     kind: 'flip',
     axis: 'x',
     labelKey: 'common.adjust.flipX',
+    hintKey: 'common.adjust.flipX.hint',
     icon: 'flipX',
   },
   {
@@ -68,6 +105,7 @@ export const COMMON_ADJUST_ACTIONS: CommonAdjustAction[] = [
     kind: 'flip',
     axis: 'y',
     labelKey: 'common.adjust.flipY',
+    hintKey: 'common.adjust.flipY.hint',
     icon: 'flipY',
   },
 ]

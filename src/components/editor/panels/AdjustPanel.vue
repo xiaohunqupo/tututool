@@ -9,6 +9,7 @@ import { useI18n } from '@/composables/useI18n'
 import type { MessageKey } from '@/i18n/messages'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
+import RotateModeHint from '@/components/editor/icons/RotateModeHint.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
 import { buildMarks, snapEnabled, snapToMarks, watchSnapModifier } from '@/utils/snapModifier'
 
@@ -668,7 +669,7 @@ watch(
             :label="t('adjust.width')"
             @change="onCropDisplayWidth"
           />
-          <TtTooltip :content="t('adjust.lockRatio')">
+          <TtTooltip :content="t(lock ? 'adjust.lockRatio.on' : 'adjust.lockRatio.off')">
             <t-button
               size="small"
               variant="text"
@@ -717,10 +718,12 @@ watch(
         </div>
 
         <div class="shape-row">
-          <span class="shape-label with-icon">
-            <SvgIcon name="shape" :size="15" />
-            {{ t('adjust.cropShape') }}
-          </span>
+          <t-tooltip :content="t('adjust.cropShape.hint')">
+            <span class="shape-label with-icon">
+              <SvgIcon name="shape" :size="15" />
+              {{ t('adjust.cropShape') }}
+            </span>
+          </t-tooltip>
           <div class="shape-tools" role="group" :aria-label="t('adjust.cropShape')">
             <TtTooltip v-for="item in shapeOptions" :key="item.id" :content="t(item.labelKey)">
               <button
@@ -762,7 +765,9 @@ watch(
         </div>
 
         <div class="shape-row scale-mode-row">
-          <span class="shape-label">{{ t('adjust.scaleMode') }}</span>
+          <t-tooltip :content="t('adjust.scaleMode.hint')">
+            <span class="shape-label">{{ t('adjust.scaleMode') }}</span>
+          </t-tooltip>
           <t-radio-group
             :model-value="workspace.cropScaleMode"
             class="scale-mode-seg"
@@ -793,15 +798,57 @@ watch(
           variant="primary-filled"
           @change="setCropRotateMode"
         >
-          <t-radio-button value="match">{{ t('adjust.matchRotate') }}</t-radio-button>
-          <t-radio-button value="free">{{ t('adjust.freeRotate') }}</t-radio-button>
-          <t-radio-button value="internal">{{ t('adjust.internalRotate') }}</t-radio-button>
-          <t-radio-button value="size">{{ t('adjust.sizeRotate') }}</t-radio-button>
+          <t-radio-button value="match">
+            <t-tooltip>
+              <template #content>
+                <div class="tt-hint">
+                  <div class="tt-hint-art"><RotateModeHint mode="match" /></div>
+                  <p>{{ t('adjust.matchRotateHint') }}</p>
+                </div>
+              </template>
+              <span>{{ t('adjust.matchRotate') }}</span>
+            </t-tooltip>
+          </t-radio-button>
+          <t-radio-button value="free">
+            <t-tooltip>
+              <template #content>
+                <div class="tt-hint">
+                  <div class="tt-hint-art"><RotateModeHint mode="free" /></div>
+                  <p>{{ t('adjust.freeRotateHint') }}</p>
+                </div>
+              </template>
+              <span>{{ t('adjust.freeRotate') }}</span>
+            </t-tooltip>
+          </t-radio-button>
+          <t-radio-button value="internal">
+            <t-tooltip>
+              <template #content>
+                <div class="tt-hint">
+                  <div class="tt-hint-art"><RotateModeHint mode="internal" /></div>
+                  <p>{{ t('adjust.internalRotateHint') }}</p>
+                </div>
+              </template>
+              <span>{{ t('adjust.internalRotate') }}</span>
+            </t-tooltip>
+          </t-radio-button>
+          <t-radio-button value="size">
+            <t-tooltip>
+              <template #content>
+                <div class="tt-hint">
+                  <div class="tt-hint-art"><RotateModeHint mode="size" /></div>
+                  <p>{{ t('adjust.sizeRotateHint') }}</p>
+                </div>
+              </template>
+              <span>{{ t('adjust.sizeRotate') }}</span>
+            </t-tooltip>
+          </t-radio-button>
         </t-radio-group>
 
         <div class="tt-range-block angle-block">
           <div class="angle-head">
-            <span class="angle-label">{{ t('adjust.angle') }}</span>
+            <t-tooltip :content="t('adjust.angle.hint')">
+              <span class="angle-label">{{ t('adjust.angle') }}</span>
+            </t-tooltip>
             <t-input-number
               class="angle-input"
               size="small"
@@ -839,20 +886,28 @@ watch(
         </div>
 
         <div class="nudge-row">
-          <t-button size="small" variant="outline" @click="api?.rotateBy(-90)">
-            <template #icon><SvgIcon name="rotateLeft" :size="16" /></template>
-            {{ t('adjust.rotateLeft90') }}
-          </t-button>
-          <t-button size="small" variant="outline" @click="api?.rotateBy(-30)">
-            {{ t('adjust.rotateLeft30') }}
-          </t-button>
-          <t-button size="small" variant="outline" @click="api?.rotateBy(30)">
-            {{ t('adjust.rotateRight30') }}
-          </t-button>
-          <t-button size="small" variant="outline" @click="api?.rotateBy(90)">
-            <template #icon><SvgIcon name="rotateRight" :size="16" /></template>
-            {{ t('adjust.rotateRight90') }}
-          </t-button>
+          <t-tooltip :content="t('adjust.rotateLeft90.hint')">
+            <t-button size="small" variant="outline" @click="api?.rotateBy(-90)">
+              <template #icon><SvgIcon name="rotateLeft" :size="16" /></template>
+              {{ t('adjust.rotateLeft90') }}
+            </t-button>
+          </t-tooltip>
+          <t-tooltip :content="t('adjust.rotateLeft30.hint')">
+            <t-button size="small" variant="outline" @click="api?.rotateBy(-30)">
+              {{ t('adjust.rotateLeft30') }}
+            </t-button>
+          </t-tooltip>
+          <t-tooltip :content="t('adjust.rotateRight30.hint')">
+            <t-button size="small" variant="outline" @click="api?.rotateBy(30)">
+              {{ t('adjust.rotateRight30') }}
+            </t-button>
+          </t-tooltip>
+          <t-tooltip :content="t('adjust.rotateRight90.hint')">
+            <t-button size="small" variant="outline" @click="api?.rotateBy(90)">
+              <template #icon><SvgIcon name="rotateRight" :size="16" /></template>
+              {{ t('adjust.rotateRight90') }}
+            </t-button>
+          </t-tooltip>
         </div>
       </div>
 
@@ -860,13 +915,13 @@ watch(
         <div class="adjust-group-label">{{ t('adjust.flip') }}</div>
 
         <div class="flip-grid">
-          <TtTooltip stretch :content="t('adjust.flipX')">
+          <TtTooltip stretch :content="t('adjust.flipX.hint')">
             <button type="button" class="layout-btn" @click="api?.flip('x')">
               <SvgIcon name="flipX" :size="22" />
               <span>{{ t('adjust.flipX') }}</span>
             </button>
           </TtTooltip>
-          <TtTooltip stretch :content="t('adjust.flipY')">
+          <TtTooltip stretch :content="t('adjust.flipY.hint')">
             <button type="button" class="layout-btn" @click="api?.flip('y')">
               <SvgIcon name="flipY" :size="22" />
               <span>{{ t('adjust.flipY') }}</span>

@@ -324,6 +324,18 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
       .join(',')
   }
 
+  /** First source image on the active output page (filter / tone thumbnails). */
+  function currentSheetFirstPage(): PdfPageItem | null {
+    if (stitchMode.value === 'free') {
+      const id = freeSheets.value[outputPageIndex.value]?.[0]
+      if (!id) return null
+      return pages.value.find((page) => page.id === id) ?? null
+    }
+    const per = Math.max(1, cellsPerPage.value)
+    const start = outputPageIndex.value * per
+    return pages.value[start] ?? null
+  }
+
   function setComposeSuspended(next: boolean) {
     composeSuspended.value = next
   }
@@ -651,6 +663,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     addSourceToCurrentSheet,
     appendFreeSheetWithSource,
     currentSheetSignature,
+    currentSheetFirstPage,
     setComposeSuspended,
     setMarginPreset,
     setMarginPt,

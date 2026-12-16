@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useSlots } from 'vue'
 
-withDefaults(
+const props = withDefaults(
   defineProps<{
-    /** Tooltip body; empty/undefined disables the tooltip. */
+    /** Tooltip body; empty/undefined disables the tooltip unless #content is used. */
     content?: string
     placement?: 'top' | 'bottom' | 'left' | 'right' | 'top-left' | 'top-right'
     /** Fill parent width (grid cells, full-row buttons). */
@@ -14,6 +14,9 @@ withDefaults(
     stretch: false,
   },
 )
+
+const slots = useSlots()
+const hasTip = computed(() => Boolean(props.content) || Boolean(slots.content))
 
 /**
  * Host-driven visibility: leave the button → close immediately.
@@ -78,7 +81,7 @@ onBeforeUnmount(() => {
 
 <template>
   <t-tooltip
-    v-if="content"
+    v-if="hasTip"
     v-model:visible="visible"
     :placement="placement"
     :delay="0"
@@ -86,7 +89,9 @@ onBeforeUnmount(() => {
     overlay-class-name="tt-tooltip-overlay"
   >
     <template #content>
-      <div class="tt-hint">{{ content }}</div>
+      <slot name="content">
+        <div class="tt-hint">{{ content }}</div>
+      </slot>
     </template>
     <div
       class="tt-tooltip-host"
@@ -121,5 +126,8 @@ onBeforeUnmount(() => {
 .tt-tooltip-overlay {
   pointer-events: none !important;
   user-select: none;
+}
+.tt-tooltip-overlay .t-popup__content {
+  max-width: none;
 }
 </style>
