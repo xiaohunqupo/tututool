@@ -34,9 +34,9 @@ const visible = ref(false)
 
 const items: { id: BrowseConvertAction; label: MessageKey; icon: Component }[] = [
   { id: 'pdf', label: 'convert.menu.pdf', icon: FilePdfIcon },
-  { id: 'excel', label: 'convert.menu.excel', icon: FileExcelIcon },
   { id: 'word', label: 'convert.menu.word', icon: FileWordIcon },
   { id: 'ppt', label: 'convert.menu.ppt', icon: FilePowerpointIcon },
+  { id: 'excel', label: 'convert.menu.excel', icon: FileExcelIcon },
   { id: 'text', label: 'convert.menu.text', icon: TextIcon },
   { id: 'format', label: 'convert.menu.format', icon: SwapIcon },
   { id: 'card', label: 'convert.menu.card', icon: CertificateIcon },
