@@ -345,3 +345,44 @@ export function renderPdfWatermarkDataUrl(
   paintPdfWatermark(ctx, w, h, recipe)
   return canvas.toDataURL('image/png')
 }
+
+/**
+ * Crop a page-sized watermark into an image-sized PNG.
+ * Glyph scale stays page-based so image marks match the page underlay.
+ */
+export function renderPdfWatermarkCropDataUrl(
+  pageWidth: number,
+  pageHeight: number,
+  crop: { left: number; top: number; width: number; height: number },
+  recipe: PdfWatermarkRecipe,
+): string | null {
+  if (recipe.style === 'none' || !recipe.text.trim()) return null
+  const pageW = Math.max(1, Math.round(pageWidth))
+  const pageH = Math.max(1, Math.round(pageHeight))
+  const tileW = Math.max(1, Math.round(crop.width))
+  const tileH = Math.max(1, Math.round(crop.height))
+  const page = document.createElement('canvas')
+  page.width = pageW
+  page.height = pageH
+  const pageCtx = page.getContext('2d')
+  if (!pageCtx) return null
+  paintPdfWatermark(pageCtx, pageW, pageH, recipe)
+
+  const cropCanvas = document.createElement('canvas')
+  cropCanvas.width = tileW
+  cropCanvas.height = tileH
+  const cropCtx = cropCanvas.getContext('2d')
+  if (!cropCtx) return null
+  cropCtx.drawImage(
+    page,
+    crop.left,
+    crop.top,
+    tileW,
+    tileH,
+    0,
+    0,
+    tileW,
+    tileH,
+  )
+  return cropCanvas.toDataURL('image/png')
+}

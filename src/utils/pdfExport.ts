@@ -24,8 +24,12 @@ export type PdfSheetImage = {
   name?: string
   /** Content-sized images placed by page rect (compose px). */
   tiles?: PdfComposeTile[]
-  /** Full-paper transparent watermark PNG. */
+  /** Full-paper transparent watermark PNG (one per page). */
   watermarkBlob?: Blob | null
+  /** Per-image watermark objects (object + image scope). */
+  watermarkTiles?: PdfComposeTile[]
+  /** Draw `watermarkBlob` under content tiles (baked underlay). */
+  watermarkBehind?: boolean
   /** Compose-pixel overlays drawn as real PDF text on top of the sheet image. */
   overlays?: ComposeOverlayGlyph[]
   /** Plain OCR lines for text-only export. */
@@ -89,8 +93,7 @@ async function appendMixedSheet(
         ]
       : []
 
-  // Content tiles first (bottom), then watermark, then OCR text.
-  for (const tile of tiles) {
+  const drawTile = async (tile: PdfComposeTile) => {
     const img = await embedTileImage(pdf, tile.blob)
     const x = composePxToPdfPt(tile.left, scale)
     const w = composePxToPdfPt(tile.width, scale)
@@ -99,9 +102,23 @@ async function appendMixedSheet(
     page.drawImage(img, { x, y, width: w, height: h })
   }
 
-  if (sheet.watermarkBlob) {
+  // Optional full-page underlay (baked), then content, then page/object marks, then OCR.
+  if (sheet.watermarkBlob && sheet.watermarkBehind) {
     const mark = await embedTileImage(pdf, sheet.watermarkBlob)
     page.drawImage(mark, { x: 0, y: 0, width: size.width, height: size.height })
+  }
+
+  for (const tile of tiles) {
+    await drawTile(tile)
+  }
+
+  if (sheet.watermarkBlob && !sheet.watermarkBehind) {
+    const mark = await embedTileImage(pdf, sheet.watermarkBlob)
+    page.drawImage(mark, { x: 0, y: 0, width: size.width, height: size.height })
+  }
+
+  for (const markTile of sheet.watermarkTiles ?? []) {
+    await drawTile(markTile)
   }
 
   if (!font || !latinFont || !sheet.overlays?.length) return

@@ -6,7 +6,8 @@ import {
   cellsPerOutputPage,
   chunkPages,
   layoutCellRects,
-  pageSizePx,
+  pageSizePt,
+  pageSizePxFromPt,
   resolveLayoutId,
   type PdfExportMode,
   type PdfLayoutId,
@@ -23,6 +24,11 @@ export const PDF_COMPOSE_SCALE = 2
 export type PdfComposeSheetOptions = {
   paper: PdfPaperSize
   orientation: PdfOrientation
+  /**
+   * When set, ignores `paper` / `orientation` (fixed PPT widescreen slide, etc.).
+   * Units: PDF points (1/72″).
+   */
+  sizePt?: { width: number; height: number }
   /** Resolved margin in PDF points. */
   marginPt: number
   stitchMode: PdfStitchMode
@@ -69,7 +75,10 @@ export function buildPdfComposeSheet(
   options: PdfComposeSheetOptions,
 ): PdfComposeSheet {
   const scale = options.scale ?? PDF_COMPOSE_SCALE
-  const paper = pageSizePx(options.paper, options.orientation, scale)
+  const paper = pageSizePxFromPt(
+    options.sizePt ?? pageSizePt(options.paper, options.orientation),
+    scale,
+  )
   const marginPt = Math.max(0, options.marginPt)
   const marginPx = marginPt * scale
   const innerW = Math.max(1, paper.width - marginPx * 2)
@@ -149,8 +158,18 @@ export type PdfComposeTile = {
 
 export type PdfComposeTilesResult = {
   tiles: PdfComposeTile[]
-  /** Full-paper transparent PNG with watermark only; null when none. */
+  /**
+   * Full-paper transparent PNG when scope=page (one per page).
+   * Null when scope=image.
+   */
   watermarkBlob: Blob | null
+  /**
+   * Per-image watermark objects when mode=object and scope=image.
+   * Same page rect as the matching content tile; never duplicated for page scope.
+   */
+  watermarkTiles: PdfComposeTile[]
+  /** When true, `watermarkBlob` is drawn under content tiles (baked + page). */
+  watermarkBehind: boolean
   paperW: number
   paperH: number
 }
@@ -178,9 +197,51 @@ async function canvasToBlob(
   return blob
 }
 
+function paintWatermarkCanvas(
+  width: number,
+  height: number,
+  recipe: PdfWatermarkRecipe,
+): HTMLCanvasElement {
+  const w = Math.max(1, Math.round(width))
+  const h = Math.max(1, Math.round(height))
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas 不可用')
+  ctx.clearRect(0, 0, w, h)
+  paintPdfWatermark(ctx, w, h, recipe)
+  return canvas
+}
+
+/** Crop a page-sized watermark into an image-sized canvas (keeps page glyph scale). */
+function cropWatermarkToRect(
+  pageWatermark: HTMLCanvasElement,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): HTMLCanvasElement {
+  const w = Math.max(1, Math.round(width))
+  const h = Math.max(1, Math.round(height))
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas 不可用')
+  ctx.drawImage(pageWatermark, left, top, w, h, 0, 0, w, h)
+  return canvas
+}
+
 /**
  * Rasterize each compose item to its own content-sized bitmap and page rect.
- * Page letterboxing stays outside the image objects (PDF/Word place tiles by rect).
+ * Page letterboxing stays outside the image objects (PDF/Word/PPT place tiles by rect).
+ *
+ * Watermark matrix (glyph scale always follows the page; scope controls extent):
+ * - baked + image: burn page-pattern crop into each tile only (no full-page layer)
+ * - baked + page: burn into each tile + one full-page underlay
+ * - object + image: plain tiles + one page-pattern crop object per tile
+ * - object + page: plain tiles + one full-page watermark object (above content)
  */
 export async function rasterizePdfComposeTiles(
   sheet: PdfComposeSheet,
@@ -190,7 +251,18 @@ export async function rasterizePdfComposeTiles(
   },
 ): Promise<PdfComposeTilesResult> {
   const quality = options?.quality ?? 0.92
+  const recipe = options?.watermark
+  const hasWatermark = Boolean(recipe && recipe.style && recipe.style !== 'none')
+  const mode = recipe?.mode ?? 'baked'
+  const scope = recipe?.scope ?? 'page'
+  const bakeIntoTiles = hasWatermark && mode === 'baked'
+  // Always paint at page size so image-scoped marks match page glyph scale/density.
+  const pageWatermark = hasWatermark
+    ? paintWatermarkCanvas(sheet.paperW, sheet.paperH, recipe!)
+    : null
+
   const tiles: PdfComposeTile[] = []
+  const watermarkTiles: PdfComposeTile[] = []
 
   for (const item of sheet.items) {
     const img = await loadImageElement(item.url)
@@ -229,6 +301,13 @@ export async function rasterizePdfComposeTiles(
 
     const left = item.left - tileW / 2
     const top = item.top - tileH / 2
+
+    if (bakeIntoTiles && pageWatermark) {
+      // Same page pattern for image/page scope — scope only limits where it is applied.
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.drawImage(pageWatermark, left, top, tileW, tileH, 0, 0, tileW, tileH)
+    }
+
     tiles.push({
       id: item.id,
       blob: await canvasToBlob(canvas, 'image/jpeg', quality),
@@ -237,26 +316,35 @@ export async function rasterizePdfComposeTiles(
       width: tileW,
       height: tileH,
     })
+
+    // Object + image: crop page pattern into an image-sized watermark object.
+    if (hasWatermark && mode === 'object' && scope === 'image' && pageWatermark) {
+      const markCanvas = cropWatermarkToRect(pageWatermark, left, top, tileW, tileH)
+      watermarkTiles.push({
+        id: `wm-${item.id}`,
+        blob: await canvasToBlob(markCanvas, 'image/png'),
+        left,
+        top,
+        width: tileW,
+        height: tileH,
+      })
+    }
   }
 
+  // Full-page layer only when scope is page (never for image scope).
   let watermarkBlob: Blob | null = null
-  const recipe = options?.watermark
-  if (recipe && recipe.style && recipe.style !== 'none') {
-    const width = Math.max(1, Math.round(sheet.paperW))
-    const height = Math.max(1, Math.round(sheet.paperH))
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) throw new Error('Canvas 不可用')
-    ctx.clearRect(0, 0, width, height)
-    paintPdfWatermark(ctx, width, height, recipe)
-    watermarkBlob = await canvasToBlob(canvas, 'image/png')
+  let watermarkBehind = false
+  if (hasWatermark && pageWatermark && scope === 'page') {
+    watermarkBlob = await canvasToBlob(pageWatermark, 'image/png')
+    // Baked: under content; object: above content.
+    watermarkBehind = mode === 'baked'
   }
 
   return {
     tiles,
     watermarkBlob,
+    watermarkTiles,
+    watermarkBehind,
     paperW: sheet.paperW,
     paperH: sheet.paperH,
   }
@@ -283,14 +371,23 @@ export async function rasterizePdfComposeSheet(
   ctx.fillStyle = '#ffffff'
   ctx.fillRect(0, 0, width, height)
 
-  const { tiles, watermarkBlob } = await rasterizePdfComposeTiles(sheet, options)
+  const { tiles, watermarkBlob, watermarkTiles, watermarkBehind } =
+    await rasterizePdfComposeTiles(sheet, options)
+  if (watermarkBlob && watermarkBehind) {
+    const mark = await loadImageElement(watermarkBlob)
+    ctx.drawImage(mark, 0, 0, width, height)
+  }
   for (const tile of tiles) {
     const img = await loadImageElement(tile.blob)
     ctx.drawImage(img, tile.left, tile.top, tile.width, tile.height)
   }
-  if (watermarkBlob) {
+  if (watermarkBlob && !watermarkBehind) {
     const mark = await loadImageElement(watermarkBlob)
     ctx.drawImage(mark, 0, 0, width, height)
+  }
+  for (const markTile of watermarkTiles) {
+    const img = await loadImageElement(markTile.blob)
+    ctx.drawImage(img, markTile.left, markTile.top, markTile.width, markTile.height)
   }
 
   return canvasToBlob(canvas, 'image/jpeg', options?.quality ?? 0.92)

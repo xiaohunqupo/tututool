@@ -1,8 +1,8 @@
-export type WorkspaceMode = 'preview' | 'edit' | 'pdf' | 'word'
+export type WorkspaceMode = 'preview' | 'edit' | 'pdf' | 'word' | 'ppt'
 
-/** PDF / Word multi-image compose workspace (shared store + chrome). */
+/** PDF / Word / PPT multi-image compose workspace (shared store + chrome). */
 export function isComposeMode(mode: WorkspaceMode): boolean {
-  return mode === 'pdf' || mode === 'word'
+  return mode === 'pdf' || mode === 'word' || mode === 'ppt'
 }
 
 export type ThemePreference = 'light' | 'dark' | 'system'

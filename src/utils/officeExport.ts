@@ -7,6 +7,7 @@ import { padTable } from '@/utils/ocrTable'
 import { PDF_COMPOSE_SCALE, type PdfComposeTile } from '@/utils/pdfCompose'
 import {
   pageSizePt,
+  PPT_SLIDE_INCHES,
   type PdfExportKind,
   type PdfExportMode,
   type PdfOrientation,
@@ -47,8 +48,8 @@ export async function imageToPpt(canvas: HTMLCanvasElement) {
   const { default: PptxGenJS } = await import('pptxgenjs')
   const pptx = new PptxGenJS()
   pptx.layout = 'LAYOUT_WIDE'
-  const slideW = 13.333
-  const slideH = 7.5
+  const slideW = PPT_SLIDE_INCHES.width
+  const slideH = PPT_SLIDE_INCHES.height
   const margin = 0.35
   const box = fitBox(slideW - margin * 2, slideH - margin * 2, canvas.width, canvas.height)
   const slide = pptx.addSlide()
@@ -100,6 +101,8 @@ export type DocxSheetImage = {
   name?: string
   tiles?: PdfComposeTile[]
   watermarkBlob?: Blob | null
+  watermarkTiles?: PdfComposeTile[]
+  watermarkBehind?: boolean
   overlays?: ComposeOverlayGlyph[]
   textLines?: string[]
 }
@@ -365,11 +368,13 @@ async function buildDocxFromSheets(
         : []
 
     const runs: (InstanceType<typeof ImageRun> | InstanceType<typeof Textbox>)[] = []
-    for (let ti = 0; ti < tiles.length; ti++) {
-      const tile = tiles[ti]!
+    const pushFloatingImage = async (
+      tile: PdfComposeTile,
+      opts: { behind: boolean; zIndex: number; fullPage?: boolean },
+    ) => {
       const bytes = await blobToPngBytes(tile.blob)
-      const widthIn = tile.width / scale / 72
-      const heightIn = tile.height / scale / 72
+      const widthIn = opts.fullPage ? size.widthIn : tile.width / scale / 72
+      const heightIn = opts.fullPage ? size.heightIn : tile.height / scale / 72
       runs.push(
         new ImageRun({
           type: 'png',
@@ -382,41 +387,67 @@ async function buildDocxFromSheets(
             // Use offset only — docx drops posOffset when align is also set.
             horizontalPosition: {
               relative: 'page',
-              offset: Math.round(Math.max(0, tile.left) * emuPerComposePx),
+              offset: opts.fullPage
+                ? 0
+                : Math.round(Math.max(0, tile.left) * emuPerComposePx),
             },
             verticalPosition: {
               relative: 'page',
-              offset: Math.round(Math.max(0, tile.top) * emuPerComposePx),
+              offset: opts.fullPage
+                ? 0
+                : Math.round(Math.max(0, tile.top) * emuPerComposePx),
             },
             wrap: { type: TextWrappingType.NONE },
             allowOverlap: true,
-            behindDocument: mixed,
-            zIndex: mixed ? 1 + ti : undefined,
+            behindDocument: opts.behind,
+            zIndex: opts.zIndex,
           },
         }),
       )
     }
 
-    if (sheet.watermarkBlob) {
-      const markBytes = await blobToPngBytes(sheet.watermarkBlob)
-      runs.push(
-        new ImageRun({
-          type: 'png',
-          data: markBytes,
-          transformation: {
-            width: Math.round(size.widthIn * 96),
-            height: Math.round(size.heightIn * 96),
-          },
-          floating: {
-            horizontalPosition: { relative: 'page', align: 'left', offset: 0 },
-            verticalPosition: { relative: 'page', align: 'top', offset: 0 },
-            wrap: { type: TextWrappingType.NONE },
-            allowOverlap: true,
-            behindDocument: false,
-            zIndex: 100,
-          },
-        }),
+    // Baked underlay sits below content; object marks sit above.
+    if (sheet.watermarkBlob && sheet.watermarkBehind) {
+      await pushFloatingImage(
+        {
+          id: 'wm-page',
+          blob: sheet.watermarkBlob,
+          left: 0,
+          top: 0,
+          width: size.widthIn * scale * 72,
+          height: size.heightIn * scale * 72,
+        },
+        { behind: true, zIndex: 1, fullPage: true },
       )
+    }
+
+    for (let ti = 0; ti < tiles.length; ti++) {
+      await pushFloatingImage(tiles[ti]!, {
+        behind: mixed,
+        zIndex: mixed ? 10 + ti : 10 + ti,
+      })
+    }
+
+    if (sheet.watermarkBlob && !sheet.watermarkBehind) {
+      await pushFloatingImage(
+        {
+          id: 'wm-page',
+          blob: sheet.watermarkBlob,
+          left: 0,
+          top: 0,
+          width: size.widthIn * scale * 72,
+          height: size.heightIn * scale * 72,
+        },
+        { behind: false, zIndex: 100, fullPage: true },
+      )
+    }
+
+    const markTiles = sheet.watermarkTiles ?? []
+    for (let mi = 0; mi < markTiles.length; mi++) {
+      await pushFloatingImage(markTiles[mi]!, {
+        behind: false,
+        zIndex: 110 + mi,
+      })
     }
 
     if (mixed) {
@@ -489,6 +520,198 @@ export async function exportDocxFromSheetImages(
     files.push({
       blob: await buildDocxFromSheets([sheet], { ...options, exportMode: 'merge' }),
       name: `${base}.docx`,
+    })
+  }
+  return { mode: 'perPage', files }
+}
+
+/** Same sheet payload as PDF/Word; slide size is fixed widescreen (no paper/orient). */
+export type PptSheetImage = DocxSheetImage
+
+export type PptExportOptions = {
+  exportMode: PdfExportMode
+  exportKind: PdfExportKind
+  keepOriginalText?: boolean
+  fileStem: string
+}
+
+export type PptExportResult =
+  | { mode: 'merge'; blob: Blob; name: string }
+  | { mode: 'perPage'; files: { blob: Blob; name: string }[] }
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  const buffer = await blob.arrayBuffer()
+  const bytes = new Uint8Array(buffer)
+  const chunk = 0x8000
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
+  }
+  const mime = blob.type || 'image/png'
+  return `data:${mime};base64,${btoa(binary)}`
+}
+
+function composePxToInches(px: number, scale = PDF_COMPOSE_SCALE) {
+  return px / scale / 72
+}
+
+function inkHex(color: ComposeOverlayGlyph['color'] | undefined) {
+  if (!color) return '141414'
+  return [color.r, color.g, color.b].map((n) => n.toString(16).padStart(2, '0')).join('')
+}
+
+async function buildPptxFromSheets(
+  sheets: PptSheetImage[],
+  options: PptExportOptions,
+): Promise<Blob> {
+  const { default: PptxGenJS } = await import('pptxgenjs')
+  const pptx = new PptxGenJS()
+  pptx.defineLayout({
+    name: 'TT_WIDE',
+    width: PPT_SLIDE_INCHES.width,
+    height: PPT_SLIDE_INCHES.height,
+  })
+  pptx.layout = 'TT_WIDE'
+  const slideW = PPT_SLIDE_INCHES.width
+  const slideH = PPT_SLIDE_INCHES.height
+  const keepOriginalText = options.keepOriginalText ?? true
+  const kind = options.exportKind
+  const scale = PDF_COMPOSE_SCALE
+
+  for (const sheet of sheets) {
+    const slide = pptx.addSlide()
+
+    if (kind === 'text') {
+      const lines = sheet.textLines ?? []
+      const body = lines.length ? lines.join('\n') : ' '
+      slide.addText(body, {
+        x: 0.5,
+        y: 0.4,
+        w: slideW - 1,
+        h: slideH - 0.8,
+        fontFace: 'Microsoft YaHei',
+        fontSize: 14,
+        color: '1A1A1A',
+        valign: 'top',
+        margin: 0,
+      })
+      continue
+    }
+
+    const tiles: PdfComposeTile[] = sheet.tiles?.length
+      ? sheet.tiles
+      : sheet.blob
+        ? [
+            {
+              id: 'sheet',
+              blob: sheet.blob,
+              left: 0,
+              top: 0,
+              width: slideW * scale * 72,
+              height: slideH * scale * 72,
+            },
+          ]
+        : []
+
+    const mixed = kind === 'mixed'
+    const addTileImage = async (tile: PdfComposeTile) => {
+      slide.addImage({
+        data: await blobToDataUrl(tile.blob),
+        x: Math.max(0, composePxToInches(tile.left, scale)),
+        y: Math.max(0, composePxToInches(tile.top, scale)),
+        w: Math.max(0.02, composePxToInches(tile.width, scale)),
+        h: Math.max(0.02, composePxToInches(tile.height, scale)),
+      })
+    }
+
+    // pptxgenjs stacks in add order (first = bottom).
+    if (sheet.watermarkBlob && sheet.watermarkBehind) {
+      slide.addImage({
+        data: await blobToDataUrl(sheet.watermarkBlob),
+        x: 0,
+        y: 0,
+        w: slideW,
+        h: slideH,
+      })
+    }
+
+    for (const tile of tiles) {
+      await addTileImage(tile)
+    }
+
+    if (sheet.watermarkBlob && !sheet.watermarkBehind) {
+      slide.addImage({
+        data: await blobToDataUrl(sheet.watermarkBlob),
+        x: 0,
+        y: 0,
+        w: slideW,
+        h: slideH,
+      })
+    }
+
+    for (const markTile of sheet.watermarkTiles ?? []) {
+      await addTileImage(markTile)
+    }
+
+    if (mixed && sheet.overlays?.length) {
+      for (const glyph of sheet.overlays) {
+        const text = glyph.text.trim()
+        if (!text) continue
+        const ocrWIn = Math.max(0.08, composePxToInches(glyph.width, scale))
+        const ocrHIn = Math.max(0.08, composePxToInches(glyph.height, scale))
+        const leftIn = Math.max(0, composePxToInches(glyph.x, scale) - ocrWIn / 2)
+        const topIn = Math.max(0, composePxToInches(glyph.y, scale) - ocrHIn / 2)
+        if (leftIn > slideW || topIn > slideH) continue
+
+        const fontPt = Math.max(5, Math.round((glyph.fontSize / scale) * 2) / 2)
+        const textWIn = estimateTextWidthPt(text, fontPt) / 72
+        const widthIn = Math.max(0.08, Math.min(ocrWIn, textWIn * 1.08))
+        const heightIn = Math.max(fontPt / 72, Math.min(ocrHIn, (fontPt * 1.2) / 72))
+
+        slide.addText(text, {
+          x: leftIn,
+          y: topIn,
+          w: widthIn,
+          h: heightIn,
+          fontFace: 'Microsoft YaHei',
+          fontSize: fontPt,
+          color: inkHex(glyph.color),
+          fill: keepOriginalText ? { color: 'FFFFFF' } : undefined,
+          valign: 'middle',
+          margin: 0,
+          rotate: glyph.angle ? -glyph.angle : undefined,
+        })
+      }
+    }
+  }
+
+  const out = await pptx.write({ outputType: 'blob' })
+  if (!(out instanceof Blob)) throw new Error('导出失败')
+  return out
+}
+
+export async function exportPptxFromSheetImages(
+  sheets: PptSheetImage[],
+  options: PptExportOptions,
+): Promise<PptExportResult> {
+  if (!sheets.length) throw new Error('没有可导出的页面')
+  const stem = options.fileStem || 'images'
+
+  if (options.exportMode === 'merge') {
+    return {
+      mode: 'merge',
+      blob: await buildPptxFromSheets(sheets, options),
+      name: `${stem}.pptx`,
+    }
+  }
+
+  const files: { blob: Blob; name: string }[] = []
+  for (let i = 0; i < sheets.length; i++) {
+    const sheet = sheets[i]
+    const base = sheet.name?.replace(/\.[^.]+$/, '') || `${stem}-${i + 1}`
+    files.push({
+      blob: await buildPptxFromSheets([sheet], { ...options, exportMode: 'merge' }),
+      name: `${base}.pptx`,
     })
   }
   return { mode: 'perPage', files }

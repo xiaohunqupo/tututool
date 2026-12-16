@@ -73,6 +73,7 @@ describe('isWorkspaceSessionDraft', () => {
             marginPt: 36,
             watermarkStyle: 'none',
             watermarkMode: 'baked',
+            watermarkScope: 'page',
             watermarkText: '',
             watermarkColor: '#000000',
             watermarkOpacity: 60,
@@ -109,6 +110,20 @@ describe('isWorkspaceSessionDraft', () => {
       true,
     )
   })
+
+  it('accepts empty PPT compose shell', () => {
+    assert.equal(
+      isWorkspaceSessionDraft({
+        version: 1,
+        savedAt: Date.now(),
+        mode: 'ppt',
+        dirty: false,
+        image: null,
+        pdf: null,
+      }),
+      true,
+    )
+  })
 })
 
 describe('estimateDraftBytes / canPersistDraft', () => {
@@ -134,6 +149,7 @@ describe('estimateDraftBytes / canPersistDraft', () => {
         marginPt: 36,
         watermarkStyle: 'none',
         watermarkMode: 'baked',
+        watermarkScope: 'page',
         watermarkText: '',
         watermarkColor: '#000000',
         watermarkOpacity: 60,

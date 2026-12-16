@@ -10,11 +10,13 @@ import type {
   PdfStitchMode,
   PdfWatermarkMode,
   PdfWatermarkPattern,
+  PdfWatermarkScope,
   PdfWatermarkStyle,
 } from '@/utils/pdfLayouts'
 import {
   cellsPerOutputPage,
   DEFAULT_PDF_WATERMARK,
+  normalizePdfWatermarkScope,
   MARGIN_PT,
   marginPresetForPt,
   normalizePdfExportKind,
@@ -61,6 +63,7 @@ const DEFAULTS = {
   marginPt: MARGIN_PT.wide,
   watermarkStyle: DEFAULT_PDF_WATERMARK.style,
   watermarkMode: DEFAULT_PDF_WATERMARK.mode,
+  watermarkScope: DEFAULT_PDF_WATERMARK.scope,
   watermarkText: DEFAULT_PDF_WATERMARK.text,
   watermarkColor: DEFAULT_PDF_WATERMARK.color,
   watermarkOpacity: DEFAULT_PDF_WATERMARK.opacity,
@@ -87,6 +90,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   const marginPt = ref(DEFAULTS.marginPt)
   const watermarkStyle = ref<PdfWatermarkStyle>(DEFAULTS.watermarkStyle)
   const watermarkMode = ref<PdfWatermarkMode>(DEFAULTS.watermarkMode)
+  const watermarkScope = ref<PdfWatermarkScope>(DEFAULTS.watermarkScope)
   const watermarkText = ref(DEFAULTS.watermarkText)
   const watermarkColor = ref(DEFAULTS.watermarkColor)
   const watermarkOpacity = ref(DEFAULTS.watermarkOpacity)
@@ -332,6 +336,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     marginPt.value = DEFAULTS.marginPt
     watermarkStyle.value = DEFAULTS.watermarkStyle
     watermarkMode.value = DEFAULTS.watermarkMode
+    watermarkScope.value = DEFAULTS.watermarkScope
     watermarkText.value = DEFAULTS.watermarkText
     watermarkColor.value = DEFAULTS.watermarkColor
     watermarkOpacity.value = DEFAULTS.watermarkOpacity
@@ -372,6 +377,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     return {
       style: watermarkStyle.value,
       mode: watermarkMode.value,
+      scope: watermarkScope.value,
       text: watermarkText.value,
       color: watermarkColor.value,
       opacity: watermarkOpacity.value,
@@ -426,6 +432,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     marginPt: number
     watermarkStyle: PdfWatermarkStyle
     watermarkMode: PdfWatermarkMode
+    watermarkScope?: PdfWatermarkScope
     watermarkText: string
     watermarkColor: string
     watermarkOpacity: number
@@ -473,6 +480,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     marginPt.value = input.marginPt
     watermarkStyle.value = input.watermarkStyle
     watermarkMode.value = input.watermarkMode
+    watermarkScope.value = normalizePdfWatermarkScope(input.watermarkScope)
     watermarkText.value = input.watermarkText
     watermarkColor.value = input.watermarkColor
     watermarkOpacity.value = input.watermarkOpacity
@@ -509,6 +517,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
       marginPt: marginPt.value,
       watermarkStyle: watermarkStyle.value,
       watermarkMode: watermarkMode.value,
+      watermarkScope: watermarkScope.value,
       watermarkText: watermarkText.value,
       watermarkColor: watermarkColor.value,
       watermarkOpacity: watermarkOpacity.value,
@@ -586,6 +595,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     marginPt,
     watermarkStyle,
     watermarkMode,
+    watermarkScope,
     watermarkText,
     watermarkColor,
     watermarkOpacity,

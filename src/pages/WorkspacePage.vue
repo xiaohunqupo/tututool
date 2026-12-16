@@ -47,9 +47,14 @@ import { extractCardBlob } from '@/utils/cardExtract'
 import { blobToFlatCanvas } from '@/utils/flatCanvas'
 import { tableToLines } from '@/utils/ocrTable'
 import { ensureOcrReady, isOcrReady, recognizeImage } from '@/utils/ocrRecognize'
-import { exportDocxFromSheetImages, imageToPpt, tableToXlsx } from '@/utils/officeExport'
+import {
+  exportDocxFromSheetImages,
+  exportPptxFromSheetImages,
+  tableToXlsx,
+} from '@/utils/officeExport'
 import { exportPdfFromSheetImages } from '@/utils/pdfExport'
 import { buildPdfComposeSheet, rasterizePdfComposeTiles } from '@/utils/pdfCompose'
+import { PPT_SLIDE_SIZE_PT } from '@/utils/pdfLayouts'
 import {
   overlayGlyphsForSheet,
   prepareComposeSourcesForTextExport,
@@ -121,10 +126,19 @@ provide(fabricApiKey, api)
 
 const isEdit = computed(() => workspace.mode === 'edit')
 const isWord = computed(() => workspace.mode === 'word')
+const isPpt = computed(() => workspace.mode === 'ppt')
 const isCompose = computed(() => isComposeMode(workspace.mode))
 const isPreview = computed(() => workspace.mode === 'preview')
 const showRightMenu = computed(() => isEdit.value || isCompose.value)
-const composeChromeKind = computed<'pdf' | 'word'>(() => (isWord.value ? 'word' : 'pdf'))
+const composeChromeKind = computed<'pdf' | 'word' | 'ppt'>(() => {
+  if (isPpt.value) return 'ppt'
+  if (isWord.value) return 'word'
+  return 'pdf'
+})
+/** PPT uses a fixed 16:9 landscape slide; PDF/Word keep store paper + orientation. */
+function composeSizeOverride() {
+  return workspace.mode === 'ppt' ? { ...PPT_SLIDE_SIZE_PT } : undefined
+}
 const showFrameList = computed(() => isEdit.value && animation.active)
 /** Guards re-entrant bake while switching frames / mutating the list. */
 let animationBusy = false
@@ -706,6 +720,7 @@ async function refreshPdfCompose() {
       const sheet = buildPdfComposeSheet(pdfConvert.pages, {
         paper: pdfConvert.paper,
         orientation: pdfConvert.orientation,
+        sizePt: composeSizeOverride(),
         marginPt: pdfConvert.effectiveMarginPt(),
         stitchMode: pdfConvert.stitchMode,
         layoutId: pdfConvert.layoutId,
@@ -761,7 +776,7 @@ function onPdfSourcesEmpty() {
   clearPdfStage()
 }
 
-async function enterComposeMode(kind: 'pdf' | 'word') {
+async function enterComposeMode(kind: 'pdf' | 'word' | 'ppt') {
   pdfConvert.clearPages()
   if (workspace.hasImage) {
     const png = await api.exportBlob('image/png', 1)
@@ -784,6 +799,10 @@ async function enterPdfMode() {
 
 async function enterWordMode() {
   await enterComposeMode('word')
+}
+
+async function enterPptMode() {
+  await enterComposeMode('ppt')
 }
 
 /** Persist across refresh for standalone app; skip embed / host-provided file. */
@@ -842,7 +861,8 @@ const pdfExportDownloadLabel = computed(() => {
 
 async function runComposeExport() {
   if (!pdfConvert.pageCount || pdfConvert.busy || !isComposeMode(workspace.mode)) return
-  const exportTarget = workspace.mode === 'word' ? 'word' : 'pdf'
+  const exportTarget =
+    workspace.mode === 'word' ? 'word' : workspace.mode === 'ppt' ? 'ppt' : 'pdf'
   pdfConvert.busy = true
   pdfExportAbort = false
   pdfExportFiles.value = []
@@ -904,6 +924,8 @@ async function runComposeExport() {
       name?: string
       tiles?: import('@/utils/pdfCompose').PdfComposeTile[]
       watermarkBlob?: Blob | null
+      watermarkTiles?: import('@/utils/pdfCompose').PdfComposeTile[]
+      watermarkBehind?: boolean
       overlays?: import('@/utils/composeOcrOverlay').ComposeOverlayGlyph[]
       textLines?: string[]
     }[] = []
@@ -921,6 +943,7 @@ async function runComposeExport() {
       const sheet = buildPdfComposeSheet(exportPages, {
         paper: pdfConvert.paper,
         orientation: pdfConvert.orientation,
+        sizePt: composeSizeOverride(),
         marginPt: pdfConvert.effectiveMarginPt(),
         stitchMode: pdfConvert.stitchMode,
         layoutId: pdfConvert.layoutId,
@@ -943,10 +966,11 @@ async function runComposeExport() {
         })
       } else {
         // Content-sized tiles (no full-page letterbox baked into the image).
-        const { tiles, watermarkBlob } = await rasterizePdfComposeTiles(sheet, {
-          watermark,
-          quality: 0.92,
-        })
+        const { tiles, watermarkBlob, watermarkTiles, watermarkBehind } =
+          await rasterizePdfComposeTiles(sheet, {
+            watermark,
+            quality: 0.92,
+          })
         throwIfPdfExportAborted()
         const overlays =
           kind === 'mixed'
@@ -955,6 +979,8 @@ async function runComposeExport() {
         sheets.push({
           tiles,
           watermarkBlob,
+          watermarkTiles,
+          watermarkBehind,
           name: first?.name,
           overlays,
         })
@@ -965,18 +991,26 @@ async function runComposeExport() {
     throwIfPdfExportAborted()
     pdfExportStatus.value = t('convert.pdf.exportDialog.building')
     pdfExportProgress.value = 90
+    const fileStemName = fileStem(workspace.fileName || pdfConvert.pages[0]?.name || 'images')
     const common = {
       paper: pdfConvert.paper,
       orientation: pdfConvert.orientation,
       exportMode: pdfConvert.exportMode,
       exportKind: pdfConvert.exportKind,
       keepOriginalText: pdfConvert.keepOriginalText,
-      fileStem: fileStem(workspace.fileName || pdfConvert.pages[0]?.name || 'images'),
+      fileStem: fileStemName,
     }
     const result =
       exportTarget === 'word'
         ? await exportDocxFromSheetImages(sheets, common)
-        : await exportPdfFromSheetImages(sheets, common)
+        : exportTarget === 'ppt'
+          ? await exportPptxFromSheetImages(sheets, {
+              exportMode: common.exportMode,
+              exportKind: common.exportKind,
+              keepOriginalText: common.keepOriginalText,
+              fileStem: common.fileStem,
+            })
+          : await exportPdfFromSheetImages(sheets, common)
     throwIfPdfExportAborted()
 
     pdfExportFiles.value =
@@ -1191,12 +1225,13 @@ async function onConvertAction(action: BrowseConvertAction) {
     convert.open('convert')
     return
   }
-  if (action === 'pdf' || action === 'word') {
+  if (action === 'pdf' || action === 'word' || action === 'ppt') {
     if (convertBusy.value || isComposeMode(workspace.mode)) return
     convertBusy.value = true
     try {
       if (action === 'pdf') await enterPdfMode()
-      else await enterWordMode()
+      else if (action === 'word') await enterWordMode()
+      else await enterPptMode()
     } catch (e) {
       const msg = e instanceof Error ? e.message : t('convert.failed')
       MessagePlugin.error(msg)
@@ -1219,11 +1254,7 @@ async function onConvertAction(action: BrowseConvertAction) {
     })
     const png = await api.exportBlob('image/png', 1)
     const stem = fileStem(workspace.fileName || 'image')
-    if (action === 'ppt') {
-      const canvas = await blobToFlatCanvas(png, 3200)
-      downloadBlob(await imageToPpt(canvas), `${stem}.pptx`)
-      done = t('convert.done.ppt')
-    } else if (action === 'excel' || action === 'text') {
+    if (action === 'excel' || action === 'text') {
       if (!isOcrReady()) {
         MessagePlugin.close(loading)
         loading = MessagePlugin.loading({
@@ -1452,6 +1483,7 @@ watch(
       pdfConvert.watermarkSize,
       pdfConvert.watermarkSpacing,
       pdfConvert.watermarkPattern,
+      pdfConvert.watermarkScope,
     ] as const,
   () => {
     if (watermarkTimer) clearTimeout(watermarkTimer)

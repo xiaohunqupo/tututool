@@ -9,6 +9,7 @@ import type {
   PdfStitchMode,
   PdfWatermarkMode,
   PdfWatermarkPattern,
+  PdfWatermarkScope,
   PdfWatermarkStyle,
 } from '@/utils/pdfLayouts'
 
@@ -55,6 +56,8 @@ export type WorkspaceSessionPdf = {
   marginPt: number
   watermarkStyle: PdfWatermarkStyle
   watermarkMode: PdfWatermarkMode
+  /** Absent in older drafts → hydrate as `page`. */
+  watermarkScope?: PdfWatermarkScope
   watermarkText: string
   watermarkColor: string
   watermarkOpacity: number
@@ -88,7 +91,7 @@ export type WorkspaceSessionStore = {
   clear(): Promise<void>
 }
 
-const MODES: ReadonlySet<string> = new Set(['preview', 'edit', 'pdf', 'word'])
+const MODES: ReadonlySet<string> = new Set(['preview', 'edit', 'pdf', 'word', 'ppt'])
 
 export function estimateDraftBytes(draft: WorkspaceSessionDraft): number {
   let total = 0
@@ -113,7 +116,9 @@ export function isWorkspaceSessionDraft(value: unknown): value is WorkspaceSessi
   if (d.image != null && !isSessionImage(d.image)) return false
   if (d.pdf != null && !isSessionPdf(d.pdf)) return false
   // Compose tool shell (empty source list) is a valid session; preview/edit need content.
-  if (!d.image && !d.pdf && d.mode !== 'pdf' && d.mode !== 'word') return false
+  if (!d.image && !d.pdf && d.mode !== 'pdf' && d.mode !== 'word' && d.mode !== 'ppt') {
+    return false
+  }
   return true
 }
 

@@ -41,6 +41,13 @@ export function normalizePdfExportKind(value: unknown): PdfExportKind {
 /** How watermark is written into the PDF on export. */
 export type PdfWatermarkMode = 'baked' | 'object'
 
+/**
+ * Watermark extent:
+ * - `image`: sized to each content image (multi-image → one per image)
+ * - `page`: sized to the full paper / slide (one per output page)
+ */
+export type PdfWatermarkScope = 'image' | 'page'
+
 /** Visual preset for the watermark mark itself. */
 export type PdfWatermarkStyle = 'none' | 'text' | 'seal' | 'badge' | 'stamp'
 
@@ -50,6 +57,8 @@ export type PdfWatermarkPattern = 'tile' | 'single'
 export type PdfWatermarkRecipe = {
   style: PdfWatermarkStyle
   mode: PdfWatermarkMode
+  /** Image-sized vs full-page watermark. */
+  scope: PdfWatermarkScope
   text: string
   color: string
   /** 0–100 */
@@ -66,6 +75,7 @@ export type PdfWatermarkRecipe = {
 export const DEFAULT_PDF_WATERMARK: PdfWatermarkRecipe = {
   style: 'none',
   mode: 'baked',
+  scope: 'page',
   text: '严禁复制',
   color: '#000000',
   opacity: 60,
@@ -73,6 +83,10 @@ export const DEFAULT_PDF_WATERMARK: PdfWatermarkRecipe = {
   size: 70,
   spacing: 40,
   pattern: 'tile',
+}
+
+export function normalizePdfWatermarkScope(value: unknown): PdfWatermarkScope {
+  return value === 'image' ? 'image' : 'page'
 }
 
 export const PDF_WATERMARK_STYLES: PdfWatermarkStyle[] = [
@@ -163,6 +177,17 @@ export function pageSizePt(paper: PdfPaperSize, orientation: PdfOrientation) {
     : { width: size.short, height: size.long }
 }
 
+/**
+ * PowerPoint LAYOUT_WIDE (16:9). Slides are always landscape — no paper/orient UI.
+ * Inches match pptxgenjs `LAYOUT_WIDE` (13.333 × 7.5).
+ */
+export const PPT_SLIDE_INCHES = { width: 13.333, height: 7.5 } as const
+
+export const PPT_SLIDE_SIZE_PT = {
+  width: PPT_SLIDE_INCHES.width * 72,
+  height: PPT_SLIDE_INCHES.height * 72,
+} as const
+
 /** Raster size for the compose canvas (PDF points × scale). */
 export function pageSizePx(
   paper: PdfPaperSize,
@@ -170,6 +195,10 @@ export function pageSizePx(
   scale = 2,
 ) {
   const pt = pageSizePt(paper, orientation)
+  return pageSizePxFromPt(pt, scale)
+}
+
+export function pageSizePxFromPt(pt: { width: number; height: number }, scale = 2) {
   return {
     width: Math.max(1, Math.round(pt.width * scale)),
     height: Math.max(1, Math.round(pt.height * scale)),

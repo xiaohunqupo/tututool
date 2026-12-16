@@ -92,7 +92,8 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
   async function buildDraft(): Promise<WorkspaceSessionDraft | null> {
     if (!isEnabled(options.enabled) || restoring || disposed) return null
 
-    const inCompose = workspace.mode === 'pdf' || workspace.mode === 'word'
+    const inCompose =
+      workspace.mode === 'pdf' || workspace.mode === 'word' || workspace.mode === 'ppt'
     const hasPdfPages = pdfConvert.pageCount > 0
     const imageBlob = workspace.hasImage ? await captureImageBlob() : null
     // Keep an empty compose tool open across refresh; otherwise require content.
@@ -158,7 +159,8 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
         !workspace.hasImage &&
         pdfConvert.pageCount === 0 &&
         workspace.mode !== 'pdf' &&
-        workspace.mode !== 'word'
+        workspace.mode !== 'word' &&
+        workspace.mode !== 'ppt'
       ) {
         await clearWorkspaceSession()
       }
@@ -243,7 +245,7 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
       if (mode === 'edit') {
         workspace.setMode('edit')
         editor.activeTool = 'common'
-      } else if (mode === 'pdf' || mode === 'word') {
+      } else if (mode === 'pdf' || mode === 'word' || mode === 'ppt') {
         workspace.setMode(mode)
         editor.activeTool = 'pdfLayout'
       } else {
@@ -261,7 +263,7 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
         pdfConvert.hydrateFromSession(draft.pdf)
       }
 
-      if (mode === 'pdf' || mode === 'word') {
+      if (mode === 'pdf' || mode === 'word' || mode === 'ppt') {
         options.api.setInteractive(true)
         await options.refreshPdfCompose()
       } else if (mode === 'edit') {
@@ -352,6 +354,7 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
         pdfConvert.watermarkSize,
         pdfConvert.watermarkSpacing,
         pdfConvert.watermarkPattern,
+        pdfConvert.watermarkScope,
       ] as const,
     () => schedulePersist(),
   )

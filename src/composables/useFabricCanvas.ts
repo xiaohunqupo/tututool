@@ -38,7 +38,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useAnimationStore } from '@/stores/animation'
 import { createHistory, type HistoryApi } from '@/composables/useHistory'
-import type { AnnotateLayout, ExportFormat, StickerShape } from '@/types'
+import { isComposeMode, type AnnotateLayout, type ExportFormat, type StickerShape } from '@/types'
 import { getFilterPreset, type FilterOp } from '@/utils/filterPresets'
 import {
   applyMattingAction,
@@ -76,7 +76,10 @@ import {
   type CutoutPoint,
   type CutoutRegion,
 } from '@/utils/selectionCutout'
-import { renderPdfWatermarkDataUrl } from '@/utils/pdfWatermark'
+import {
+  renderPdfWatermarkCropDataUrl,
+  renderPdfWatermarkDataUrl,
+} from '@/utils/pdfWatermark'
 import type { PdfWatermarkRecipe } from '@/utils/pdfLayouts'
 
 export { SHAPE_CANVAS_BLEED }
@@ -433,7 +436,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function isInteractiveMode() {
-    return workspace.mode === 'edit' || workspace.mode === 'pdf' || workspace.mode === 'word'
+    return workspace.mode === 'edit' || isComposeMode(workspace.mode)
   }
   const locale = useLocaleStore()
   let afterHistoryRestore: (() => void) | null = null
@@ -2590,10 +2593,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         guardAnnotationNearDocument(opt.target, opt.e)
         unlockEditViewportScrollForAnnotationDrag()
       }
-      if (
-        (workspace.mode === 'pdf' || workspace.mode === 'word') &&
-        isStickerObject(opt.target as FabricObject)
-      ) {
+      if (isComposeMode(workspace.mode) && isStickerObject(opt.target as FabricObject)) {
         const sticker = opt.target as StickerObject
         if (sticker.ttPdfSourceId) {
           pdfConvert.setFreePose(sticker.ttPdfSourceId, {
@@ -2603,6 +2603,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
             scaleY: sticker.scaleY ?? 1,
             angle: sticker.angle ?? 0,
           })
+          if (pdfConvert.watermarkScope === 'image') {
+            void setPdfWatermarkOverlay(pdfConvert.watermarkRecipe())
+          }
         }
       }
       history.push()
@@ -2620,6 +2623,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       // edge-autoscroll cannot pan the document under the cursor.
       lockEditViewportScrollForAnnotationDrag()
       guardAnnotationNearDocument(opt.target, opt.e)
+      if (
+        isComposeMode(workspace.mode) &&
+        pdfConvert.watermarkScope === 'image' &&
+        isStickerObject(opt.target as FabricObject)
+      ) {
+        schedulePdfWatermarkPreviewRefresh()
+      }
     })
     canvas.on('object:scaling', (opt) => {
       if (isCropping()) {
@@ -2631,11 +2641,25 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       }
       lockEditViewportScrollForAnnotationDrag()
       guardAnnotationNearDocument(opt.target, opt.e)
+      if (
+        isComposeMode(workspace.mode) &&
+        pdfConvert.watermarkScope === 'image' &&
+        isStickerObject(opt.target as FabricObject)
+      ) {
+        schedulePdfWatermarkPreviewRefresh()
+      }
     })
     canvas.on('object:rotating', (opt) => {
       if (isCropping()) return
       lockEditViewportScrollForAnnotationDrag()
       guardAnnotationNearDocument(opt.target, opt.e)
+      if (
+        isComposeMode(workspace.mode) &&
+        pdfConvert.watermarkScope === 'image' &&
+        isStickerObject(opt.target as FabricObject)
+      ) {
+        schedulePdfWatermarkPreviewRefresh()
+      }
     })
     canvas.on('mouse:up', () => {
       // Safety if object:modified did not run (click without transform, etc.).
@@ -5866,48 +5890,124 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     await setPdfWatermarkOverlay(pdfConvert.watermarkRecipe())
   }
 
+  let watermarkPreviewSeq = 0
+  let watermarkPreviewTimer: ReturnType<typeof setTimeout> | null = null
+
+  function schedulePdfWatermarkPreviewRefresh() {
+    if (watermarkPreviewTimer) clearTimeout(watermarkPreviewTimer)
+    watermarkPreviewTimer = setTimeout(() => {
+      watermarkPreviewTimer = null
+      if (!isComposeMode(workspace.mode)) return
+      void setPdfWatermarkOverlay(pdfConvert.watermarkRecipe())
+    }, 48)
+  }
+
   async function setPdfWatermarkOverlay(recipe: PdfWatermarkRecipe) {
     const canvas = canvasRef.value
     if (!canvas) return
 
+    const seq = ++watermarkPreviewSeq
     for (const mark of watermarkObjects()) canvas.remove(mark)
 
-    if (workspace.mode !== 'pdf' && workspace.mode !== 'word') {
+    if (!isComposeMode(workspace.mode)) {
       canvas.requestRenderAll()
       return
     }
 
-    const width = Math.max(
+    if (recipe.style === 'none' || !recipe.text.trim()) {
+      canvas.requestRenderAll()
+      return
+    }
+
+    const pageW = Math.max(
       1,
       Math.round(workspace.meta?.width || workspace.canvasWidth || canvas.getWidth()),
     )
-    const height = Math.max(
+    const pageH = Math.max(
       1,
       Math.round(workspace.meta?.height || workspace.canvasHeight || canvas.getHeight()),
     )
-    const dataUrl = renderPdfWatermarkDataUrl(width, height, recipe)
-    if (!dataUrl) {
-      canvas.requestRenderAll()
-      return
-    }
+    const scope = recipe.scope ?? 'page'
 
-    const img = await FabricImage.fromURL(dataUrl)
-    const overlay = img as OverlayObject
-    overlay.ttWatermark = true
-    overlay.set({
-      left: 0,
-      top: 0,
-      originX: 'left',
-      originY: 'top',
+    const markProps = {
       selectable: false,
       evented: false,
       hasControls: false,
       hasBorders: false,
       hoverCursor: 'default',
       moveCursor: 'default',
-    })
-    canvas.add(overlay)
-    canvas.bringObjectToFront(overlay)
+    } as const
+
+    const addMark = async (
+      dataUrl: string,
+      props: {
+        left: number
+        top: number
+        originX: 'left' | 'center'
+        originY: 'top' | 'center'
+        angle?: number
+      },
+    ) => {
+      const img = await FabricImage.fromURL(dataUrl)
+      if (seq !== watermarkPreviewSeq || canvasRef.value !== canvas) return null
+      const overlay = img as OverlayObject
+      overlay.ttWatermark = true
+      overlay.set({ ...markProps, ...props })
+      canvas.add(overlay)
+      return overlay
+    }
+
+    if (scope === 'page') {
+      // One full-page mark on top (object layer, or visual stand-in for baked+page).
+      const dataUrl = renderPdfWatermarkDataUrl(pageW, pageH, recipe)
+      if (!dataUrl) {
+        canvas.requestRenderAll()
+        return
+      }
+      const overlay = await addMark(dataUrl, {
+        left: 0,
+        top: 0,
+        originX: 'left',
+        originY: 'top',
+      })
+      if (!overlay || seq !== watermarkPreviewSeq) return
+      canvas.bringObjectToFront(overlay)
+      canvas.requestRenderAll()
+      return
+    }
+
+    // Image scope: marks only on content images (no full-page layer).
+    const stickers = canvas
+      .getObjects()
+      .filter((obj): obj is StickerObject => isStickerObject(obj) && Boolean(obj.ttPdfSourceId))
+
+    for (const sticker of stickers) {
+      if (seq !== watermarkPreviewSeq) return
+      const dispW = Math.max(1, (sticker.width || 1) * (sticker.scaleX || 1))
+      const dispH = Math.max(1, (sticker.height || 1) * (sticker.scaleY || 1))
+      const angleDeg = sticker.angle ?? 0
+      const rad = (angleDeg * Math.PI) / 180
+      // Match export AABB after rotation bake (axis-aligned mark over the placed image).
+      const cos = Math.abs(Math.cos(rad))
+      const sin = Math.abs(Math.sin(rad))
+      const tileW = Math.max(1, Math.round(dispW * cos + dispH * sin))
+      const tileH = Math.max(1, Math.round(dispW * sin + dispH * cos))
+      const left = (sticker.left ?? 0) - tileW / 2
+      const top = (sticker.top ?? 0) - tileH / 2
+      // Crop from page-sized pattern so glyph scale matches the underlay.
+      const dataUrl = renderPdfWatermarkCropDataUrl(pageW, pageH, { left, top, width: tileW, height: tileH }, recipe)
+      if (!dataUrl) continue
+      const overlay = await addMark(dataUrl, {
+        left: sticker.left ?? 0,
+        top: sticker.top ?? 0,
+        originX: 'center',
+        originY: 'center',
+        angle: 0,
+      })
+      if (overlay) canvas.bringObjectToFront(overlay)
+    }
+
+    if (seq !== watermarkPreviewSeq) return
     canvas.requestRenderAll()
   }
 
@@ -6613,6 +6713,11 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvasRef.value?.upperCanvasEl?.removeEventListener('contextmenu', onAnnotateCreateContextMenu)
     draftAnnotateObject = null
     clearStickerGhost()
+    if (watermarkPreviewTimer) {
+      clearTimeout(watermarkPreviewTimer)
+      watermarkPreviewTimer = null
+    }
+    watermarkPreviewSeq += 1
     stageResizeObserver?.disconnect()
     stageResizeObserver = null
     if (stageResizeRaf) cancelAnimationFrame(stageResizeRaf)

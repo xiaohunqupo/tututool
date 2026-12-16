@@ -12,7 +12,7 @@ const props = withDefaults(
   defineProps<{
     embedded?: boolean
     /** Which compose export chrome to show. */
-    kind?: 'pdf' | 'word'
+    kind?: 'pdf' | 'word' | 'ppt'
   }>(),
   { kind: 'pdf' },
 )
@@ -26,9 +26,11 @@ const emit = defineEmits<{
 const pdf = usePdfConvertStore()
 const { t } = useI18n()
 
-const titleKey = computed<MessageKey>(() =>
-  props.kind === 'word' ? 'convert.menu.word' : 'convert.menu.pdf',
-)
+const titleKey = computed<MessageKey>(() => {
+  if (props.kind === 'ppt') return 'convert.menu.ppt'
+  if (props.kind === 'word') return 'convert.menu.word'
+  return 'convert.menu.pdf'
+})
 </script>
 
 <template>

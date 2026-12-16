@@ -8,6 +8,7 @@ import PdfLayoutIcon from '@/components/convert/PdfLayoutIcon.vue'
 import PdfWatermarkStyleIcon from '@/components/convert/PdfWatermarkStyleIcon.vue'
 import { useI18n } from '@/composables/useI18n'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
+import { useWorkspaceStore } from '@/stores/workspace'
 import {
   marginMmToPt,
   marginPtToMm,
@@ -22,9 +23,12 @@ import { colorWithOpacity, splitColorOpacity } from '@/utils/colorFormat'
 import type { MessageKey } from '@/i18n/messages'
 
 const pdf = usePdfConvertStore()
+const workspace = useWorkspaceStore()
 const { t } = useI18n()
 
 const paperOptions = PDF_PAPER_OPTIONS
+/** PPT slides are fixed 16:9 landscape — no paper / orientation controls. */
+const showPaperOptions = computed(() => workspace.mode !== 'ppt')
 
 const marginOptions = computed(() => [
   { label: t('convert.pdf.margin.none'), value: 'none' },
@@ -171,12 +175,12 @@ const canRemoveFreeSheet = computed(
       <div class="pdf-group">
         <div class="pdf-group-label">{{ t('convert.pdf.output') }}</div>
 
-        <label class="field field-inline">
+        <label v-if="showPaperOptions" class="field field-inline">
           <span>{{ t('convert.pdf.paper') }}</span>
           <t-select v-model="pdf.paper" :options="paperOptions" />
         </label>
 
-        <div class="field field-inline">
+        <div v-if="showPaperOptions" class="field field-inline">
           <span>{{ t('convert.pdf.orientation') }}</span>
           <t-radio-group v-model="pdf.orientation" variant="primary-filled" class="seg">
             <t-radio-button value="portrait">{{ t('convert.pdf.portrait') }}</t-radio-button>
@@ -359,6 +363,23 @@ const canRemoveFreeSheet = computed(
                   }}</t-radio-button>
                   <t-radio-button value="object">{{
                     t('convert.pdf.watermarkMode.object')
+                  }}</t-radio-button>
+                </t-radio-group>
+              </div>
+            </div>
+
+            <div class="prop-row">
+              <span class="prop-label with-icon">
+                <SvgIcon name="pdfLayout" :size="15" />
+                {{ t('convert.pdf.watermarkScope') }}
+              </span>
+              <div class="prop-controls">
+                <t-radio-group v-model="pdf.watermarkScope" variant="primary-filled" class="wm-seg">
+                  <t-radio-button value="image">{{
+                    t('convert.pdf.watermarkScope.image')
+                  }}</t-radio-button>
+                  <t-radio-button value="page">{{
+                    t('convert.pdf.watermarkScope.page')
                   }}</t-radio-button>
                 </t-radio-group>
               </div>
