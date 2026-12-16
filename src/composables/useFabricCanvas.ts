@@ -145,7 +145,10 @@ export interface FabricCanvasApi {
   canvas: Ref<Canvas | null>
   history: HistoryApi
   mount: (el: HTMLCanvasElement) => void
-  loadFromUrl: (url: string) => Promise<void>
+  loadFromUrl: (
+    url: string,
+    opts?: { isCurrent?: () => boolean },
+  ) => Promise<void>
   /**
    * Swap the main bitmap (keep viewport / history). Used for animation frame
    * changes after baking and for playback scrubbing.
@@ -306,7 +309,12 @@ export interface FabricCanvasApi {
     options?: { isCurrent?: () => boolean },
   ) => Promise<void>
   /** Preview overlay for PDF watermark recipe (non-destructive). */
-  setPdfWatermarkOverlay: (recipe: PdfWatermarkRecipe) => Promise<void>
+  setPdfWatermarkOverlay: (
+    recipe: PdfWatermarkRecipe,
+    opts?: { isCurrent?: () => boolean },
+  ) => Promise<void>
+  /** Abort in-flight PDF watermark overlays (call on leave compose). */
+  invalidatePdfComposeOverlays: () => void
   exportBlob: (mime: ExportFormat, quality?: number) => Promise<Blob>
   getMainImage: () => FabricImage | null
   dispose: () => void
@@ -3145,9 +3153,25 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.requestRenderAll()
   }
 
-  async function loadFromUrl(url: string) {
+  async function loadFromUrl(
+    url: string,
+    opts?: {
+      /**
+       * When false after decode, skip clearing/painting the stage.
+       * Lets callers abort stale work (e.g. leave compose) without blocking UI.
+       */
+      isCurrent?: () => boolean
+    },
+  ) {
     const canvas = canvasRef.value
     if (!canvas) return
+    const stillCurrent = () => opts?.isCurrent?.() !== false
+    if (!stillCurrent()) return
+
+    // Decode off the stage first — stale jobs bail out before mutating pixels.
+    const img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
+    if (!stillCurrent() || canvasRef.value !== canvas) return
+
     canvas.clear()
     annotationClipboard = null
     clearAllCropSnapState()
@@ -3157,7 +3181,6 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     workspace.setShapeBleed(SHAPE_CANVAS_BLEED)
     canvas.clipPath = undefined
     canvas.setViewportTransform([1, 0, 0, 1, 0, 0])
-    const img = await FabricImage.fromURL(url, { crossOrigin: 'anonymous' })
     const width = img.width || 1
     const height = img.height || 1
     ;(img as FabricObject & { ttMain?: boolean }).ttMain = true
@@ -3171,6 +3194,15 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       scaleX: 1,
       scaleY: 1,
     })
+    // Keep meta tied to the bitmap *before* syncDocumentSize. Otherwise a zoom /
+    // bleed watcher can resize Fabric back to the previous browse size while the
+    // document card already shows the new paper size (half-blank compose stage).
+    if (
+      workspace.meta &&
+      (workspace.meta.width !== width || workspace.meta.height !== height)
+    ) {
+      workspace.updateMeta({ width, height })
+    }
     syncDocumentSize(width, height)
     canvas.add(img)
     // Keep document image under overlays
@@ -5825,6 +5857,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     if (!canvas) return
     const stillCurrent = () => options?.isCurrent?.() !== false
+    // Stale after leave/switch: stop immediately — further work is wasted.
+    if (!stillCurrent()) return
 
     const paper = document.createElement('canvas')
     paper.width = Math.max(1, Math.round(paperW))
@@ -5834,11 +5868,12 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, paper.width, paper.height)
     const paperUrl = paper.toDataURL('image/png')
-    await loadFromUrl(paperUrl)
-    // Drop stale multi-refresh work so older jobs cannot paint onto a newer page.
     if (!stillCurrent()) return
-    // Export crop follows meta; keep it aligned with the paper raster.
-    workspace.updateMeta({ width: paper.width, height: paper.height })
+
+    // Decode then paint only while still current (leave restores browse without waiting).
+    // loadFromUrl syncs meta width/height to the paper so card and Fabric stay matched.
+    await loadFromUrl(paperUrl, { isCurrent: stillCurrent })
+    if (!stillCurrent()) return
 
     const live = canvasRef.value
     if (!live) return
@@ -5887,11 +5922,24 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     history.reset(history.snapshot(live))
     setInteractive(isInteractiveMode())
     fitToView()
-    await setPdfWatermarkOverlay(pdfConvert.watermarkRecipe())
+    if (!stillCurrent()) return
+    await setPdfWatermarkOverlay(pdfConvert.watermarkRecipe(), { isCurrent: stillCurrent })
   }
 
   let watermarkPreviewSeq = 0
   let watermarkPreviewTimer: ReturnType<typeof setTimeout> | null = null
+
+  function invalidatePdfComposeOverlays() {
+    watermarkPreviewSeq += 1
+    if (watermarkPreviewTimer) {
+      clearTimeout(watermarkPreviewTimer)
+      watermarkPreviewTimer = null
+    }
+    const canvas = canvasRef.value
+    if (!canvas) return
+    for (const mark of watermarkObjects()) canvas.remove(mark)
+    canvas.requestRenderAll()
+  }
 
   function schedulePdfWatermarkPreviewRefresh() {
     if (watermarkPreviewTimer) clearTimeout(watermarkPreviewTimer)
@@ -5902,14 +5950,22 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     }, 48)
   }
 
-  async function setPdfWatermarkOverlay(recipe: PdfWatermarkRecipe) {
+  async function setPdfWatermarkOverlay(
+    recipe: PdfWatermarkRecipe,
+    opts?: { isCurrent?: () => boolean },
+  ) {
     const canvas = canvasRef.value
     if (!canvas) return
 
     const seq = ++watermarkPreviewSeq
+    const stillCurrent = () =>
+      seq === watermarkPreviewSeq &&
+      isComposeMode(workspace.mode) &&
+      opts?.isCurrent?.() !== false
+
     for (const mark of watermarkObjects()) canvas.remove(mark)
 
-    if (!isComposeMode(workspace.mode)) {
+    if (!stillCurrent()) {
       canvas.requestRenderAll()
       return
     }
@@ -5949,7 +6005,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       },
     ) => {
       const img = await FabricImage.fromURL(dataUrl)
-      if (seq !== watermarkPreviewSeq || canvasRef.value !== canvas) return null
+      // Leave compose may have restored browse — never paint marks onto it.
+      if (!stillCurrent() || canvasRef.value !== canvas) return null
       const overlay = img as OverlayObject
       overlay.ttWatermark = true
       overlay.set({ ...markProps, ...props })
@@ -5970,7 +6027,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
         originX: 'left',
         originY: 'top',
       })
-      if (!overlay || seq !== watermarkPreviewSeq) return
+      if (!overlay || !stillCurrent()) return
       canvas.bringObjectToFront(overlay)
       canvas.requestRenderAll()
       return
@@ -5982,7 +6039,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       .filter((obj): obj is StickerObject => isStickerObject(obj) && Boolean(obj.ttPdfSourceId))
 
     for (const sticker of stickers) {
-      if (seq !== watermarkPreviewSeq) return
+      if (!stillCurrent()) return
       const dispW = Math.max(1, (sticker.width || 1) * (sticker.scaleX || 1))
       const dispH = Math.max(1, (sticker.height || 1) * (sticker.scaleY || 1))
       const angleDeg = sticker.angle ?? 0
@@ -6007,7 +6064,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       if (overlay) canvas.bringObjectToFront(overlay)
     }
 
-    if (seq !== watermarkPreviewSeq) return
+    if (!stillCurrent()) return
     canvas.requestRenderAll()
   }
 
@@ -7445,6 +7502,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     pasteClipboardImageAsSticker,
     composePdfSheet,
     setPdfWatermarkOverlay,
+    invalidatePdfComposeOverlays,
     exportBlob,
     getMainImage,
     dispose,

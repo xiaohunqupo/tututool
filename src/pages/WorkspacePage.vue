@@ -703,7 +703,14 @@ async function refreshPdfCompose() {
   if (!isComposeMode(workspace.mode)) return
   pdfComposeSeq += 1
   if (pdfComposeRunning) {
+    // Coalesce into the running loop, but await it so enterComposeMode
+    // does not finish on a half-painted sheet.
     pdfComposeQueued = true
+    while (pdfComposeRunning) {
+      if (!isComposeMode(workspace.mode)) return
+      await nextTick()
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    }
     return
   }
   pdfComposeRunning = true
@@ -733,27 +740,41 @@ async function refreshPdfCompose() {
         isCurrent: () => seq === pdfComposeSeq && isComposeMode(workspace.mode),
       })
       // Newer page list / index arrived while composing — rebuild once more.
-    } while (pdfComposeQueued || seq !== pdfComposeSeq)
+    } while (
+      isComposeMode(workspace.mode) &&
+      (pdfComposeQueued || seq !== pdfComposeSeq)
+    )
   } finally {
     pdfComposeRunning = false
   }
 }
 
 async function leaveComposeMode() {
-  pdfConvert.clearPages()
+  // Invalidate compose + watermark jobs immediately; restore browse without waiting.
+  pdfComposeSeq += 1
+  pdfComposeQueued = false
+  api.invalidatePdfComposeOverlays()
+  const snap = pdfBrowseMeta.value
+  const browseUrl = workspace.objectUrl
+  pdfBrowseMeta.value = null
+
   editor.activeTool = null
   workspace.setMode('preview')
   api.setInteractive(false)
-  const snap = pdfBrowseMeta.value
-  pdfBrowseMeta.value = null
-  if (snap && workspace.objectUrl) {
+  pdfConvert.clearPages()
+
+  if (snap && browseUrl) {
     workspace.updateMeta({
       width: snap.width,
       height: snap.height,
       size: snap.size,
       type: snap.type,
     })
-    await api.loadFromUrl(workspace.objectUrl)
+    await api.loadFromUrl(browseUrl)
+    // Resume browse autoplay for multi-frame animations.
+    startAnimPlayback()
+  } else {
+    clearPdfStage()
   }
   await nextTick()
   api.fitToView()
@@ -790,7 +811,12 @@ async function enterComposeMode(kind: 'pdf' | 'word' | 'ppt') {
   editor.activeTool = 'pdfLayout'
   api.setInteractive(true)
   if (pdfConvert.stitchMode === 'free') pdfConvert.ensureFreeSheets()
+  // Wait for compose chrome / source list to take layout width before fitting.
+  await nextTick()
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
   await refreshPdfCompose()
+  await nextTick()
+  api.fitToView()
 }
 
 async function enterPdfMode() {
