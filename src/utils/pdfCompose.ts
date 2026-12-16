@@ -242,15 +242,20 @@ function cropWatermarkToRect(
  * - baked + page: burn into each tile + one full-page underlay
  * - object + image: plain tiles + one page-pattern crop object per tile
  * - object + page: plain tiles + one full-page watermark object (above content)
+ *
+ * When `keepOriginalImage` is set, the blob keeps native pixel dimensions while
+ * `left/top/width/height` stay at the on-page display rect (export just scales down).
  */
 export async function rasterizePdfComposeTiles(
   sheet: PdfComposeSheet,
   options?: {
     watermark?: PdfWatermarkRecipe
     quality?: number
+    keepOriginalImage?: boolean
   },
 ): Promise<PdfComposeTilesResult> {
   const quality = options?.quality ?? 0.92
+  const keepOriginalImage = options?.keepOriginalImage ?? false
   const recipe = options?.watermark
   const hasWatermark = Boolean(recipe && recipe.style && recipe.style !== 'none')
   const mode = recipe?.mode ?? 'baked'
@@ -271,41 +276,64 @@ export async function rasterizePdfComposeTiles(
     const { scaleX, scaleY } = itemDisplayScale(item, natW, natH)
     const dispW = Math.max(1, natW * scaleX)
     const dispH = Math.max(1, natH * scaleY)
+    // Bake pixels: native size when preserving; otherwise fit-to-display (legacy).
+    const bakeW = keepOriginalImage ? natW : dispW
+    const bakeH = keepOriginalImage ? natH : dispH
     const angleDeg = item.angle ?? 0
     const rad = (angleDeg * Math.PI) / 180
+    const cos = Math.abs(Math.cos(rad))
+    const sin = Math.abs(Math.sin(rad))
 
-    let tileW: number
-    let tileH: number
+    let bakeTileW: number
+    let bakeTileH: number
     const canvas = document.createElement('canvas')
     const ctx = canvas.getContext('2d')
     if (!ctx) throw new Error('Canvas 不可用')
 
     if (Math.abs(angleDeg) < 0.01) {
-      tileW = Math.max(1, Math.round(dispW))
-      tileH = Math.max(1, Math.round(dispH))
-      canvas.width = tileW
-      canvas.height = tileH
-      ctx.drawImage(img, 0, 0, tileW, tileH)
+      bakeTileW = Math.max(1, Math.round(bakeW))
+      bakeTileH = Math.max(1, Math.round(bakeH))
+      canvas.width = bakeTileW
+      canvas.height = bakeTileH
+      ctx.drawImage(img, 0, 0, bakeTileW, bakeTileH)
     } else {
-      // Bake rotation into the tile; AABB becomes the page rect.
-      const cos = Math.abs(Math.cos(rad))
-      const sin = Math.abs(Math.sin(rad))
-      tileW = Math.max(1, Math.round(dispW * cos + dispH * sin))
-      tileH = Math.max(1, Math.round(dispW * sin + dispH * cos))
-      canvas.width = tileW
-      canvas.height = tileH
-      ctx.translate(tileW / 2, tileH / 2)
+      // Bake rotation into the tile; AABB becomes the page rect when not preserving.
+      bakeTileW = Math.max(1, Math.round(bakeW * cos + bakeH * sin))
+      bakeTileH = Math.max(1, Math.round(bakeW * sin + bakeH * cos))
+      canvas.width = bakeTileW
+      canvas.height = bakeTileH
+      ctx.translate(bakeTileW / 2, bakeTileH / 2)
       ctx.rotate(rad)
-      ctx.drawImage(img, -dispW / 2, -dispH / 2, dispW, dispH)
+      ctx.drawImage(img, -bakeW / 2, -bakeH / 2, bakeW, bakeH)
     }
 
-    const left = item.left - tileW / 2
-    const top = item.top - tileH / 2
+    // Placement always follows the on-page display AABB (may differ from bake size).
+    const placeW =
+      Math.abs(angleDeg) < 0.01
+        ? Math.max(1, Math.round(dispW))
+        : Math.max(1, Math.round(dispW * cos + dispH * sin))
+    const placeH =
+      Math.abs(angleDeg) < 0.01
+        ? Math.max(1, Math.round(dispH))
+        : Math.max(1, Math.round(dispW * sin + dispH * cos))
+    const left = item.left - placeW / 2
+    const top = item.top - placeH / 2
 
     if (bakeIntoTiles && pageWatermark) {
       // Same page pattern for image/page scope — scope only limits where it is applied.
+      // Stretch the display-rect crop onto the bake canvas when sizes differ.
       ctx.setTransform(1, 0, 0, 1, 0, 0)
-      ctx.drawImage(pageWatermark, left, top, tileW, tileH, 0, 0, tileW, tileH)
+      ctx.drawImage(
+        pageWatermark,
+        left,
+        top,
+        placeW,
+        placeH,
+        0,
+        0,
+        bakeTileW,
+        bakeTileH,
+      )
     }
 
     tiles.push({
@@ -313,20 +341,20 @@ export async function rasterizePdfComposeTiles(
       blob: await canvasToBlob(canvas, 'image/jpeg', quality),
       left,
       top,
-      width: tileW,
-      height: tileH,
+      width: placeW,
+      height: placeH,
     })
 
     // Object + image: crop page pattern into an image-sized watermark object.
     if (hasWatermark && mode === 'object' && scope === 'image' && pageWatermark) {
-      const markCanvas = cropWatermarkToRect(pageWatermark, left, top, tileW, tileH)
+      const markCanvas = cropWatermarkToRect(pageWatermark, left, top, placeW, placeH)
       watermarkTiles.push({
         id: `wm-${item.id}`,
         blob: await canvasToBlob(markCanvas, 'image/png'),
         left,
         top,
-        width: tileW,
-        height: tileH,
+        width: placeW,
+        height: placeH,
       })
     }
   }

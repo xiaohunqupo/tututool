@@ -75,6 +75,11 @@ const DEFAULTS = {
   exportKind: 'image' as PdfExportKind,
   /** When exportKind is mixed (图文型): keep OCR text painted over the original glyphs. */
   keepOriginalText: true,
+  /**
+   * Bake tiles at native pixel size; export still places them at the on-page display
+   * rect so PDF/Word/PPT can re-scale without quality loss from fit-to-cell resampling.
+   */
+  keepOriginalImage: false,
   editScope: 'page' as PdfEditScope,
 }
 
@@ -101,6 +106,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   const exportMode = ref<PdfExportMode>(DEFAULTS.exportMode)
   const exportKind = ref<PdfExportKind>(DEFAULTS.exportKind)
   const keepOriginalText = ref(DEFAULTS.keepOriginalText)
+  const keepOriginalImage = ref(DEFAULTS.keepOriginalImage)
   const busy = ref(false)
   /**
    * When true, WorkspacePage skips auto compose refreshes (batch import).
@@ -347,6 +353,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportMode.value = DEFAULTS.exportMode
     exportKind.value = DEFAULTS.exportKind
     keepOriginalText.value = DEFAULTS.keepOriginalText
+    keepOriginalImage.value = DEFAULTS.keepOriginalImage
     editScope.value = DEFAULTS.editScope
   }
 
@@ -443,6 +450,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportMode: PdfExportMode
     exportKind: PdfExportKind
     keepOriginalText?: boolean
+    keepOriginalImage?: boolean
     editScope: PdfEditScope
     sortMode: PdfPageSortMode
     outputPageIndex: number
@@ -491,6 +499,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportMode.value = input.exportMode
     exportKind.value = normalizePdfExportKind(input.exportKind)
     keepOriginalText.value = input.keepOriginalText ?? DEFAULTS.keepOriginalText
+    keepOriginalImage.value = input.keepOriginalImage ?? DEFAULTS.keepOriginalImage
     editScope.value = input.editScope
     sortMode.value = input.sortMode
     freePoses.value = { ...input.freePoses }
@@ -528,6 +537,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
       exportMode: exportMode.value,
       exportKind: exportKind.value,
       keepOriginalText: keepOriginalText.value,
+      keepOriginalImage: keepOriginalImage.value,
       editScope: editScope.value,
       sortMode: sortMode.value,
       outputPageIndex: outputPageIndex.value,
@@ -606,6 +616,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportMode,
     exportKind,
     keepOriginalText,
+    keepOriginalImage,
     busy,
     composeSuspended,
     sortMode,

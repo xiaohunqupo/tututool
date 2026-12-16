@@ -68,6 +68,7 @@ export type WorkspaceSessionPdf = {
   exportMode: PdfExportMode
   exportKind: PdfExportKind
   keepOriginalText?: boolean
+  keepOriginalImage?: boolean
   editScope: 'page' | 'all'
   sortMode: 'custom' | 'name' | 'nameDesc'
   outputPageIndex: number

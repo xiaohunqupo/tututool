@@ -505,6 +505,9 @@ const zh = {
   'convert.pdf.export.mixed': '图文',
   'convert.pdf.export.text': '文字',
   'convert.pdf.keepOriginalText': '保留原文字',
+  'convert.pdf.keepOriginalImage': '保持分辨率',
+  'convert.pdf.keepOriginalImage.hint':
+    '按原始像素烘焙；导出后仅缩小显示，文件内仍是原分辨率，便于在 PDF / Word / PPT 中再调整',
   'convert.pdf.export': '导出',
   'convert.pdf.exporting': '正在导出…',
   'convert.pdf.exported': '已导出',
@@ -1040,6 +1043,9 @@ const en: Record<MessageKey, string> = {
   'convert.pdf.export.mixed': 'Image + text',
   'convert.pdf.export.text': 'Text',
   'convert.pdf.keepOriginalText': 'Keep original text',
+  'convert.pdf.keepOriginalImage': 'Keep resolution',
+  'convert.pdf.keepOriginalImage.hint':
+    'Bake at native resolution; export only scales display size so you can re-adjust in PDF / Word / PPT',
   'convert.pdf.export': 'Export',
   'convert.pdf.exporting': 'Exporting…',
   'convert.pdf.exported': 'Exported',

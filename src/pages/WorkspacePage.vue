@@ -1005,6 +1005,7 @@ async function runComposeExport() {
           await rasterizePdfComposeTiles(sheet, {
             watermark,
             quality: 0.92,
+            keepOriginalImage: pdfConvert.keepOriginalImage,
           })
         throwIfPdfExportAborted()
         const overlays =

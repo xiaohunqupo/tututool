@@ -233,6 +233,15 @@ const canRemoveFreeSheet = computed(
           <span>{{ t('convert.pdf.keepOriginalText') }}</span>
           <t-switch v-model="pdf.keepOriginalText" size="small" />
         </div>
+
+        <div v-if="pdf.exportKind !== 'text'" class="field field-inline">
+          <span>
+            <TtTooltip :content="t('convert.pdf.keepOriginalImage.hint')">
+              <span>{{ t('convert.pdf.keepOriginalImage') }}</span>
+            </TtTooltip>
+          </span>
+          <t-switch v-model="pdf.keepOriginalImage" size="small" />
+        </div>
       </div>
 
       <div class="pdf-group">

@@ -340,6 +340,7 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
         pdfConvert.exportMode,
         pdfConvert.exportKind,
         pdfConvert.keepOriginalText,
+        pdfConvert.keepOriginalImage,
         pdfConvert.outputPageIndex,
         pdfConvert.sortMode,
         pdfConvert.activeSourceId,
