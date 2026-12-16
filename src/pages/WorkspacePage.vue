@@ -805,6 +805,15 @@ async function enterPptMode() {
   await enterComposeMode('ppt')
 }
 
+/** Switch PDF ↔ Word ↔ PPT in place; keep sources and layout settings. */
+async function switchComposeKind(kind: 'pdf' | 'word' | 'ppt') {
+  if (!isComposeMode(workspace.mode) || workspace.mode === kind || pdfConvert.busy) return
+  workspace.setMode(kind)
+  editor.activeTool = 'pdfLayout'
+  api.setInteractive(true)
+  await refreshPdfCompose()
+}
+
 /** Persist across refresh for standalone app; skip embed / host-provided file. */
 const sessionEnabled = computed(
   () => !props.embedded && (props.initialFile == null || props.initialFile === ''),
@@ -1589,6 +1598,7 @@ watch(
       :kind="composeChromeKind"
       @back="leaveComposeMode"
       @reset="resetComposeWorkspace"
+      @switch="switchComposeKind"
       @export="runComposeExport"
     />
     <EditChrome
