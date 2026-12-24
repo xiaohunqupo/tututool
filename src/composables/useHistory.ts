@@ -12,6 +12,7 @@ const HISTORY_PROPS = [
   'ttStickerShape',
   'ttStickerCornerRadius',
   'ttStickerFill',
+  'ttPdfSourceId',
 ]
 
 export type HistoryFlags = { canUndo: boolean; canRedo: boolean }

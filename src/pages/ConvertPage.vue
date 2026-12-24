@@ -24,6 +24,7 @@ import {
 import { defaultIcoEncodeOptions, type IcoColorDepth, type IcoSize } from '@/utils/icoOptions'
 import type { ExportFormat, ThemePreference } from '@/types'
 import { useThemeStore } from '@/stores/theme'
+import { setPublicAssetBase } from '@/utils/publicAssetBase'
 import { MessagePlugin } from 'tdesign-vue-next'
 
 const props = withDefaults(
@@ -32,12 +33,15 @@ const props = withDefaults(
     initialFile?: File | string | null
     embedded?: boolean
     intent?: 'convert' | 'compress'
+    /** Directory that holds `fonts/`, `tessdata/`, and `tesseract/`. Default relative `./`. */
+    assetBase?: string | null
   }>(),
   {
     theme: undefined,
     initialFile: null,
     embedded: false,
     intent: 'convert',
+    assetBase: null,
   },
 )
 
@@ -72,6 +76,14 @@ watch(
   () => props.theme,
   (t) => {
     if (t) themeStore.setPreference(t)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.assetBase,
+  (base) => {
+    if (base != null && base !== '') setPublicAssetBase(base)
   },
   { immediate: true },
 )

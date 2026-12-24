@@ -26,6 +26,7 @@ import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useAnimationStore, type AnimationFrame } from '@/stores/animation'
 import { useThemeStore } from '@/stores/theme'
 import { useI18n } from '@/composables/useI18n'
+import { setPublicAssetBase } from '@/utils/publicAssetBase'
 import { useWorkspaceSession } from '@/composables/useWorkspaceSession'
 import {
   copyImageBlob,
@@ -53,7 +54,13 @@ import {
   tableToXlsx,
 } from '@/utils/officeExport'
 import { exportPdfFromSheetImages } from '@/utils/pdfExport'
+import { loadPdfExportFontBytes, setPdfExportFontFile } from '@/utils/pdfExportFont'
 import { buildPdfComposeSheet, rasterizePdfComposeTiles } from '@/utils/pdfCompose'
+import {
+  materializeComposeSheetEdit,
+  rasterizeComposeOverlays,
+} from '@/utils/composeEditApply'
+import type { PdfEditScope } from '@/stores/pdfConvert'
 import { PPT_SLIDE_SIZE_PT } from '@/utils/pdfLayouts'
 import {
   overlayGlyphsForSheet,
@@ -69,11 +76,14 @@ const props = withDefaults(
     theme?: ThemePreference
     initialFile?: File | string | null
     embedded?: boolean
+    /** Directory that holds `fonts/`, `tessdata/`, and `tesseract/`. Default relative `./`. */
+    assetBase?: string | null
   }>(),
   {
     theme: undefined,
     initialFile: null,
     embedded: false,
+    assetBase: null,
   },
 )
 
@@ -135,6 +145,11 @@ async function applyPanelEdits() {
   const savedH = workspace.meta?.height
   try {
     await api.commitPendingEdits({ history: true })
+    if (isComposeMode(workspace.mode)) {
+      captureComposeEdits()
+      workspace.markDirty()
+      return
+    }
     const recipe = api.takePendingAdjustRecipe()
     if (recipe && animation.active && animation.frameCount > 1 && workspace.mode === 'edit') {
       await flushAdjustRecipeToAllFrames(recipe)
@@ -198,6 +213,14 @@ watch(
   () => props.theme,
   (t) => {
     if (t) themeStore.setPreference(t)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => props.assetBase,
+  (base) => {
+    if (base != null && base !== '') setPublicAssetBase(base)
   },
   { immediate: true },
 )
@@ -764,8 +787,25 @@ function clearPdfStage() {
   canvas.requestRenderAll()
 }
 
+let lastComposedPageIndex = 0
+let lastComposeScope: PdfEditScope = 'page'
+let composeEditReplayLock = false
+let composeStageReady = false
+
+function captureComposeEdits(pageIndex = lastComposedPageIndex, scope = lastComposeScope) {
+  if (!isComposeMode(workspace.mode) || composeEditReplayLock || !composeStageReady) return
+  if (!pdfConvert.pageCount) return
+  pdfConvert.storeComposeEdit(scope, pageIndex, api.snapshotComposeEdits())
+}
+
+async function replayComposeEdits(pageIndex = pdfConvert.outputPageIndex) {
+  if (!isComposeMode(workspace.mode)) return
+  await api.applyComposeEdits(pdfConvert.resolvedComposeEdit(pageIndex))
+}
+
 async function refreshPdfCompose() {
   if (!isComposeMode(workspace.mode)) return
+  if (!pdfComposeRunning) captureComposeEdits()
   pdfComposeSeq += 1
   if (pdfComposeRunning) {
     // Coalesce into the running loop, but await it so enterComposeMode
@@ -784,6 +824,7 @@ async function refreshPdfCompose() {
     do {
       pdfComposeQueued = false
       seq = pdfComposeSeq
+      if (composeStageReady) captureComposeEdits()
       // Empty source list: stay in compose mode, just clear the preview stage.
       if (!pdfConvert.pageCount || !pdfConvert.outputPageCount) {
         if (seq === pdfComposeSeq) clearPdfStage()
@@ -801,9 +842,20 @@ async function refreshPdfCompose() {
         freePoses: pdfConvert.freePoses,
         freeSheets: pdfConvert.freeSheets,
       })
-      await api.composePdfSheet(sheet.paperW, sheet.paperH, sheet.items, {
-        isCurrent: () => seq === pdfComposeSeq && isComposeMode(workspace.mode),
-      })
+      composeEditReplayLock = true
+      try {
+        await api.composePdfSheet(sheet.paperW, sheet.paperH, sheet.items, {
+          isCurrent: () => seq === pdfComposeSeq && isComposeMode(workspace.mode),
+        })
+        if (seq === pdfComposeSeq && isComposeMode(workspace.mode)) {
+          await replayComposeEdits(pdfConvert.outputPageIndex)
+          lastComposedPageIndex = pdfConvert.outputPageIndex
+          lastComposeScope = pdfConvert.editScope
+          composeStageReady = true
+        }
+      } finally {
+        composeEditReplayLock = false
+      }
       // Newer page list / index arrived while composing — rebuild once more.
     } while (
       isComposeMode(workspace.mode) &&
@@ -826,6 +878,7 @@ async function leaveComposeMode() {
   editor.activeTool = null
   workspace.setMode('preview')
   api.setInteractive(false)
+  composeStageReady = false
   pdfConvert.clearPages()
 
   if (snap && browseUrl) {
@@ -849,6 +902,7 @@ async function leaveComposeMode() {
 async function resetComposeWorkspace() {
   if (pdfConvert.busy || !isComposeMode(workspace.mode)) return
   pdfConvert.resetAll()
+  setPdfExportFontFile(null)
   editor.activeTool = 'pdfLayout'
   workspace.markDirty(false)
   clearPdfStage()
@@ -875,6 +929,9 @@ async function enterComposeMode(kind: 'pdf' | 'word' | 'ppt') {
   workspace.setMode(kind)
   editor.activeTool = 'pdfLayout'
   api.setInteractive(true)
+  lastComposedPageIndex = 0
+  lastComposeScope = pdfConvert.editScope
+  composeStageReady = false
   if (pdfConvert.stitchMode === 'free') pdfConvert.ensureFreeSheets()
   // Wait for compose chrome / source list to take layout width before fitting.
   await nextTick()
@@ -918,6 +975,7 @@ const {
   enabled: sessionEnabled,
   api,
   refreshPdfCompose,
+  captureComposeEdits,
   onRestored: () => {
     MessagePlugin.info(t('session.restored'))
     // Preview restore of a multi-frame animation should behave like a fresh open.
@@ -973,9 +1031,15 @@ async function runComposeExport() {
   pdfExportVisible.value = true
 
   let revokePrepared: (() => void) | null = null
+  const revokeFilterUrls: Array<() => void> = []
   try {
     const kind = pdfConvert.exportKind
     const needsOcr = kind === 'mixed' || kind === 'text'
+    let pdfFontBytes: Uint8Array | null = null
+    if (exportTarget === 'pdf' && needsOcr) {
+      pdfFontBytes = await loadPdfExportFontBytes(pdfConvert.exportFontFamily)
+    }
+    captureComposeEdits()
     let exportPages = pdfConvert.pages
     let wordsById: Record<string, import('@/utils/ocrTable').OcrWord[]> = {}
     let textLinesById: Record<string, string[]> = {}
@@ -1040,7 +1104,11 @@ async function runComposeExport() {
       const base = needsOcr ? 20 : 0
       const span = needsOcr ? 65 : 85
       pdfExportProgress.value = Math.round(base + ((i + 0.35) / total) * span)
-      const sheet = buildPdfComposeSheet(exportPages, {
+      const pageEdit = pdfConvert.resolvedComposeEdit(i)
+      const sourcePages = pdfConvert.pages
+      const filtered = await materializeComposeSheetEdit(pageEdit, sourcePages)
+      revokeFilterUrls.push(filtered.revoke)
+      const sheet = buildPdfComposeSheet(filtered.pages, {
         paper: pdfConvert.paper,
         orientation: pdfConvert.orientation,
         sizePt: composeSizeOverride(),
@@ -1073,6 +1141,21 @@ async function runComposeExport() {
             keepOriginalImage: pdfConvert.keepOriginalImage,
           })
         throwIfPdfExportAborted()
+        const overlayBlob = await rasterizeComposeOverlays(
+          pageEdit.overlays,
+          sheet.paperW,
+          sheet.paperH,
+        )
+        if (overlayBlob) {
+          tiles.push({
+            id: `compose-overlay-${i}`,
+            blob: overlayBlob,
+            left: 0,
+            top: 0,
+            width: sheet.paperW,
+            height: sheet.paperH,
+          })
+        }
         const overlays =
           kind === 'mixed'
             ? overlayGlyphsForSheet(sheet.items, pageById, wordsById)
@@ -1100,6 +1183,7 @@ async function runComposeExport() {
       exportKind: pdfConvert.exportKind,
       keepOriginalText: pdfConvert.keepOriginalText,
       fileStem: fileStemName,
+      fontBytes: pdfFontBytes,
     }
     const result =
       exportTarget === 'word'
@@ -1142,6 +1226,7 @@ async function runComposeExport() {
     }
   } finally {
     revokePrepared?.()
+    for (const revoke of revokeFilterUrls) revoke()
     pdfConvert.busy = false
     pdfExportAbort = false
   }
@@ -1626,6 +1711,22 @@ watch(
   },
 )
 
+watch(
+  () => pdfConvert.editScope,
+  async (next, prev) => {
+    if (!isComposeMode(workspace.mode) || next === prev) return
+    captureComposeEdits(lastComposedPageIndex, prev)
+    pdfConvert.reconcileEditScope(prev, next)
+    lastComposeScope = next
+    composeEditReplayLock = true
+    try {
+      await replayComposeEdits()
+    } finally {
+      composeEditReplayLock = false
+    }
+  },
+)
+
 let watermarkTimer: ReturnType<typeof setTimeout> | null = null
 watch(
   () =>
@@ -1670,6 +1771,10 @@ watch(
   () => editor.activeTool,
   async () => {
     if (skipToolBake || animationBusy) return
+    if (isComposeMode(workspace.mode)) {
+      captureComposeEdits()
+      return
+    }
     if (!animation.active || workspace.mode !== 'edit') return
     try {
       await nextTick()

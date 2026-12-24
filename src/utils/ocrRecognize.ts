@@ -1,5 +1,6 @@
 import { ConvertActionError } from '@/utils/convertErrors'
 import { wordsToTable, type OcrWord } from '@/utils/ocrTable'
+import { resolvePublicAssetUrl } from '@/utils/publicAssetBase'
 
 type OcrWordBox = {
   text?: string
@@ -60,9 +61,9 @@ let loadGeneration = 0
 let progressHandler: ((info: OcrProgress) => void) | null = null
 let loadProgressHandler: ((info: OcrLoadProgress) => void) | null = null
 
-/** Site-local asset root (respects Vite `base`, e.g. GitHub Pages). */
+/** Public asset directory under the host-set (or default relative) base. */
 function publicAsset(dir: string) {
-  return `${import.meta.env.BASE_URL}${dir}`.replace(/\/$/, '')
+  return resolvePublicAssetUrl(dir).replace(/\/$/, '')
 }
 
 function abortError() {

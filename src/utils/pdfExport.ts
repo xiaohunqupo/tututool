@@ -5,8 +5,8 @@ import {
 import { blobToFlatCanvas, canvasToJpegBytes } from '@/utils/flatCanvas'
 import {
   drawPdfTextSafe,
-  embedCjkFont,
   embedLatinFont,
+  embedPdfExportFont,
   safeWidthOfMixedText,
 } from '@/utils/pdfFont'
 import { PDF_COMPOSE_SCALE, type PdfComposeTile } from '@/utils/pdfCompose'
@@ -43,6 +43,8 @@ export type PdfExportOptions = {
   exportKind: PdfExportKind
   keepOriginalText?: boolean
   fileStem: string
+  /** User-selected font bytes; omitted → bundled open-source CJK face. */
+  fontBytes?: Uint8Array | null
 }
 
 type PdfLib = typeof import('pdf-lib')
@@ -231,7 +233,13 @@ export async function exportPdfFromSheetImages(
   sheets: PdfSheetImage[],
   options: Pick<
     PdfExportOptions,
-    'paper' | 'orientation' | 'exportMode' | 'exportKind' | 'fileStem' | 'keepOriginalText'
+    | 'paper'
+    | 'orientation'
+    | 'exportMode'
+    | 'exportKind'
+    | 'fileStem'
+    | 'keepOriginalText'
+    | 'fontBytes'
   >,
 ): Promise<PdfExportResult> {
   if (!sheets.length) throw new Error('没有可导出的页面')
@@ -244,13 +252,13 @@ export async function exportPdfFromSheetImages(
     const { PDFDocument } = await import('pdf-lib')
     const pdf = await PDFDocument.create()
     if (kind === 'text') {
-      const font = (await embedCjkFont(pdf)) as PdfFont
+      const font = (await embedPdfExportFont(pdf, options.fontBytes)) as PdfFont
       const latinFont = (await embedLatinFont(pdf)) as PdfFont
       for (const sheet of subset) {
         await appendTextSheet(pdf, font, latinFont, sheet.textLines ?? [], size)
       }
     } else {
-      const font = kind === 'mixed' ? ((await embedCjkFont(pdf)) as PdfFont) : null
+      const font = kind === 'mixed' ? ((await embedPdfExportFont(pdf, options.fontBytes)) as PdfFont) : null
       const latinFont = kind === 'mixed' ? ((await embedLatinFont(pdf)) as PdfFont) : null
       for (const sheet of subset) {
         await appendMixedSheet(pdf, font, latinFont, sheet, size, keepOriginalText)

@@ -69,7 +69,13 @@ export type WorkspaceSessionPdf = {
   exportKind: PdfExportKind
   keepOriginalText?: boolean
   keepOriginalImage?: boolean
+  exportFontFamily?: string
   editScope: 'page' | 'all'
+  composeAllEdit?: { overlays: Record<string, unknown>[]; filters: Record<string, unknown>[] }
+  composePageEdits?: Record<
+    string,
+    { overlays: Record<string, unknown>[]; filters: Record<string, unknown>[] }
+  >
   sortMode: 'custom' | 'name' | 'nameDesc'
   outputPageIndex: number
   freePoses: Record<string, WorkspaceSessionFreePose>

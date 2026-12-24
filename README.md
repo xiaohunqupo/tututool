@@ -18,14 +18,19 @@
 ## Features
 
 - **Preview** — open, print, convert, compress, copy, delete, zoom, fullscreen
-- **Edit** — adjust (crop / flip / rotate / resize), add (text / shapes / draw / icons), enhance, filters, color
-- **History** — undo / redo; open HEIC / TIFF / AVIF / GIF / APNG / BMP / ICO / SVG; export PNG / JPG / WebP / AVIF / GIF / APNG / BMP / TIFF / ICO; edit animated GIF/APNG frames
+- **Edit** — common shortcuts, adjust (crop / flip / rotate / resize), add (text / shapes / draw / icons), filters, color, remove (background / watermark). Panel **Apply** commits the current tool and stays on it; switching tools also applies
+- **Compose** — PDF / Word / PPT share one layout workspace (source list, template/free stitch, paper, watermark, image / mixed / text export, local OCR). Add / filter / color edits go on a per-page or all-pages stack and are replayed on page switch and export
+- **Convert extras** — Excel, extract text, extract ID/card, scan look
+- **History & session** — undo / redo; standalone refresh restores the last draft (not in embed mode)
+- **Formats** — open HEIC / TIFF / AVIF / GIF / APNG / BMP / ICO / SVG; export PNG / JPG / WebP / AVIF / GIF / APNG / BMP / TIFF / ICO; edit animated GIF/APNG frames
 - **Theming** — light / dark, Chinese / English
 - **Embeddable** — Vue component or iframe
 
 ## Tech Stack
 
-Vue 3 · Vite · TDesign Vue Next · Fabric.js · Pinia · Vue Router · heic2any · utif2 · gifenc
+Vue 3 · Vite · TDesign Vue Next · Fabric.js 7 · Pinia · Vue Router · pdf-lib · docx · pptxgenjs · tesseract.js · OpenCV.js · heic2any · utif2 · gifenc · gifuct-js · upng-js
+
+OCR, tessdata, and CJK PDF fonts are served from `public/` with **relative** URLs (default base `./`). A host can set the asset root with the `assetBase` prop or `setPublicAssetBase('/your/static/root/')` if those files are not next to the page. The official library ships only open-source fonts; embedding licensed system or user-supplied fonts is the user's responsibility.
 
 ## Getting Started
 
@@ -99,12 +104,13 @@ Embed theme rules (see [docs/需求规定.md](./docs/需求规定.md) §D):
 | `theme` | `'light' \| 'dark' \| 'system'` | Color scheme |
 | `initialFile` | `File \| string \| null` | Local file or image URL |
 | `embedded` | `boolean` | Hide brand chrome; scope theme to `.tt-page` |
+| `assetBase` | `string \| null` | Directory for `fonts/`, `tessdata/`, `tesseract/`. Default `./` |
 
 #### Events
 
 `ready` · `saved` · `close` · `error`
 
-Also exported: `ConvertPage`, `useThemeStore`, `useLocaleStore`, and related workspace stores.
+Also exported: `ConvertPage`, `useThemeStore`, `useLocaleStore`, `setPublicAssetBase`, `getPublicAssetBase`, and related workspace stores.
 
 ### Via iframe
 
@@ -134,9 +140,13 @@ Convert / compress page:
 | `npm run preview` | Preview the SPA build |
 | `npm run lint` | ESLint |
 | `npm run format` | Prettier |
+| `npm run bake:filter-previews` | Bake filter preset thumbnails |
+| `npm run test:unit` | Node unit tests |
 | `npm run test:e2e` | Playwright e2e (crop/rotate matrix + image formats) |
+| `npm run test` | Unit tests, then e2e |
 
 Format open/save manual checklist: [docs/格式测试流程.md](./docs/格式测试流程.md).  
+Product behavior: [docs/需求规定.md](./docs/需求规定.md).  
 Product roadmap: [docs/路线图.md](./docs/路线图.md).
 
 ## Project Layout

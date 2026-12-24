@@ -1,4 +1,5 @@
 import fontkit from '@pdf-lib/fontkit'
+import { onPublicAssetBaseChange, resolvePublicAssetUrl } from '@/utils/publicAssetBase'
 
 type PdfDoc = {
   registerFontkit: (kit: typeof fontkit) => void
@@ -15,18 +16,27 @@ let fontBytesPromise: Promise<Uint8Array> | null = null
 
 /** Open CJK faces shipped under /public/fonts (subset-embedded into PDF). */
 const FONT_CANDIDATES = [
-  '/fonts/LXGW975HazyGoSC-Regular.ttf',
-  '/fonts/NotoSansSC-Regular.otf',
-  '/fonts/SourceHanSansSC-Regular.otf',
+  'fonts/LXGW975HazyGoSC-Regular.ttf',
+  'fonts/NotoSansSC-Regular.otf',
+  'fonts/SourceHanSansSC-Regular.otf',
 ]
+
+onPublicAssetBaseChange(() => {
+  fontBytesPromise = null
+})
+
+/** Relative font URL under the host-set (or default `./`) public asset base. */
+function publicFontUrl(path: string) {
+  return resolvePublicAssetUrl(path)
+}
 
 async function loadFontBytes(): Promise<Uint8Array> {
   if (!fontBytesPromise) {
     fontBytesPromise = (async () => {
       let lastError: unknown
-      for (const url of FONT_CANDIDATES) {
+      for (const path of FONT_CANDIDATES) {
         try {
-          const res = await fetch(url)
+          const res = await fetch(publicFontUrl(path))
           if (!res.ok) throw new Error(`HTTP ${res.status}`)
           const buffer = await res.arrayBuffer()
           if (buffer.byteLength < 10_000) throw new Error('font too small')
@@ -37,7 +47,7 @@ async function loadFontBytes(): Promise<Uint8Array> {
       }
       throw lastError instanceof Error
         ? lastError
-        : new Error('无法加载中文字体，文字型导出需要 /fonts 下的开源 CJK 字体')
+        : new Error('无法加载中文字体，文字型导出需要站点 fonts 目录下的开源 CJK 字体')
     })().catch((error) => {
       fontBytesPromise = null
       throw error
@@ -46,16 +56,25 @@ async function loadFontBytes(): Promise<Uint8Array> {
   return fontBytesPromise
 }
 
-/** Embed a CJK-capable font into a pdf-lib document (subset when possible). */
-export async function embedCjkFont(pdf: PdfDoc) {
+async function embedFontBytes(pdf: PdfDoc, bytes: Uint8Array) {
   pdf.registerFontkit(fontkit)
-  const bytes = await loadFontBytes()
   try {
     return await pdf.embedFont(bytes, { subset: true })
   } catch {
     // TTC / some OTFs reject subsetting — embed the full face.
     return await pdf.embedFont(bytes)
   }
+}
+
+/** Embed a CJK-capable font into a pdf-lib document (subset when possible). */
+export async function embedCjkFont(pdf: PdfDoc) {
+  return embedFontBytes(pdf, await loadFontBytes())
+}
+
+/** Embed user-selected bytes, or the bundled open-source CJK face when bytes are omitted. */
+export async function embedPdfExportFont(pdf: PdfDoc, bytes?: Uint8Array | null) {
+  if (bytes?.byteLength) return embedFontBytes(pdf, bytes)
+  return embedCjkFont(pdf)
 }
 
 type MeasurableFont = {

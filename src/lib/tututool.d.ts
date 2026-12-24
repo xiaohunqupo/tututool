@@ -76,6 +76,8 @@ type WorkspacePageProps = {
   theme?: ThemePreference
   initialFile?: File | string | null
   embedded?: boolean
+  /** Directory that holds `fonts/`, `tessdata/`, and `tesseract/`. Default relative `./`. */
+  assetBase?: string | null
 }
 
 type ConvertPageProps = {
@@ -83,6 +85,8 @@ type ConvertPageProps = {
   initialFile?: File | string | null
   embedded?: boolean
   intent?: 'convert' | 'compress'
+  /** Directory that holds `fonts/`, `tessdata/`, and `tesseract/`. Default relative `./`. */
+  assetBase?: string | null
 }
 
 export const WorkspacePage: DefineComponent<WorkspacePageProps>
@@ -106,3 +110,6 @@ export declare function useLocaleStore(): {
 export declare function useWorkspaceStore(): Record<string, unknown>
 export declare function useEditorStore(): Record<string, unknown>
 export declare function useConvertStore(): Record<string, unknown>
+
+export declare function getPublicAssetBase(): string
+export declare function setPublicAssetBase(base: string | null | undefined): void

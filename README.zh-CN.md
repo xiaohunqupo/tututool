@@ -18,14 +18,19 @@
 ## 功能
 
 - **预览** — 打开、打印、转换、压缩、复制、删除、缩放、全屏
-- **编辑** — 常用、调整（裁剪 / 翻转 / 旋转 / 尺寸）、添加（文字 / 形状 / 绘制 / 图标）、滤镜、色彩、移除
-- **历史** — 撤销 / 重做；打开 HEIC / TIFF / AVIF / GIF / APNG / BMP / ICO / SVG；导出 PNG / JPG / WebP / AVIF / GIF / APNG / BMP / TIFF / ICO；编辑 GIF/APNG 多帧
+- **编辑** — 常用、调整（裁剪 / 翻转 / 旋转 / 尺寸）、添加（文字 / 形状 / 绘制 / 图标）、滤镜、色彩、移除（背景 / 水印）。面板「应用」提交当前工具并留在本工具；切换工具同样会应用
+- **排版导出** — PDF / Word / PPT 共用 compose 工作区（源列表、模板/自由拼接、纸型、水印、图片/图文/文字导出、本地 OCR）。添加 / 滤镜 / 色彩写入当页或全部操作栈，切页与导出时回放合成
+- **其它转换** — 转为 Excel、提取纯文字、提取卡证、生成扫描件
+- **历史与会话** — 撤销 / 重做；独立站刷新恢复上次草稿（嵌入模式不恢复）
+- **格式** — 打开 HEIC / TIFF / AVIF / GIF / APNG / BMP / ICO / SVG；导出 PNG / JPG / WebP / AVIF / GIF / APNG / BMP / TIFF / ICO；编辑 GIF/APNG 多帧
 - **外观** — 浅色 / 深色，中文 / English
 - **嵌入** — Vue 组件或 iframe
 
 ## 技术栈
 
-Vue 3 · Vite · TDesign Vue Next · Fabric.js · Pinia · Vue Router · heic2any · utif2 · gifenc · gifuct-js · upng-js
+Vue 3 · Vite · TDesign Vue Next · Fabric.js 7 · Pinia · Vue Router · pdf-lib · docx · pptxgenjs · tesseract.js · OpenCV.js · heic2any · utif2 · gifenc · gifuct-js · upng-js
+
+OCR、tessdata 与 PDF 中文字体放在 `public/`，默认用**相对路径**（基准 `./`）。若这些文件不在当前页旁边，宿主可用 `assetBase` 属性或 `setPublicAssetBase('/your/static/root/')` 指定基准目录。官方库只携带开源字体；系统字体或用户自备字体的嵌入授权由用户自行负责。
 
 ## 快速开始
 
@@ -99,12 +104,13 @@ app.mount('#app')
 | `theme` | `'light' \| 'dark' \| 'system'` | 配色 |
 | `initialFile` | `File \| string \| null` | 本地文件或图片 URL |
 | `embedded` | `boolean` | 嵌入模式（精简品牌区；主题隔离到 `.tt-page`） |
+| `assetBase` | `string \| null` | `fonts/`、`tessdata/`、`tesseract/` 所在目录。默认 `./` |
 
 #### 事件
 
 `ready` · `saved` · `close` · `error`
 
-同时导出：`ConvertPage`、`useThemeStore`、`useLocaleStore` 及相关 workspace store。
+同时导出：`ConvertPage`、`useThemeStore`、`useLocaleStore`、`setPublicAssetBase`、`getPublicAssetBase` 及相关 workspace store。
 
 ### 通过 iframe 嵌入
 
@@ -134,9 +140,13 @@ app.mount('#app')
 | `npm run preview` | 预览 SPA 构建产物 |
 | `npm run lint` | ESLint |
 | `npm run format` | Prettier |
+| `npm run bake:filter-previews` | 烘焙滤镜预设缩略图 |
+| `npm run test:unit` | Node 单元测试 |
 | `npm run test:e2e` | Playwright e2e（裁剪/旋转矩阵 + 图片格式） |
+| `npm run test` | 先单元测试，再 e2e |
 
 打开/保存格式手工清单见 [docs/格式测试流程.md](./docs/格式测试流程.md)。  
+产品行为见 [docs/需求规定.md](./docs/需求规定.md)。  
 产品版本规划见 [docs/路线图.md](./docs/路线图.md)。
 
 ## 目录结构

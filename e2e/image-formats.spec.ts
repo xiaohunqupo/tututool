@@ -66,6 +66,26 @@ test.describe('image open / save formats', () => {
     }
   })
 
+  test('convert menu lists compose and OCR extras', async ({ page }) => {
+    await page.goto('/')
+    await loadFixtureViaInput(page)
+    await expect(page.getByRole('button', { name: '编辑' })).toBeVisible({ timeout: 15_000 })
+
+    await page.getByRole('button', { name: '转换' }).click()
+    for (const label of [
+      '转为PDF',
+      '转为Word',
+      '转为PPT',
+      '转为Excel',
+      '提取纯文字',
+      '转换格式',
+      '提取卡证',
+      '生成扫描件',
+    ]) {
+      await expect(page.getByRole('menuitem', { name: label })).toBeVisible()
+    }
+  })
+
   test('convert dialog lists formats and downloads JPEG', async ({ page }) => {
     await page.goto('/')
     await loadFixtureViaInput(page)

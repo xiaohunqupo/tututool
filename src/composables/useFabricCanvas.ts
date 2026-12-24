@@ -13,6 +13,7 @@ import {
   Path,
   Polygon,
   filters,
+  util,
   type FabricObject,
   type TPointerEvent,
 } from 'fabric'
@@ -40,6 +41,11 @@ import { useAnimationStore } from '@/stores/animation'
 import { createHistory, type HistoryApi } from '@/composables/useHistory'
 import { applyFabricImageFilters } from '@/utils/fabricFilterBackend'
 import { isComposeMode, type AnnotateLayout, type ExportFormat, type StickerShape } from '@/types'
+import {
+  emptyComposeSheetEdit,
+  type ComposeSheetEdit,
+} from '@/utils/composeEditStack'
+import { restoreComposeFilters } from '@/utils/composeEditApply'
 import { getFilterPreset, type FilterOp } from '@/utils/filterPresets'
 import {
   applyMattingAction,
@@ -311,6 +317,8 @@ export interface FabricCanvasApi {
     items: PdfComposeItem[],
     options?: { isCurrent?: () => boolean },
   ) => Promise<void>
+  snapshotComposeEdits: () => ComposeSheetEdit
+  applyComposeEdits: (edit: ComposeSheetEdit) => Promise<void>
   /** Preview overlay for PDF watermark recipe (non-destructive). */
   setPdfWatermarkOverlay: (
     recipe: PdfWatermarkRecipe,
@@ -516,9 +524,26 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     if (!canvas) return [] as FabricObject[]
     return canvas.getObjects().filter((obj) => {
-      const o = obj as OverlayObject
-      return !o.ttMain && !o.ttGhost && !o.ttWatermark
+      const o = obj as OverlayObject & { ttPdfSourceId?: string }
+      return !o.ttMain && !o.ttGhost && !o.ttWatermark && !o.ttPdfSourceId
     })
+  }
+
+  function pdfSourceImages() {
+    const canvas = canvasRef.value
+    if (!canvas) return [] as FabricImage[]
+    return canvas.getObjects().filter((obj): obj is FabricImage => {
+      return obj instanceof FabricImage && Boolean((obj as { ttPdfSourceId?: string }).ttPdfSourceId)
+    })
+  }
+
+  function composeFilterTargets(): FabricImage[] {
+    if (isComposeMode(workspace.mode)) {
+      const sources = pdfSourceImages()
+      if (sources.length) return sources
+    }
+    const main = getMainImage()
+    return main ? [main] : []
   }
 
   function clearStickerGhost() {
@@ -3514,6 +3539,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
 
   async function commitPendingEdits(opts?: { history?: boolean }) {
     if (isCropping()) await applyCrop()
+    // Compose keeps overlays on the paper; the edit stack replays them per page.
+    if (isComposeMode(workspace.mode)) return
     // Frame-bake / cache paths pass history:false; panel Apply keeps a undo step.
     if (annotationObjects().length > 0) {
       await flattenAnnotationsIntoMain({ history: opts?.history === true })
@@ -6053,6 +6080,58 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     await setPdfWatermarkOverlay(pdfConvert.watermarkRecipe(), { isCurrent: stillCurrent })
   }
 
+  const COMPOSE_EDIT_PROPS = [
+    'ttMain',
+    'ttAnnotateKind',
+    'ttSticker',
+    'ttStickerRemovedBg',
+    'ttStickerBgColor',
+    'ttStickerShape',
+    'ttStickerCornerRadius',
+    'ttStickerFill',
+    'ttPdfSourceId',
+    'ttWatermark',
+    'ttGhost',
+  ]
+
+  function snapshotComposeEdits(): ComposeSheetEdit {
+    const canvas = canvasRef.value
+    if (!canvas || !isComposeMode(workspace.mode)) return emptyComposeSheetEdit()
+    const raw = canvas.toObject(COMPOSE_EDIT_PROPS) as {
+      objects?: Array<Record<string, unknown>>
+    }
+    const overlays = (raw.objects ?? []).filter((obj) => {
+      return !obj.ttMain && !obj.ttGhost && !obj.ttWatermark && !obj.ttPdfSourceId
+    })
+    const source = pdfSourceImages()[0]
+    const filters = (source?.filters ?? []).map((filter) =>
+      (filter as { toObject?: () => Record<string, unknown> }).toObject
+        ? ((filter as { toObject: () => Record<string, unknown> }).toObject() as Record<
+            string,
+            unknown
+          >)
+        : ({ type: (filter as { type?: string }).type } as Record<string, unknown>),
+    )
+    return { overlays, filters }
+  }
+
+  async function applyComposeEdits(edit: ComposeSheetEdit) {
+    const canvas = canvasRef.value
+    if (!canvas || !isComposeMode(workspace.mode)) return
+    for (const obj of annotationObjects()) canvas.remove(obj)
+    const restored = (await restoreComposeFilters(edit.filters)) as FabricImage['filters']
+    for (const source of pdfSourceImages()) {
+      source.filters = (restored ?? []).map((filter) => filter) as FabricImage['filters']
+      applyFabricImageFilters(source)
+    }
+    if (edit.overlays.length) {
+      const objects = await util.enlivenObjects<FabricObject>(edit.overlays)
+      for (const obj of objects) canvas.add(obj)
+    }
+    for (const mark of watermarkObjects()) canvas.bringObjectToFront(mark)
+    canvas.requestRenderAll()
+  }
+
   let watermarkPreviewSeq = 0
   let watermarkPreviewTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -6641,8 +6720,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     value: number | number[] = 0,
     opts?: { history?: boolean },
   ) {
-    const img = getMainImage()
     const canvas = canvasRef.value
+    const targets = composeFilterTargets()
+    const img = targets[0]
     if (!img || !canvas) return
     const zeroable = new Set([
       'Brightness',
@@ -6666,10 +6746,14 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       if (!next) return
       list.push(next as (typeof list)[number])
     }
-    img.filters = list
-    applyFabricImageFilters(img)
-    syncMainImageSizeFromElement(img)
-    {
+    const compose = isComposeMode(workspace.mode)
+    for (const target of targets) {
+      target.filters = list.map((filter) => filter)
+      applyFabricImageFilters(target)
+      if (!compose) syncMainImageSizeFromElement(target)
+    }
+    if (!compose) {
+      syncMainImageSizeFromElement(img)
       const { width, height } = imageSourceSize(img)
       if (
         workspace.meta &&
@@ -6685,8 +6769,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function applyFilterPreset(ops: FilterOp[], opts?: { history?: boolean }) {
-    const img = getMainImage()
     const canvas = canvasRef.value
+    const targets = composeFilterTargets()
+    const img = targets[0]
     if (!img || !canvas) return
     const list: NonNullable<FabricImage['filters']> = []
     for (const op of ops) {
@@ -6695,17 +6780,22 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       const next = buildFabricFilter(op.type, value as number | number[])
       if (next) list.push(next as (typeof list)[number])
     }
-    img.filters = list
-    applyFabricImageFilters(img)
-    syncMainImageSizeFromElement(img)
-    // Keep workspace meta on the live bitmap so Adjust opens a matching frame.
-    const { width, height } = imageSourceSize(img)
-    if (
-      workspace.meta &&
-      (workspace.meta.width !== width || workspace.meta.height !== height)
-    ) {
-      workspace.updateMeta({ width, height })
-      if (!isCropping()) syncDocumentSize(width, height)
+    const compose = isComposeMode(workspace.mode)
+    for (const target of targets) {
+      target.filters = list.map((filter) => filter)
+      applyFabricImageFilters(target)
+      if (!compose) syncMainImageSizeFromElement(target)
+    }
+    if (!compose) {
+      // Keep workspace meta on the live bitmap so Adjust opens a matching frame.
+      const { width, height } = imageSourceSize(img)
+      if (
+        workspace.meta &&
+        (workspace.meta.width !== width || workspace.meta.height !== height)
+      ) {
+        workspace.updateMeta({ width, height })
+        if (!isCropping()) syncDocumentSize(width, height)
+      }
     }
     canvas.requestRenderAll()
     if (opts?.history !== false) history.push()
@@ -6768,11 +6858,13 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   function clearFilters() {
-    const img = getMainImage()
     const canvas = canvasRef.value
-    if (!img || !canvas) return
-    img.filters = []
-    applyFabricImageFilters(img)
+    const targets = composeFilterTargets()
+    if (!targets.length || !canvas) return
+    for (const img of targets) {
+      img.filters = []
+      applyFabricImageFilters(img)
+    }
     canvas.requestRenderAll()
     history.push()
     markEditDirty()
@@ -7667,6 +7759,8 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     pasteAnnotations,
     pasteClipboardImageAsSticker,
     composePdfSheet,
+    snapshotComposeEdits,
+    applyComposeEdits,
     setPdfWatermarkOverlay,
     invalidatePdfComposeOverlays,
     exportBlob,

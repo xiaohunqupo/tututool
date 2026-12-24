@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { FolderOpenIcon } from 'tdesign-icons-vue-next'
 import ColorField from '@/components/editor/ColorField.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
 import SvgIcon from '@/components/editor/SvgIcon.vue'
@@ -22,10 +23,61 @@ import {
 } from '@/utils/pdfLayouts'
 import { colorWithOpacity, splitColorOpacity } from '@/utils/colorFormat'
 import type { MessageKey } from '@/i18n/messages'
+import {
+  getPdfExportFontFileName,
+  listLocalFontFamilies,
+  PDF_BUNDLED_FONT,
+  PDF_EXPORT_FONT_PRESETS,
+  setPdfExportFontFile,
+} from '@/utils/pdfExportFont'
 
 const pdf = usePdfConvertStore()
 const workspace = useWorkspaceStore()
 const { t } = useI18n()
+const localFontFamilies = ref<string[]>([])
+const fontFileName = ref(getPdfExportFontFileName())
+const fontFileInput = ref<HTMLInputElement | null>(null)
+
+const exportFontOptions = computed(() => {
+  const seen = new Set<string>()
+  const options: { label: string; value: string }[] = []
+  for (const preset of PDF_EXPORT_FONT_PRESETS) {
+    seen.add(preset.value)
+    options.push({
+      label: preset.value === PDF_BUNDLED_FONT ? t('convert.pdf.exportFont.bundled') : preset.label,
+      value: preset.value,
+    })
+  }
+  for (const family of localFontFamilies.value) {
+    if (seen.has(family)) continue
+    seen.add(family)
+    options.push({ label: family, value: family })
+  }
+  return options
+})
+
+async function refreshLocalFontFamilies() {
+  try {
+    localFontFamilies.value = await listLocalFontFamilies()
+  } catch {
+    localFontFamilies.value = []
+  }
+}
+
+async function onPickFontFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const bytes = new Uint8Array(await file.arrayBuffer())
+  setPdfExportFontFile(bytes, file.name)
+  fontFileName.value = file.name
+}
+
+function clearPickedFontFile() {
+  setPdfExportFontFile(null)
+  fontFileName.value = ''
+}
 
 const paperOptions = PDF_PAPER_OPTIONS
 /** PPT slides are fixed 16:9 landscape — no paper / orientation controls. */
@@ -276,6 +328,40 @@ const canRemoveFreeSheet = computed(
             </TtTooltip>
           </span>
           <t-switch v-model="pdf.keepOriginalImage" size="small" />
+        </div>
+
+        <div
+          v-if="workspace.mode === 'pdf' && pdf.exportKind !== 'image'"
+          class="field field-inline font-field"
+        >
+          <TtTooltip :content="t('convert.pdf.exportFont.hint')">
+            <span>{{ t('convert.pdf.exportFont') }}</span>
+          </TtTooltip>
+          <t-select
+            v-model="pdf.exportFontFamily"
+            size="small"
+            :options="exportFontOptions"
+            @focus="refreshLocalFontFamilies"
+            @change="clearPickedFontFile"
+          />
+          <TtTooltip :content="fontFileName || t('convert.pdf.exportFont.file')">
+            <t-button
+              size="small"
+              variant="outline"
+              shape="square"
+              :aria-label="t('convert.pdf.exportFont.file')"
+              @click="fontFileInput?.click()"
+            >
+              <template #icon><FolderOpenIcon /></template>
+            </t-button>
+          </TtTooltip>
+          <input
+            ref="fontFileInput"
+            class="font-file-input"
+            type="file"
+            accept=".ttf,.otf,.ttc,font/ttf,font/otf"
+            @change="onPickFontFile"
+          />
         </div>
       </div>
 
@@ -547,6 +633,14 @@ const canRemoveFreeSheet = computed(
   gap: var(--td-comp-margin-xs);
   font: var(--td-font-body-small);
   color: var(--td-text-color-secondary);
+}
+.font-field > :deep(.t-select__wrap),
+.font-field > :deep(.t-select) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.font-file-input {
+  display: none;
 }
 .field-inline {
   flex-direction: row;

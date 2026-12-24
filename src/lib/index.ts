@@ -11,6 +11,7 @@ export { useLocaleStore } from '@/stores/locale'
 export { useWorkspaceStore } from '@/stores/workspace'
 export { useEditorStore } from '@/stores/editor'
 export { useConvertStore } from '@/stores/convert'
+export { getPublicAssetBase, setPublicAssetBase } from '@/utils/publicAssetBase'
 export type {
   WorkspaceMode,
   ThemePreference,

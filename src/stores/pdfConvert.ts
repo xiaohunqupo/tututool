@@ -22,6 +22,13 @@ import {
   normalizePdfExportKind,
   resolveMarginPt,
 } from '@/utils/pdfLayouts'
+import {
+  cloneComposeSheetEdit,
+  clonePageEditMap,
+  emptyComposeSheetEdit,
+  resolveComposeEditForPage,
+  type ComposeSheetEdit,
+} from '@/utils/composeEditStack'
 
 export type PdfPageItem = {
   id: string
@@ -81,6 +88,7 @@ const DEFAULTS = {
    */
   keepOriginalImage: false,
   editScope: 'page' as PdfEditScope,
+  exportFontFamily: 'LXGW975HazyGoSC',
 }
 
 let pageSeq = 0
@@ -107,6 +115,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   const exportKind = ref<PdfExportKind>(DEFAULTS.exportKind)
   const keepOriginalText = ref(DEFAULTS.keepOriginalText)
   const keepOriginalImage = ref(DEFAULTS.keepOriginalImage)
+  const exportFontFamily = ref(DEFAULTS.exportFontFamily)
   const busy = ref(false)
   /**
    * When true, WorkspacePage skips auto compose refreshes (batch import).
@@ -125,6 +134,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   const freeSheets = ref<string[][]>([])
   const activeSourceId = ref<string | null>(null)
   const editScope = ref<PdfEditScope>(DEFAULTS.editScope)
+  const composeAllEdit = ref<ComposeSheetEdit>(emptyComposeSheetEdit())
+  const composePageEdits = ref<Record<string, ComposeSheetEdit>>({})
 
   const pageCount = computed(() => pages.value.length)
   const cellsPerPage = computed(() =>
@@ -159,6 +170,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     freeSheets.value = []
     activeSourceId.value = null
     sortMode.value = 'name'
+    composeAllEdit.value = emptyComposeSheetEdit()
+    composePageEdits.value = {}
   }
 
   function setOutputPageIndex(next: number) {
@@ -228,6 +241,43 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
 
   function setEditScope(scope: PdfEditScope) {
     editScope.value = scope === 'all' ? 'all' : 'page'
+  }
+
+  function storeComposeEdit(scope: PdfEditScope, pageIndex: number, edit: ComposeSheetEdit) {
+    const next = cloneComposeSheetEdit(edit)
+    if (scope === 'all') {
+      composeAllEdit.value = next
+      return
+    }
+    composePageEdits.value = {
+      ...composePageEdits.value,
+      [String(Math.max(0, Math.round(pageIndex)))]: next,
+    }
+  }
+
+  function resolvedComposeEdit(pageIndex = outputPageIndex.value) {
+    return resolveComposeEditForPage({
+      scope: editScope.value,
+      pageIndex,
+      allEdit: composeAllEdit.value,
+      pageEdits: composePageEdits.value,
+    })
+  }
+
+  function reconcileEditScope(prev: PdfEditScope, next: PdfEditScope) {
+    if (prev === next) return
+    if (prev === 'all' && next === 'page') {
+      const shared = cloneComposeSheetEdit(composeAllEdit.value)
+      const map: Record<string, ComposeSheetEdit> = {}
+      const count = Math.max(outputPageCount.value, 1)
+      for (let i = 0; i < count; i++) map[String(i)] = cloneComposeSheetEdit(shared)
+      composePageEdits.value = map
+      return
+    }
+    if (prev === 'page' && next === 'all') {
+      const local = composePageEdits.value[String(outputPageIndex.value)]
+      if (local) composeAllEdit.value = cloneComposeSheetEdit(local)
+    }
   }
 
   /** Ensure freeSheets exists when entering / staying in free stitch. */
@@ -366,6 +416,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportKind.value = DEFAULTS.exportKind
     keepOriginalText.value = DEFAULTS.keepOriginalText
     keepOriginalImage.value = DEFAULTS.keepOriginalImage
+    exportFontFamily.value = DEFAULTS.exportFontFamily
     editScope.value = DEFAULTS.editScope
   }
 
@@ -463,7 +514,10 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportKind: PdfExportKind
     keepOriginalText?: boolean
     keepOriginalImage?: boolean
+    exportFontFamily?: string
     editScope: PdfEditScope
+    composeAllEdit?: ComposeSheetEdit
+    composePageEdits?: Record<string, ComposeSheetEdit>
     sortMode: PdfPageSortMode
     outputPageIndex: number
     freePoses: Record<string, PdfFreePose>
@@ -512,7 +566,10 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportKind.value = normalizePdfExportKind(input.exportKind)
     keepOriginalText.value = input.keepOriginalText ?? DEFAULTS.keepOriginalText
     keepOriginalImage.value = input.keepOriginalImage ?? DEFAULTS.keepOriginalImage
+    exportFontFamily.value = input.exportFontFamily || DEFAULTS.exportFontFamily
     editScope.value = input.editScope
+    composeAllEdit.value = cloneComposeSheetEdit(input.composeAllEdit)
+    composePageEdits.value = clonePageEditMap(input.composePageEdits)
     sortMode.value = input.sortMode
     freePoses.value = { ...input.freePoses }
     freeSheets.value = input.freeSheets.map((sheet) => [...sheet])
@@ -550,7 +607,10 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
       exportKind: exportKind.value,
       keepOriginalText: keepOriginalText.value,
       keepOriginalImage: keepOriginalImage.value,
+      exportFontFamily: exportFontFamily.value,
       editScope: editScope.value,
+      composeAllEdit: cloneComposeSheetEdit(composeAllEdit.value),
+      composePageEdits: clonePageEditMap(composePageEdits.value),
       sortMode: sortMode.value,
       outputPageIndex: outputPageIndex.value,
       freePoses: { ...freePoses.value },
@@ -629,6 +689,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     exportKind,
     keepOriginalText,
     keepOriginalImage,
+    exportFontFamily,
     busy,
     composeSuspended,
     sortMode,
@@ -637,6 +698,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     freeSheets,
     activeSourceId,
     editScope,
+    composeAllEdit,
+    composePageEdits,
     pageCount,
     cellsPerPage,
     outputPageCount,
@@ -656,6 +719,9 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     freePoseKey,
     setActiveSourceId,
     setEditScope,
+    storeComposeEdit,
+    resolvedComposeEdit,
+    reconcileEditScope,
     setStitchMode,
     ensureFreeSheets,
     insertFreeSheet,

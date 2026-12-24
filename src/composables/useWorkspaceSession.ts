@@ -27,6 +27,8 @@ type UseWorkspaceSessionOptions = {
   api: SessionApi
   /** Rebuild PDF stage after pages/settings hydrate. */
   refreshPdfCompose: () => Promise<void>
+  /** Snapshot live compose overlays/filters into the store before persist. */
+  captureComposeEdits?: () => void
   onRestored?: () => void
 }
 
@@ -92,6 +94,7 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
   async function buildDraft(): Promise<WorkspaceSessionDraft | null> {
     if (!isEnabled(options.enabled) || restoring || disposed) return null
 
+    options.captureComposeEdits?.()
     const inCompose =
       workspace.mode === 'pdf' || workspace.mode === 'word' || workspace.mode === 'ppt'
     const hasPdfPages = pdfConvert.pageCount > 0
@@ -341,10 +344,13 @@ export function useWorkspaceSession(options: UseWorkspaceSessionOptions) {
         pdfConvert.exportKind,
         pdfConvert.keepOriginalText,
         pdfConvert.keepOriginalImage,
+        pdfConvert.exportFontFamily,
         pdfConvert.outputPageIndex,
         pdfConvert.sortMode,
         pdfConvert.activeSourceId,
         pdfConvert.editScope,
+        JSON.stringify(pdfConvert.composeAllEdit),
+        JSON.stringify(pdfConvert.composePageEdits),
         pdfConvert.freeSheets.map((s) => s.join('+')).join('|'),
         JSON.stringify(pdfConvert.freePoses),
         pdfConvert.watermarkStyle,
