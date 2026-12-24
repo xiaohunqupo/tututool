@@ -38,6 +38,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useAnimationStore } from '@/stores/animation'
 import { createHistory, type HistoryApi } from '@/composables/useHistory'
+import { applyFabricImageFilters } from '@/utils/fabricFilterBackend'
 import { isComposeMode, type AnnotateLayout, type ExportFormat, type StickerShape } from '@/types'
 import { getFilterPreset, type FilterOp } from '@/utils/filterPresets'
 import {
@@ -174,7 +175,9 @@ export interface FabricCanvasApi {
     height: number,
   ) => Promise<void>
   /** Apply in-progress crop / flatten annotations (§0) before frame switch or export. */
-  commitPendingEdits: () => Promise<void>
+  commitPendingEdits: (opts?: { history?: boolean }) => Promise<void>
+  /** Rasterize live Fabric filters into the main bitmap and clear the filter stack. */
+  bakeFiltersIntoMain: () => Promise<boolean>
   /** True when unbaked annotate overlays are on the canvas. */
   hasAnnotationOverlays: () => boolean
   /**
@@ -450,6 +453,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   let afterHistoryRestore: (() => void) | null = null
   const history = createHistory(() => canvasRef.value, {
     onRestore: () => afterHistoryRestore?.(),
+    onFlags: ({ canUndo, canRedo }) => {
+      editor.canUndo = canUndo
+      editor.canRedo = canRedo
+    },
   })
   let stageResizeObserver: ResizeObserver | null = null
   let stageResizeRaf = 0
@@ -1202,20 +1209,51 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   /** Unscaled drawable size (Fabric width/height — what scaleX/Y multiply). */
+  /**
+   * Bitmap pixel size for cover / crop math.
+   * Prefer the live element — after filters, Fabric `width`/`height` can stay at
+   * the pre-filter logical size while `_element` is smaller (or only partially
+   * painted). Using the stale logical size makes cover scale = 1 and leaves the
+   * image sitting in the top-left of an oversized crop frame.
+   */
   function imageSourceSize(img: FabricImage) {
-    const el = img.getElement?.() as HTMLImageElement | HTMLCanvasElement | undefined
-    const fallbackW =
-      (el && 'naturalWidth' in el && el.naturalWidth) ||
-      (el && 'width' in el && Number(el.width)) ||
-      0
-    const fallbackH =
-      (el && 'naturalHeight' in el && el.naturalHeight) ||
-      (el && 'height' in el && Number(el.height)) ||
-      0
-    return {
-      width: Math.max(1, img.width || fallbackW || 1),
-      height: Math.max(1, img.height || fallbackH || 1),
+    const el = img.getElement?.() as
+      | HTMLImageElement
+      | HTMLCanvasElement
+      | ImageBitmap
+      | undefined
+    let elW = 0
+    let elH = 0
+    if (el) {
+      if (el instanceof HTMLImageElement) {
+        elW = el.naturalWidth || el.width || 0
+        elH = el.naturalHeight || el.height || 0
+      } else if (el instanceof HTMLCanvasElement) {
+        elW = el.width || 0
+        elH = el.height || 0
+      } else if (typeof ImageBitmap !== 'undefined' && el instanceof ImageBitmap) {
+        elW = el.width || 0
+        elH = el.height || 0
+      }
     }
+    if (elW > 0 && elH > 0) {
+      return { width: Math.max(1, elW), height: Math.max(1, elH) }
+    }
+    return {
+      width: Math.max(1, img.width || 1),
+      height: Math.max(1, img.height || 1),
+    }
+  }
+
+  /** Keep Fabric logical size aligned with the drawable bitmap (crop/cover depend on it). */
+  function syncMainImageSizeFromElement(img: FabricImage) {
+    const { width, height } = imageSourceSize(img)
+    const curW = Math.round(img.width || 0)
+    const curH = Math.round(img.height || 0)
+    if (curW === width && curH === height) return false
+    img.set({ width, height })
+    img.setCoords()
+    return true
   }
 
   function coverImageToFrame(
@@ -2032,6 +2070,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     session.frameTop = 0
     session.frameW = frameW
     session.frameH = frameH
+
+    // Re-sync in case filters / bake changed the bitmap since the session opened.
+    syncMainImageSizeFromElement(img)
 
     if (shouldCover) {
       coverImageToFrame(img, 0, 0, frameW, frameH)
@@ -3471,9 +3512,62 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     canvas.requestRenderAll()
   }
 
-  async function commitPendingEdits() {
+  async function commitPendingEdits(opts?: { history?: boolean }) {
     if (isCropping()) await applyCrop()
-    if (annotationObjects().length > 0) await flattenAnnotationsIntoMain({ history: false })
+    // Frame-bake / cache paths pass history:false; panel Apply keeps a undo step.
+    if (annotationObjects().length > 0) {
+      await flattenAnnotationsIntoMain({ history: opts?.history === true })
+    }
+  }
+
+  /** Bake filter stack into pixels so the next round of tone/filter can stack. */
+  async function bakeFiltersIntoMain() {
+    const canvas = canvasRef.value
+    const img = getMainImage()
+    if (!canvas || !img || !img.filters?.length) return false
+
+    // Ensure the live filter bitmap is complete (tiling-safe), then copy pixels
+    // 1:1 — avoid toCanvasElement, which can re-enter stock filter/cache paths.
+    applyFabricImageFilters(img)
+    syncMainImageSizeFromElement(img)
+    const filteredEl = mainImagePixelCanvas(img)
+    if (!filteredEl) return false
+    const srcW = Math.max(1, filteredEl.width)
+    const srcH = Math.max(1, filteredEl.height)
+    const dataUrl = filteredEl.toDataURL('image/png')
+    const next = await FabricImage.fromURL(dataUrl)
+    // Tag before canvas.add — object:added installs the annotation document clip,
+    // which would otherwise treat an untagged bake result as an overlay.
+    ;(next as FabricObject & { ttMain?: boolean }).ttMain = true
+    lockMainImage(next)
+    // Force logical size from the baked bitmap — fromURL can disagree with meta.
+    next.set({
+      originX: 'left',
+      originY: 'top',
+      left: 0,
+      top: 0,
+      scaleX: 1,
+      scaleY: 1,
+      angle: 0,
+      flipX: false,
+      flipY: false,
+      width: srcW,
+      height: srcH,
+    })
+
+    const docW = Math.max(1, Math.round(srcW))
+    const docH = Math.max(1, Math.round(srcH))
+    canvas.remove(img)
+    syncDocumentSize(docW, docH)
+    canvas.add(next)
+    canvas.sendObjectToBack(next)
+    syncScaleRendering()
+    workspace.updateMeta({ width: docW, height: docH })
+    fitToView()
+    history.push()
+    markEditDirty()
+    canvas.requestRenderAll()
+    return true
   }
 
   function hasAnnotationOverlays() {
@@ -4312,14 +4406,22 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   }
 
   async function startCrop(opts?: StartCropOptions) {
-    // Overlays must be pixels on the main image before the pasteboard moves it.
+    // Overlays / live filters must be pixels before the pasteboard moves the main.
+    // Adjust mounts startCrop on enter — baking avoids a truncated WebGL preview
+    // surviving into the crop frame.
     if (!isCropping()) {
       await flattenAnnotationsIntoMain()
+      if (getMainImage()?.filters?.length) {
+        await bakeFiltersIntoMain()
+      }
     }
 
     const canvas = canvasRef.value
     const img = getMainImage()
     if (!canvas || !img) return
+
+    // Align logical size to the drawable bitmap before measuring the crop frame.
+    syncMainImageSizeFromElement(img)
 
     // Invalidate any leave-tool apply still awaiting capture/load.
     cropApplyGeneration += 1
@@ -4333,10 +4435,35 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!cropSession?.active) {
       exitShapeBleed()
       cropSessionDirty = false
+      // Frame must match the live bitmap — meta can still be the pre-filter size
+      // and would open an oversized hole with the image stuck in the top-left.
+      const bitmap = imageSourceSize(img)
+      const sourceW = Math.max(
+        1,
+        Math.round(
+          bitmap.width * Math.abs(img.scaleX || 1) ||
+            workspace.meta?.width ||
+            canvas.getWidth(),
+        ),
+      )
+      const sourceH = Math.max(
+        1,
+        Math.round(
+          bitmap.height * Math.abs(img.scaleY || 1) ||
+            workspace.meta?.height ||
+            canvas.getHeight(),
+        ),
+      )
+      if (
+        workspace.meta &&
+        (workspace.meta.width !== sourceW || workspace.meta.height !== sourceH)
+      ) {
+        workspace.updateMeta({ width: sourceW, height: sourceH })
+      }
       cropSession = {
         active: true,
-        sourceW: Math.max(1, Math.round(canvas.getWidth())),
-        sourceH: Math.max(1, Math.round(canvas.getHeight())),
+        sourceW,
+        sourceH,
         image: snapshotMainImage(img),
         frameW: 1,
         frameH: 1,
@@ -5820,7 +5947,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     img.ttStickerShape = editor.stickerShape
     img.ttStickerCornerRadius = editor.stickerCornerRadius
     img.ttStickerFill = editor.stickerFill
-    img.applyFilters()
+    applyFabricImageFilters(img)
     bakeStickerShapeMask(img, w, h)
     img.dirty = true
     img.setCoords()
@@ -6158,8 +6285,26 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
   function mainImagePixelCanvas(main: FabricImage): HTMLCanvasElement | null {
     const el = main.getElement() as CanvasImageSource | undefined
     if (!el) return null
-    const srcW = Math.max(1, Math.round(main.width || 1))
-    const srcH = Math.max(1, Math.round(main.height || 1))
+    const naturalW =
+      el instanceof HTMLImageElement
+        ? el.naturalWidth || el.width
+        : el instanceof HTMLCanvasElement
+          ? el.width
+          : typeof ImageBitmap !== 'undefined' && el instanceof ImageBitmap
+            ? el.width
+            : 0
+    const naturalH =
+      el instanceof HTMLImageElement
+        ? el.naturalHeight || el.height
+        : el instanceof HTMLCanvasElement
+          ? el.height
+          : typeof ImageBitmap !== 'undefined' && el instanceof ImageBitmap
+            ? el.height
+            : 0
+    // Prefer the bitmap's true pixel size so a truncated filter buffer cannot be
+    // stretched to the logical Fabric width/height during bake.
+    const srcW = Math.max(1, Math.round(naturalW || main.width || 1))
+    const srcH = Math.max(1, Math.round(naturalH || main.height || 1))
     const out = document.createElement('canvas')
     out.width = srcW
     out.height = srcH
@@ -6522,7 +6667,18 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       list.push(next as (typeof list)[number])
     }
     img.filters = list
-    img.applyFilters()
+    applyFabricImageFilters(img)
+    syncMainImageSizeFromElement(img)
+    {
+      const { width, height } = imageSourceSize(img)
+      if (
+        workspace.meta &&
+        (workspace.meta.width !== width || workspace.meta.height !== height)
+      ) {
+        workspace.updateMeta({ width, height })
+        if (!isCropping()) syncDocumentSize(width, height)
+      }
+    }
     canvas.requestRenderAll()
     if (opts?.history !== false) history.push()
     markEditDirty()
@@ -6540,7 +6696,17 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
       if (next) list.push(next as (typeof list)[number])
     }
     img.filters = list
-    img.applyFilters()
+    applyFabricImageFilters(img)
+    syncMainImageSizeFromElement(img)
+    // Keep workspace meta on the live bitmap so Adjust opens a matching frame.
+    const { width, height } = imageSourceSize(img)
+    if (
+      workspace.meta &&
+      (workspace.meta.width !== width || workspace.meta.height !== height)
+    ) {
+      workspace.updateMeta({ width, height })
+      if (!isCropping()) syncDocumentSize(width, height)
+    }
     canvas.requestRenderAll()
     if (opts?.history !== false) history.push()
     markEditDirty()
@@ -6558,11 +6724,9 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     if (!canvas || !img) return false
 
     // Bake live Fabric filters into a bitmap (no object transform).
-    const filteredEl = img.toCanvasElement({
-      multiplier: 1,
-      enableRetinaScaling: false,
-      withoutTransform: true,
-    })
+    if (img.filters?.length) applyFabricImageFilters(img)
+    const filteredEl = mainImagePixelCanvas(img)
+    if (!filteredEl) return false
     const srcW = Math.max(1, filteredEl.width)
     const srcH = Math.max(1, filteredEl.height)
 
@@ -6573,6 +6737,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const output = applyMattingAction(input, action)
     const pngUrl = imageDataToPngDataUrl(output)
     const next = await FabricImage.fromURL(pngUrl)
+    ;(next as FabricObject & { ttMain?: boolean }).ttMain = true
     lockMainImage(next)
     next.set({
       originX: 'left',
@@ -6607,7 +6772,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     const canvas = canvasRef.value
     if (!img || !canvas) return
     img.filters = []
-    img.applyFilters()
+    applyFabricImageFilters(img)
     canvas.requestRenderAll()
     history.push()
     markEditDirty()
@@ -7449,6 +7614,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     swapMainForPlayback,
     swapMainFromPixels,
     commitPendingEdits,
+    bakeFiltersIntoMain,
     hasAnnotationOverlays,
     captureAdjustRecipe,
     takePendingAdjustRecipe,

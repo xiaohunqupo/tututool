@@ -1,4 +1,5 @@
 /* Host must import tdesign-vue-next CSS once (§D.2). Do not re-bundle it here. */
+import '@/utils/fabricFilterBackend'
 import '@/styles/tokens.css'
 import '@/styles/theme.css'
 import '@/styles/editor-ui.css'

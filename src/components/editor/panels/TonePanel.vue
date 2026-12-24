@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, reactive, ref } from 'vue'
+import { computed, inject, reactive, ref, watch } from 'vue'
 import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
@@ -173,6 +173,17 @@ const tone = reactive<Record<ToneKey, number>>({
 
 /** Active rail drag — raw value always comes from pointer X (angle-rail pattern). */
 const sliding = ref(false)
+
+/** After panel Apply, filters are baked — reset sliders without clearing pixels. */
+watch(
+  () => editor.panelApplyEpoch,
+  () => {
+    sliding.value = false
+    ;(Object.keys(tone) as ToneKey[]).forEach((key) => {
+      tone[key] = 0
+    })
+  },
+)
 
 function uiToFabric(key: ToneKey, ui: number): number | number[] {
   const n = Math.max(-100, Math.min(100, Math.round(ui)))

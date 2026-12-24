@@ -6,6 +6,7 @@ import {
   ForwardIcon,
   DeleteIcon,
   DownloadIcon,
+  SaveIcon,
   FileImageIcon,
   ImageIcon,
   Image1Icon,
@@ -29,7 +30,8 @@ const emit = defineEmits<{
   back: []
   undo: []
   redo: []
-  save: [format: ExportFormat]
+  save: []
+  export: [format: ExportFormat]
   delete: []
 }>()
 
@@ -49,7 +51,7 @@ const FORMAT_ICONS: Record<ExportFormat, Component> = {
   'image/x-icon': FileIconIcon,
 }
 
-const saveOptions = computed(() =>
+const exportOptions = computed(() =>
   EXPORT_FORMAT_OPTIONS.map((opt) => ({
     content: opt.label,
     value: opt.mime,
@@ -57,9 +59,9 @@ const saveOptions = computed(() =>
   })),
 )
 
-function onSave(item: any) {
+function onExport(item: any) {
   const value = item?.value as string | undefined
-  if (value && isExportFormat(value)) emit('save', value)
+  if (value && isExportFormat(value)) emit('export', value)
 }
 </script>
 
@@ -96,10 +98,16 @@ function onSave(item: any) {
     </div>
     <div class="right">
       <t-tooltip :content="t('chrome.save.hint')">
-        <t-dropdown :options="saveOptions" trigger="click" @click="onSave">
-          <t-button class="tt-chrome-btn" theme="primary">
+        <t-button class="tt-chrome-btn" theme="primary" @click="emit('save')">
+          <template #icon><save-icon /></template>
+          {{ t('chrome.save') }}
+        </t-button>
+      </t-tooltip>
+      <t-tooltip :content="t('chrome.export.hint')">
+        <t-dropdown :options="exportOptions" trigger="click" @click="onExport">
+          <t-button class="tt-chrome-btn" variant="outline">
             <template #icon><download-icon /></template>
-            {{ t('chrome.save') }}
+            {{ t('chrome.export') }}
           </t-button>
         </t-dropdown>
       </t-tooltip>

@@ -58,6 +58,12 @@ export function patchAnnotationFillClipToDocument(
 
   const original = target._render.bind(target)
   target._render = function (this: PaintClipTarget, ctx: CanvasRenderingContext2D) {
+    // Main image can be tagged after object:added (bake / matting). Never clip it
+    // to the document — crop moves it onto the pasteboard, outside 0..doc.
+    if (this.ttMain) {
+      original(ctx)
+      return
+    }
     const doc = getDocumentSize()
     if (!doc || doc.width <= 0 || doc.height <= 0) {
       original(ctx)

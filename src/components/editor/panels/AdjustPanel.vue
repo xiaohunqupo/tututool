@@ -275,8 +275,6 @@ onMounted(() => {
   })
 })
 
-// Commit on leave is owned by useFabricCanvas.applyToolEffects (§0); no panel Apply button.
-
 function startCropMode(opts: {
   width?: number
   height?: number

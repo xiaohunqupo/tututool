@@ -143,7 +143,7 @@ function pickKind(id: ComposeChromeKind) {
     </div>
     <div class="center">{{ t(titleKey) }}</div>
     <div class="right">
-      <t-tooltip :content="t('chrome.export.hint')">
+      <t-tooltip :content="t('convert.pdf.export.hint')">
         <t-button
           class="tt-chrome-btn"
           theme="primary"

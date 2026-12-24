@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   documentCornersInObjectLocal,
+  patchAnnotationFillClipToDocument,
   sceneRectFullyInsideDocument,
 } from './annotationDocFillClip.ts'
 
@@ -87,5 +88,37 @@ describe('annotationDocFillClip', () => {
       sceneRectFullyInsideDocument({ left: -1e-3, top: 0, width: 10, height: 10 }, doc),
       false,
     )
+  })
+})
+
+describe('patchAnnotationFillClipToDocument', () => {
+  it('does not clip the main image even if it was tagged after the patch', () => {
+    let clipped = 0
+    let painted = 0
+    const ctx = {
+      save() {},
+      restore() {},
+      clip() {
+        clipped += 1
+      },
+    } as unknown as CanvasRenderingContext2D
+    const obj = {
+      ttMain: false,
+      _render() {
+        painted += 1
+      },
+      set() {},
+      getBoundingRect() {
+        return { left: 200, top: 200, width: 80, height: 60 }
+      },
+      calcTransformMatrix() {
+        return [1, 0, 0, 1, 240, 230]
+      },
+    }
+    patchAnnotationFillClipToDocument(obj as never, () => ({ width: 100, height: 80 }))
+    obj.ttMain = true
+    obj._render(ctx)
+    assert.equal(painted, 1)
+    assert.equal(clipped, 0)
   })
 })

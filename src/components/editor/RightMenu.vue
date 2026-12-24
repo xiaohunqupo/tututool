@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { useEditorStore } from '@/stores/editor'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useI18n } from '@/composables/useI18n'
+import { panelApplyKey } from '@/composables/canvasContext'
 import { isComposeMode, type EditorTool } from '@/types'
 import type { ToolSvgName } from '@/components/editor/icons/ToolIcons'
 import type { MessageKey } from '@/i18n/messages'
@@ -19,6 +20,8 @@ import PdfLayoutPanel from '@/components/editor/panels/PdfLayoutPanel.vue'
 const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const { t } = useI18n()
+const applyPanel = inject(panelApplyKey, null)
+const applyBusy = ref(false)
 
 const editToolDefs: {
   key: Exclude<EditorTool, null>
@@ -59,11 +62,36 @@ const tools = computed(() => {
     hint: t(item.hintKey),
   }))
 })
+
+async function onApply() {
+  if (!applyPanel || applyBusy.value) return
+  applyBusy.value = true
+  try {
+    await applyPanel()
+  } finally {
+    applyBusy.value = false
+  }
+}
 </script>
 
 <template>
   <aside class="right">
     <div v-if="editor.activeTool" class="panel">
+      <div class="panel-hd">
+        <TtTooltip :content="t('tool.apply.hint')">
+          <t-button
+            class="panel-apply"
+            size="small"
+            theme="primary"
+            variant="text"
+            :loading="applyBusy"
+            @click="onApply"
+          >
+            <template #icon><SvgIcon name="apply" :size="16" /></template>
+            {{ t('tool.apply') }}
+          </t-button>
+        </TtTooltip>
+      </div>
       <div class="panel-body" @contextmenu.prevent>
         <PdfLayoutPanel v-if="editor.activeTool === 'pdfLayout'" />
         <AdjustPanel v-else-if="editor.activeTool === 'adjust'" />
@@ -130,6 +158,16 @@ const tools = computed(() => {
   min-height: 0;
   border-right: 1px solid var(--tt-border);
   background: var(--tt-chrome-bg);
+}
+.panel-hd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 10px var(--td-comp-paddingLR-l) 0;
+  flex-shrink: 0;
+}
+.panel-apply {
+  flex-shrink: 0;
 }
 .panel-body {
   display: flex;

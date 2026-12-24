@@ -51,6 +51,12 @@ export const useEditorStore = defineStore('editor', () => {
   const stickerEditing = ref(false)
   const canUndo = ref(false)
   const canRedo = ref(false)
+  /** Bumped after panel Apply so local tool UI can reset (tone sliders, etc.). */
+  const panelApplyEpoch = ref(0)
+
+  function bumpPanelApplyEpoch() {
+    panelApplyEpoch.value += 1
+  }
 
   function setAnnotateLayout(layout: AnnotateLayout) {
     annotateLayout.value = layout
@@ -165,6 +171,8 @@ export const useEditorStore = defineStore('editor', () => {
     stickerEditing,
     canUndo,
     canRedo,
+    panelApplyEpoch,
+    bumpPanelApplyEpoch,
     setAnnotateLayout,
     setActiveSticker,
     cancelStickerMode,

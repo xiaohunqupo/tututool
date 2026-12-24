@@ -18,7 +18,7 @@ import PdfSourceList from '@/components/convert/PdfSourceList.vue'
 import FrameSourceList from '@/components/editor/FrameSourceList.vue'
 import { applyAdjustRecipeToFrames, type AdjustRecipe } from '@/utils/adjustApply'
 import { useFabricCanvas } from '@/composables/useFabricCanvas'
-import { fabricApiKey } from '@/composables/canvasContext'
+import { fabricApiKey, panelApplyKey } from '@/composables/canvasContext'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useEditorStore } from '@/stores/editor'
 import { useConvertStore } from '@/stores/convert'
@@ -123,6 +123,54 @@ const themeStore = useThemeStore()
 const { t } = useI18n()
 const api = useFabricCanvas(stageBox)
 provide(fabricApiKey, api)
+
+/** Commit in-tool edits (crop / annotate / filters) and stay on the current tool. */
+async function applyPanelEdits() {
+  // setCropping(false) resets shape/free — snapshot before commit so Adjust can resume.
+  const resumeAdjust = editor.activeTool === 'adjust'
+  const savedShape = workspace.cropShape
+  const savedRadius = workspace.cropCornerRadius
+  const savedFree = workspace.cropIsFree
+  const savedW = workspace.meta?.width
+  const savedH = workspace.meta?.height
+  try {
+    await api.commitPendingEdits({ history: true })
+    const recipe = api.takePendingAdjustRecipe()
+    if (recipe && animation.active && animation.frameCount > 1 && workspace.mode === 'edit') {
+      await flushAdjustRecipeToAllFrames(recipe)
+    } else {
+      await api.bakeFiltersIntoMain()
+      if (animation.active && workspace.mode === 'edit' && animation.canvasDirty) {
+        const blob = await api.exportBlob('image/png', 1)
+        await animation.bakeBlobToSelection(blob)
+        animation.clearCanvasDirty()
+        workspace.markDirty()
+      }
+    }
+    editor.activeFilterPreset = 'original'
+    editor.activeCommonPreset = ''
+    editor.bumpPanelApplyEpoch()
+    await nextTick()
+    if (resumeAdjust) {
+      workspace.setCropStyle(savedShape, savedRadius)
+      workspace.setCropIsFree(savedFree)
+      await restartAdjustCropIfNeeded({
+        shape: savedShape,
+        cornerRadius: savedRadius,
+        free: savedFree,
+        width: workspace.meta?.width ?? savedW,
+        height: workspace.meta?.height ?? savedH,
+      })
+    } else {
+      await restartAdjustCropIfNeeded()
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : t('tool.applyFailed')
+    MessagePlugin.error(msg)
+    emit('error', msg)
+  }
+}
+provide(panelApplyKey, applyPanelEdits)
 
 const isEdit = computed(() => workspace.mode === 'edit')
 const isWord = computed(() => workspace.mode === 'word')
@@ -348,13 +396,30 @@ async function bakeAnimationSelection() {
   workspace.markDirty()
 }
 
-async function restartAdjustCropIfNeeded() {
+async function restartAdjustCropIfNeeded(opts?: {
+  shape?: typeof workspace.cropShape
+  cornerRadius?: number
+  free?: boolean
+  width?: number
+  height?: number
+}) {
   if (editor.activeTool !== 'adjust') return
   if (api.isCropping()) return
+  const meta = workspace.meta
+  const width = opts?.width ?? meta?.width
+  const height = opts?.height ?? meta?.height
   await api.startCrop({
-    shape: workspace.cropShape,
-    cornerRadius: workspace.cropCornerRadius,
+    shape: opts?.shape ?? workspace.cropShape,
+    cornerRadius: opts?.cornerRadius ?? workspace.cropCornerRadius,
     quick: true,
+    // Keep the hole on the document / last output size so cover matches the bitmap.
+    ...(width && height
+      ? {
+          width,
+          height,
+          free: opts?.free ?? workspace.cropIsFree,
+        }
+      : {}),
   })
 }
 
@@ -1082,7 +1147,7 @@ async function runComposeExport() {
   }
 }
 
-async function backToPreview() {
+async function backToPreview(opts?: { syncStore?: boolean }) {
   animation.stopPlayback()
   editor.activeTool = null
   workspace.setMode('preview')
@@ -1090,6 +1155,15 @@ async function backToPreview() {
   animation.clearCanvasDirty()
   api.setInteractive(false)
   leaveVisible.value = false
+  // Static: reload objectUrl so browse never keeps in-edit canvas pixels after a
+  // false-clean leave (e.g. old export cleared dirty). Skip GIF/APNG re-decode.
+  if (opts?.syncStore && workspace.objectUrl && !animation.active) {
+    try {
+      await api.loadFromUrl(workspace.objectUrl)
+    } catch {
+      // Keep whatever is on stage if reload fails.
+    }
+  }
   // Wait until RightMenu unmounts and stage width recovers, then fit to window.
   await nextTick()
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
@@ -1101,7 +1175,7 @@ async function backToPreview() {
 function leaveEdit() {
   // No edits → return immediately; do not prompt or re-decode the GIF/APNG.
   if (!workspace.dirty && !animation.canvasDirty) {
-    void backToPreview()
+    void backToPreview({ syncStore: true })
     return
   }
   leaveVisible.value = true
@@ -1134,17 +1208,63 @@ async function applyCacheBlob(blob: Blob, opts?: { autoplay?: boolean }) {
   await api.loadFromUrl(url)
 }
 
+async function encodeCacheBlob() {
+  if (animation.active) {
+    await bakeAnimationSelection()
+    return animation.encodeCurrent()
+  }
+  // Apply crop / annotations into the main image before caching.
+  await api.commitPendingEdits()
+  api.takePendingAdjustRecipe()
+  return api.exportBlob('image/png', 1)
+}
+
+/**
+ * Persist current canvas into workspace cache; stay in edit.
+ * Does NOT replace editBaseline — leave「不保存」still restores enter-edit original.
+ * Keeps dirty so 返回 still asks save/discard against that baseline.
+ */
+async function saveToCache() {
+  const resumeAdjust = editor.activeTool === 'adjust'
+  const savedShape = workspace.cropShape
+  const savedRadius = workspace.cropCornerRadius
+  const savedFree = workspace.cropIsFree
+  const savedW = workspace.meta?.width
+  const savedH = workspace.meta?.height
+  try {
+    const blob = await encodeCacheBlob()
+    await applyCacheBlob(blob, { autoplay: false })
+    // Checkpoint only — session discard baseline stays at enterEdit.
+    workspace.markDirty()
+    animation.clearCanvasDirty()
+    api.setInteractive(true)
+    await nextTick()
+    if (resumeAdjust) {
+      workspace.setCropStyle(savedShape, savedRadius)
+      workspace.setCropIsFree(savedFree)
+      await restartAdjustCropIfNeeded({
+        shape: savedShape,
+        cornerRadius: savedRadius,
+        free: savedFree,
+        width: workspace.meta?.width ?? savedW,
+        height: workspace.meta?.height ?? savedH,
+      })
+    } else {
+      await restartAdjustCropIfNeeded()
+    }
+    MessagePlugin.success('已保存到缓存')
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : '保存失败'
+    MessagePlugin.error(msg)
+    emit('error', msg)
+  }
+}
+
 async function saveAndLeave() {
   leaveAction.value = 'save'
   leaveBusy.value = true
   try {
-    let blob: Blob
-    if (animation.active) {
-      await bakeAnimationSelection()
-      blob = await animation.encodeCurrent()
-    } else {
-      blob = await api.exportBlob('image/png', 1)
-    }
+    const blob = await encodeCacheBlob()
     editBaseline.value = blob
     await applyCacheBlob(blob, { autoplay: false })
     await backToPreview()
@@ -1188,7 +1308,7 @@ async function discardAndLeave() {
   }
 }
 
-async function save(format: ExportFormat) {
+async function exportImage(format: ExportFormat) {
   try {
     let blob: Blob
     if (animation.active) {
@@ -1204,11 +1324,11 @@ async function save(format: ExportFormat) {
     }
     const name = renameWithExt(workspace.fileName || 'image', format)
     downloadBlob(blob, name)
-    workspace.markDirty(false)
+    // Export downloads a file — do not clear dirty / skip the leave prompt.
     emit('saved', { blob, name, mime: format })
-    MessagePlugin.success('已保存')
+    MessagePlugin.success('已导出')
   } catch (e) {
-    const msg = e instanceof Error ? e.message : '保存失败'
+    const msg = e instanceof Error ? e.message : '导出失败'
     MessagePlugin.error(msg)
     emit('error', msg)
   }
@@ -1634,7 +1754,8 @@ watch(
       @back="leaveEdit"
       @undo="api.history.undo()"
       @redo="api.history.redo()"
-      @save="save"
+      @save="saveToCache"
+      @export="exportImage"
       @delete="api.deleteActive()"
     />
 
