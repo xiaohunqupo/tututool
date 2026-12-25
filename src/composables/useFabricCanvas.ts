@@ -318,6 +318,7 @@ export interface FabricCanvasApi {
     options?: { isCurrent?: () => boolean },
   ) => Promise<void>
   snapshotComposeEdits: () => ComposeSheetEdit
+  hasComposeSourceImages: () => boolean
   applyComposeEdits: (edit: ComposeSheetEdit) => Promise<void>
   /** Preview overlay for PDF watermark recipe (non-destructive). */
   setPdfWatermarkOverlay: (
@@ -6115,6 +6116,10 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     return { overlays, filters }
   }
 
+  function hasComposeSourceImages() {
+    return pdfSourceImages().length > 0
+  }
+
   async function applyComposeEdits(edit: ComposeSheetEdit) {
     const canvas = canvasRef.value
     if (!canvas || !isComposeMode(workspace.mode)) return
@@ -7760,6 +7765,7 @@ export function useFabricCanvas(containerRef: Ref<HTMLElement | null>): FabricCa
     pasteClipboardImageAsSticker,
     composePdfSheet,
     snapshotComposeEdits,
+    hasComposeSourceImages,
     applyComposeEdits,
     setPdfWatermarkOverlay,
     invalidatePdfComposeOverlays,

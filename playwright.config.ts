@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test'
 /**
  * E2e — starts Vite and runs Chromium against the local app.
  * Fixtures: public/crop-test.png (crop/rotate + image-format harnesses).
- * Specs: e2e/crop-rotate-matrix.spec.ts, e2e/image-formats.spec.ts
+ * Specs: e2e/crop-rotate-matrix.spec.ts, e2e/image-formats.spec.ts, e2e/compose-workspace.spec.ts
  * Manual format checklist: docs/格式测试流程.md
  */
 export default defineConfig({

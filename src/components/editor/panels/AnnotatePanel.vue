@@ -45,7 +45,7 @@ const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
-const isPdf = computed(() => isComposeMode(workspace.mode))
+const isCompose = computed(() => isComposeMode(workspace.mode))
 
 type LayoutItem = {
   key: AnnotateLayout
@@ -529,7 +529,7 @@ function setTextStrokeWidth(value: number) {
           <SvgIcon name="annotate" :size="18" />
           {{ t('tool.annotate') }}
         </span>
-        <PdfEditScopeSeg v-if="isPdf" />
+        <PdfEditScopeSeg v-if="isCompose" />
       </div>
 
       <!-- Tool rail: one scroll region so a long sticker strip never pushes 细节 away. -->

@@ -17,7 +17,7 @@ const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
 
-const isPdf = computed(() => isComposeMode(workspace.mode))
+const isCompose = computed(() => isComposeMode(workspace.mode))
 
 type ToneKey =
   | 'brightness'
@@ -354,7 +354,7 @@ function clearAll() {
           {{ t('filter.tone') }}
         </span>
         <div class="section-title-actions">
-          <PdfEditScopeSeg v-if="isPdf" />
+          <PdfEditScopeSeg v-if="isCompose" />
           <TtTooltip :content="t('filter.reset')">
             <t-button
               size="small"

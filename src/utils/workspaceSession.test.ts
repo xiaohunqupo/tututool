@@ -160,6 +160,9 @@ describe('estimateDraftBytes / canPersistDraft', () => {
         exportMode: 'merge',
         exportKind: 'image',
         keepOriginalImage: true,
+        exportFontFamily: 'Microsoft YaHei',
+        exportFontFileName: 'custom.ttf',
+        exportFontBlob: new Blob([new Uint8Array(8)], { type: 'font/ttf' }),
         editScope: 'all',
         composeAllEdit: { overlays: [{ type: 'rect' }], filters: [{ type: 'Brightness' }] },
         composePageEdits: {},
@@ -170,7 +173,7 @@ describe('estimateDraftBytes / canPersistDraft', () => {
         activeSourceId: null,
       },
     })
-    assert.equal(estimateDraftBytes(draft), 16 + 32)
+    assert.equal(estimateDraftBytes(draft), 16 + 32 + 8)
     assert.equal(canPersistDraft(draft), true)
   })
 

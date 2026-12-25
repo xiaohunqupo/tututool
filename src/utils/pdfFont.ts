@@ -15,11 +15,7 @@ type PdfDoc = {
 let fontBytesPromise: Promise<Uint8Array> | null = null
 
 /** Open CJK faces shipped under /public/fonts (subset-embedded into PDF). */
-const FONT_CANDIDATES = [
-  'fonts/LXGW975HazyGoSC-Regular.ttf',
-  'fonts/NotoSansSC-Regular.otf',
-  'fonts/SourceHanSansSC-Regular.otf',
-]
+const FONT_CANDIDATES = ['fonts/LXGW975HazyGoSC-Regular.ttf']
 
 onPublicAssetBaseChange(() => {
   fontBytesPromise = null

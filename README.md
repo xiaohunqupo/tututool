@@ -17,8 +17,8 @@
 
 ## Features
 
-- **Preview** — open, print, convert, compress, copy, delete, zoom, fullscreen
-- **Edit** — common shortcuts, adjust (crop / flip / rotate / resize), add (text / shapes / draw / icons), filters, color, remove (background / watermark). Panel **Apply** commits the current tool and stays on it; switching tools also applies
+- **Preview** — open, print, convert, compress, copy, delete, zoom, fullscreen. In-page **Convert format** / **Compress** open a dialog; `#/convert` is the standalone convert/compress page for embedding
+- **Edit** — common shortcuts, adjust (crop / flip / rotate / resize), add (select / cut / brushes / shapes / stickers), filters, color, remove (background / watermark). Panel **Apply** commits the current tool and stays on it; switching tools also applies
 - **Compose** — PDF / Word / PPT share one layout workspace (source list, template/free stitch, paper, watermark, image / mixed / text export, local OCR). Add / filter / color edits go on a per-page or all-pages stack and are replayed on page switch and export
 - **Convert extras** — Excel, extract text, extract ID/card, scan look
 - **History & session** — undo / redo; standalone refresh restores the last draft (not in embed mode)
@@ -30,7 +30,7 @@
 
 Vue 3 · Vite · TDesign Vue Next · Fabric.js 7 · Pinia · Vue Router · pdf-lib · docx · pptxgenjs · tesseract.js · OpenCV.js · heic2any · utif2 · gifenc · gifuct-js · upng-js
 
-OCR, tessdata, and CJK PDF fonts are served from `public/` with **relative** URLs (default base `./`). A host can set the asset root with the `assetBase` prop or `setPublicAssetBase('/your/static/root/')` if those files are not next to the page. The official library ships only open-source fonts; embedding licensed system or user-supplied fonts is the user's responsibility.
+OCR, tessdata, and CJK PDF fonts are served from `public/` with **relative** URLs (default base `./`). The npm package copies `fonts/`, `tessdata/`, and `tesseract/` into `dist-lib/`. A host can set the asset root with the `assetBase` prop or `setPublicAssetBase('/your/static/root/')` if those files are not next to the page. The official library ships only open-source fonts; embedding licensed system or user-supplied fonts is the user's responsibility.
 
 ## Getting Started
 

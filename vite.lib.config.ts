@@ -25,11 +25,18 @@ export default defineConfig({
       insertTypesEntry: true,
       rollupTypes: false,
       afterBuild: async () => {
-        const { copyFileSync } = await import('node:fs')
+        const { copyFileSync, cpSync } = await import('node:fs')
         const { fileURLToPath } = await import('node:url')
         const src = fileURLToPath(new URL('./src/lib/tututool.d.ts', import.meta.url))
         const dest = fileURLToPath(new URL('./dist-lib/index.d.ts', import.meta.url))
         copyFileSync(src, dest)
+        for (const dir of ['fonts', 'tessdata', 'tesseract']) {
+          cpSync(
+            fileURLToPath(new URL(`./public/${dir}`, import.meta.url)),
+            fileURLToPath(new URL(`./dist-lib/${dir}`, import.meta.url)),
+            { recursive: true },
+          )
+        }
       },
     }),
   ],

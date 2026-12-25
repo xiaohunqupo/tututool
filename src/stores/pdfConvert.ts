@@ -26,6 +26,8 @@ import {
   cloneComposeSheetEdit,
   clonePageEditMap,
   emptyComposeSheetEdit,
+  remapPageEditMapAfterInsert,
+  remapPageEditMapAfterRemove,
   resolveComposeEditForPage,
   type ComposeSheetEdit,
 } from '@/utils/composeEditStack'
@@ -116,6 +118,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
   const keepOriginalText = ref(DEFAULTS.keepOriginalText)
   const keepOriginalImage = ref(DEFAULTS.keepOriginalImage)
   const exportFontFamily = ref(DEFAULTS.exportFontFamily)
+  const exportFontFileName = ref('')
+  const exportFontBlob = ref<Blob | null>(null)
   const busy = ref(false)
   /**
    * When true, WorkspacePage skips auto compose refreshes (batch import).
@@ -306,6 +310,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     sheets.splice(insertAt, 0, [])
     freeSheets.value = sheets
     remapFreePosesAfterSheetInserted(insertAt)
+    composePageEdits.value = remapPageEditMapAfterInsert(composePageEdits.value, insertAt)
     outputPageIndex.value = insertAt
   }
 
@@ -322,6 +327,7 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     const next = freeSheets.value.filter((_, i) => i !== clamped)
     freeSheets.value = next
     remapFreePosesAfterSheetRemoved(clamped)
+    composePageEdits.value = remapPageEditMapAfterRemove(composePageEdits.value, clamped)
     if (outputPageIndex.value >= next.length) {
       outputPageIndex.value = next.length - 1
     } else if (outputPageIndex.value > clamped) {
@@ -417,7 +423,18 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     keepOriginalText.value = DEFAULTS.keepOriginalText
     keepOriginalImage.value = DEFAULTS.keepOriginalImage
     exportFontFamily.value = DEFAULTS.exportFontFamily
+    exportFontFileName.value = ''
+    exportFontBlob.value = null
     editScope.value = DEFAULTS.editScope
+  }
+
+  function setExportFontFile(blob: Blob | null, name = '') {
+    exportFontBlob.value = blob
+    exportFontFileName.value = blob ? name : ''
+  }
+
+  function clearExportFontFile() {
+    setExportFontFile(null)
   }
 
   function setMarginPreset(preset: PdfMarginPreset) {
@@ -515,6 +532,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     keepOriginalText?: boolean
     keepOriginalImage?: boolean
     exportFontFamily?: string
+    exportFontFileName?: string
+    exportFontBlob?: Blob | null
     editScope: PdfEditScope
     composeAllEdit?: ComposeSheetEdit
     composePageEdits?: Record<string, ComposeSheetEdit>
@@ -567,6 +586,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     keepOriginalText.value = input.keepOriginalText ?? DEFAULTS.keepOriginalText
     keepOriginalImage.value = input.keepOriginalImage ?? DEFAULTS.keepOriginalImage
     exportFontFamily.value = input.exportFontFamily || DEFAULTS.exportFontFamily
+    exportFontBlob.value = input.exportFontBlob ?? null
+    exportFontFileName.value = input.exportFontBlob ? input.exportFontFileName || '' : ''
     editScope.value = input.editScope
     composeAllEdit.value = cloneComposeSheetEdit(input.composeAllEdit)
     composePageEdits.value = clonePageEditMap(input.composePageEdits)
@@ -608,6 +629,8 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
       keepOriginalText: keepOriginalText.value,
       keepOriginalImage: keepOriginalImage.value,
       exportFontFamily: exportFontFamily.value,
+      exportFontFileName: exportFontFileName.value,
+      exportFontBlob: exportFontBlob.value,
       editScope: editScope.value,
       composeAllEdit: cloneComposeSheetEdit(composeAllEdit.value),
       composePageEdits: clonePageEditMap(composePageEdits.value),
@@ -690,6 +713,10 @@ export const usePdfConvertStore = defineStore('pdfConvert', () => {
     keepOriginalText,
     keepOriginalImage,
     exportFontFamily,
+    exportFontFileName,
+    exportFontBlob,
+    setExportFontFile,
+    clearExportFontFile,
     busy,
     composeSuspended,
     sortMode,

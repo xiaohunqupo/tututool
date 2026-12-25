@@ -25,7 +25,7 @@ const editor = useEditorStore()
 const workspace = useWorkspaceStore()
 const api = inject(fabricApiKey)
 const { t } = useI18n()
-const isPdf = computed(() => isComposeMode(workspace.mode))
+const isCompose = computed(() => isComposeMode(workspace.mode))
 
 const INTENSITY_MIN = 0
 const INTENSITY_MAX = 100
@@ -233,7 +233,7 @@ watch(showDetails, (visible, wasVisible) => {
           <SvgIcon name="filter" :size="18" />
           {{ t('tool.filter') }}
         </span>
-        <PdfEditScopeSeg v-if="isPdf" />
+        <PdfEditScopeSeg v-if="isCompose" />
       </div>
 
       <div ref="filterScrollEl" class="filter-scroll">

@@ -70,6 +70,8 @@ export type WorkspaceSessionPdf = {
   keepOriginalText?: boolean
   keepOriginalImage?: boolean
   exportFontFamily?: string
+  exportFontFileName?: string
+  exportFontBlob?: Blob | null
   editScope: 'page' | 'all'
   composeAllEdit?: { overlays: Record<string, unknown>[]; filters: Record<string, unknown>[] }
   composePageEdits?: Record<
@@ -105,6 +107,7 @@ export function estimateDraftBytes(draft: WorkspaceSessionDraft): number {
   if (draft.image) total += draft.image.blob.size
   if (draft.pdf) {
     for (const page of draft.pdf.pages) total += page.blob.size
+    if (draft.pdf.exportFontBlob) total += draft.pdf.exportFontBlob.size
   }
   return total
 }

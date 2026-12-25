@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, inject, ref } from 'vue'
 import { FolderOpenIcon } from 'tdesign-icons-vue-next'
 import ColorField from '@/components/editor/ColorField.vue'
 import MarkRailSlider from '@/components/editor/MarkRailSlider.vue'
@@ -9,6 +9,7 @@ import PdfLayoutIcon from '@/components/convert/PdfLayoutIcon.vue'
 import PdfWatermarkStyleIcon from '@/components/convert/PdfWatermarkStyleIcon.vue'
 import StitchModeHint from '@/components/convert/StitchModeHint.vue'
 import { useI18n } from '@/composables/useI18n'
+import { insertComposeFreeSheetKey, removeComposeFreeSheetKey } from '@/composables/canvasContext'
 import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useWorkspaceStore } from '@/stores/workspace'
 import {
@@ -24,24 +25,29 @@ import {
 import { colorWithOpacity, splitColorOpacity } from '@/utils/colorFormat'
 import type { MessageKey } from '@/i18n/messages'
 import {
-  getPdfExportFontFileName,
+  canQueryLocalFonts,
   listLocalFontFamilies,
   PDF_BUNDLED_FONT,
   PDF_EXPORT_FONT_PRESETS,
-  setPdfExportFontFile,
 } from '@/utils/pdfExportFont'
 
 const pdf = usePdfConvertStore()
 const workspace = useWorkspaceStore()
 const { t } = useI18n()
+const insertComposeFreeSheet = inject(insertComposeFreeSheetKey, (where: 'before' | 'after') =>
+  pdf.insertFreeSheet(where),
+)
+const removeComposeFreeSheet = inject(removeComposeFreeSheetKey, () => pdf.removeFreeSheet())
 const localFontFamilies = ref<string[]>([])
-const fontFileName = ref(getPdfExportFontFileName())
+const fontFileName = computed(() => pdf.exportFontFileName)
 const fontFileInput = ref<HTMLInputElement | null>(null)
+const localFontsReadable = canQueryLocalFonts()
 
 const exportFontOptions = computed(() => {
   const seen = new Set<string>()
   const options: { label: string; value: string }[] = []
   for (const preset of PDF_EXPORT_FONT_PRESETS) {
+    if (preset.value !== PDF_BUNDLED_FONT && !localFontsReadable) continue
     seen.add(preset.value)
     options.push({
       label: preset.value === PDF_BUNDLED_FONT ? t('convert.pdf.exportFont.bundled') : preset.label,
@@ -69,14 +75,11 @@ async function onPickFontFile(event: Event) {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
-  const bytes = new Uint8Array(await file.arrayBuffer())
-  setPdfExportFontFile(bytes, file.name)
-  fontFileName.value = file.name
+  pdf.setExportFontFile(file, file.name)
 }
 
 function clearPickedFontFile() {
-  setPdfExportFontFile(null)
-  fontFileName.value = ''
+  pdf.clearExportFontFile()
 }
 
 const paperOptions = PDF_PAPER_OPTIONS
@@ -223,17 +226,17 @@ const canRemoveFreeSheet = computed(
         </div>
         <div v-else class="free-stitch">
           <div class="free-page-actions">
-            <t-button size="small" variant="outline" @click="pdf.insertFreeSheet('before')">
+            <t-button size="small" variant="outline" @click="insertComposeFreeSheet('before')">
               {{ t('convert.pdf.addOutputPageBefore') }}
             </t-button>
-            <t-button size="small" variant="outline" @click="pdf.insertFreeSheet('after')">
+            <t-button size="small" variant="outline" @click="insertComposeFreeSheet('after')">
               {{ t('convert.pdf.addOutputPageAfter') }}
             </t-button>
             <t-button
               size="small"
               variant="outline"
               :disabled="!canRemoveFreeSheet"
-              @click="pdf.removeFreeSheet()"
+              @click="removeComposeFreeSheet()"
             >
               {{ t('convert.pdf.removeOutputPage') }}
             </t-button>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -21,6 +21,7 @@ import { usePdfConvertStore } from '@/stores/pdfConvert'
 import { useAnimationStore } from '@/stores/animation'
 import { formatBytes } from '@/composables/useImageIO'
 import { useI18n } from '@/composables/useI18n'
+import { insertComposeFreeSheetKey, removeComposeFreeSheetKey } from '@/composables/canvasContext'
 import { isComposeMode, type ViewScaleMode } from '@/types'
 import ZoomSelect from '@/components/workspace/ZoomSelect.vue'
 import TtTooltip from '@/components/TtTooltip.vue'
@@ -44,8 +45,12 @@ const pdf = usePdfConvertStore()
 const animation = useAnimationStore()
 const { t } = useI18n()
 
-const isPdf = computed(() => isComposeMode(workspace.mode))
-const showAnimTransport = computed(() => !isPdf.value && animation.active)
+const isCompose = computed(() => isComposeMode(workspace.mode))
+const insertComposeFreeSheet = inject(insertComposeFreeSheetKey, (where: 'before' | 'after') =>
+  pdf.insertFreeSheet(where),
+)
+const removeComposeFreeSheet = inject(removeComposeFreeSheetKey, () => pdf.removeFreeSheet())
+const showAnimTransport = computed(() => !isCompose.value && animation.active)
 const animCanStep = computed(() => animation.frameCount > 1)
 const animAtStart = computed(() => animation.activeFrameIndex <= 0)
 const animAtEnd = computed(
@@ -70,7 +75,7 @@ const bytesText = computed(() => (workspace.meta ? formatBytes(workspace.meta.si
 
 /** Display-only scale mode sits beside zoom; hide during crop (panel owns result scale). */
 const showViewScaleMode = computed(
-  () => !isPdf.value && workspace.hasImage && !workspace.cropping,
+  () => !isCompose.value && workspace.hasImage && !workspace.cropping,
 )
 
 const currentPage = computed(() => {
@@ -82,11 +87,11 @@ const canPrev = computed(() => currentPage.value > 1)
 const canNext = computed(
   () => currentPage.value > 0 && currentPage.value < pdf.outputPageCount,
 )
-const freeStitch = computed(() => isPdf.value && pdf.stitchMode === 'free')
+const freeStitch = computed(() => isCompose.value && pdf.stitchMode === 'free')
 const canRemoveFreeSheet = computed(() => freeStitch.value && pdf.outputPageCount > 0)
 
 const zoomEnabled = computed(() =>
-  isPdf.value ? pdf.outputPageCount > 0 : workspace.hasImage,
+  isCompose.value ? pdf.outputPageCount > 0 : workspace.hasImage,
 )
 
 watch(currentPage, (page) => {
@@ -155,15 +160,15 @@ function onPageKeydown(e: KeyboardEvent) {
   <!--
     balanced (= pdf | anim): 左/右按内容宽，中间占剩余并在槽内相对居中。
   -->
-  <footer class="status" :class="{ balanced: isPdf || showAnimTransport }">
+  <footer class="status" :class="{ balanced: isCompose || showAnimTransport }">
     <div class="left">
-      <template v-if="!isPdf">
+      <template v-if="!isCompose">
         <span class="chip">{{ sizeText }}</span>
         <span class="sep">·</span>
         <span class="chip">{{ bytesText }}</span>
       </template>
     </div>
-    <div v-if="isPdf" class="center">
+    <div v-if="isCompose" class="center">
       <template v-if="freeStitch">
         <t-tooltip :content="t('convert.pdf.addOutputPageBefore')">
           <t-button
@@ -171,7 +176,7 @@ function onPageKeydown(e: KeyboardEvent) {
             shape="square"
             size="small"
             :aria-label="t('convert.pdf.addOutputPageBefore')"
-            @click="pdf.insertFreeSheet('before')"
+            @click="insertComposeFreeSheet('before')"
           >
             <template #icon><arrow-up-icon /></template>
           </t-button>
@@ -182,7 +187,7 @@ function onPageKeydown(e: KeyboardEvent) {
             shape="square"
             size="small"
             :aria-label="t('convert.pdf.addOutputPageAfter')"
-            @click="pdf.insertFreeSheet('after')"
+            @click="insertComposeFreeSheet('after')"
           >
             <template #icon><arrow-down-icon /></template>
           </t-button>
@@ -194,7 +199,7 @@ function onPageKeydown(e: KeyboardEvent) {
             size="small"
             :disabled="!canRemoveFreeSheet"
             :aria-label="t('convert.pdf.removeOutputPage')"
-            @click="pdf.removeFreeSheet()"
+            @click="removeComposeFreeSheet()"
           >
             <template #icon><remove-icon /></template>
           </t-button>

@@ -21,21 +21,13 @@ type LocalFontData = {
 
 type QueryLocalFonts = (options?: { postscriptNames?: string[] }) => Promise<LocalFontData[]>
 
-let chosenFileBytes: Uint8Array | null = null
-let chosenFileName = ''
-
 export function isBundledPdfFont(family: string | null | undefined) {
   const value = (family ?? '').trim()
   return !value || value === PDF_BUNDLED_FONT || value === 'sans-serif'
 }
 
-export function setPdfExportFontFile(bytes: Uint8Array | null, name = '') {
-  chosenFileBytes = bytes
-  chosenFileName = name
-}
-
-export function getPdfExportFontFileName() {
-  return chosenFileName
+export function canQueryLocalFonts() {
+  return typeof (globalThis as { queryLocalFonts?: QueryLocalFonts }).queryLocalFonts === 'function'
 }
 
 export function pickRegularLocalFont(fonts: LocalFontData[], family: string) {
@@ -69,11 +61,25 @@ async function queryLocalFontBytes(family: string) {
   return bytesFromBlob(await hit.blob())
 }
 
-/** Resolve bytes for the user-selected PDF export font. `null` means use the bundled open face. */
-export async function loadPdfExportFontBytes(family: string | null | undefined) {
-  if (chosenFileBytes) return chosenFileBytes
-  if (isBundledPdfFont(family)) return null
-  return queryLocalFontBytes(String(family))
+export type PdfExportFontLoad = {
+  /** `null` means embed the bundled open-source face. */
+  bytes: Uint8Array | null
+  /** True when the chosen local/system face could not be read and bundled is used. */
+  fallback: boolean
+}
+
+/** Resolve bytes for the user-selected PDF export font. */
+export async function loadPdfExportFontBytes(
+  family: string | null | undefined,
+  fileBytes?: Uint8Array | null,
+): Promise<PdfExportFontLoad> {
+  if (fileBytes?.byteLength) return { bytes: fileBytes, fallback: false }
+  if (isBundledPdfFont(family)) return { bytes: null, fallback: false }
+  try {
+    return { bytes: await queryLocalFontBytes(String(family)), fallback: false }
+  } catch {
+    return { bytes: null, fallback: true }
+  }
 }
 
 export async function listLocalFontFamilies() {

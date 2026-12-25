@@ -18,7 +18,13 @@ import PdfSourceList from '@/components/convert/PdfSourceList.vue'
 import FrameSourceList from '@/components/editor/FrameSourceList.vue'
 import { applyAdjustRecipeToFrames, type AdjustRecipe } from '@/utils/adjustApply'
 import { useFabricCanvas } from '@/composables/useFabricCanvas'
-import { fabricApiKey, panelApplyKey } from '@/composables/canvasContext'
+import {
+  composeCaptureKey,
+  fabricApiKey,
+  insertComposeFreeSheetKey,
+  panelApplyKey,
+  removeComposeFreeSheetKey,
+} from '@/composables/canvasContext'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useEditorStore } from '@/stores/editor'
 import { useConvertStore } from '@/stores/convert'
@@ -54,7 +60,8 @@ import {
   tableToXlsx,
 } from '@/utils/officeExport'
 import { exportPdfFromSheetImages } from '@/utils/pdfExport'
-import { loadPdfExportFontBytes, setPdfExportFontFile } from '@/utils/pdfExportFont'
+import { loadPdfExportFontBytes } from '@/utils/pdfExportFont'
+import { preserveComposeFiltersIfNoSource } from '@/utils/composeEditStack'
 import { buildPdfComposeSheet, rasterizePdfComposeTiles } from '@/utils/pdfCompose'
 import {
   materializeComposeSheetEdit,
@@ -795,8 +802,38 @@ let composeStageReady = false
 function captureComposeEdits(pageIndex = lastComposedPageIndex, scope = lastComposeScope) {
   if (!isComposeMode(workspace.mode) || composeEditReplayLock || !composeStageReady) return
   if (!pdfConvert.pageCount) return
-  pdfConvert.storeComposeEdit(scope, pageIndex, api.snapshotComposeEdits())
+  pdfConvert.storeComposeEdit(
+    scope,
+    pageIndex,
+    preserveComposeFiltersIfNoSource(
+      api.snapshotComposeEdits(),
+      pdfConvert.resolvedComposeEdit(pageIndex),
+      api.hasComposeSourceImages(),
+    ),
+  )
 }
+
+function insertComposeFreeSheet(where: 'before' | 'after') {
+  captureComposeEdits()
+  const current = pdfConvert.outputPageIndex
+  const insertAt = where === 'before' ? current : current + 1
+  pdfConvert.insertFreeSheet(where)
+  if (lastComposedPageIndex >= insertAt) lastComposedPageIndex += 1
+}
+
+function removeComposeFreeSheet() {
+  captureComposeEdits()
+  const removed = pdfConvert.outputPageIndex
+  const before = pdfConvert.outputPageCount
+  pdfConvert.removeFreeSheet()
+  if (before <= 1) return
+  if (lastComposedPageIndex === removed) lastComposedPageIndex = pdfConvert.outputPageIndex
+  else if (lastComposedPageIndex > removed) lastComposedPageIndex -= 1
+}
+
+provide(composeCaptureKey, captureComposeEdits)
+provide(insertComposeFreeSheetKey, insertComposeFreeSheet)
+provide(removeComposeFreeSheetKey, removeComposeFreeSheet)
 
 async function replayComposeEdits(pageIndex = pdfConvert.outputPageIndex) {
   if (!isComposeMode(workspace.mode)) return
@@ -902,7 +939,6 @@ async function leaveComposeMode() {
 async function resetComposeWorkspace() {
   if (pdfConvert.busy || !isComposeMode(workspace.mode)) return
   pdfConvert.resetAll()
-  setPdfExportFontFile(null)
   editor.activeTool = 'pdfLayout'
   workspace.markDirty(false)
   clearPdfStage()
@@ -1037,7 +1073,12 @@ async function runComposeExport() {
     const needsOcr = kind === 'mixed' || kind === 'text'
     let pdfFontBytes: Uint8Array | null = null
     if (exportTarget === 'pdf' && needsOcr) {
-      pdfFontBytes = await loadPdfExportFontBytes(pdfConvert.exportFontFamily)
+      const fileBytes = pdfConvert.exportFontBlob
+        ? new Uint8Array(await pdfConvert.exportFontBlob.arrayBuffer())
+        : null
+      const loaded = await loadPdfExportFontBytes(pdfConvert.exportFontFamily, fileBytes)
+      pdfFontBytes = loaded.bytes
+      if (loaded.fallback) MessagePlugin.warning(t('convert.pdf.exportFont.fallback'))
     }
     captureComposeEdits()
     let exportPages = pdfConvert.pages
