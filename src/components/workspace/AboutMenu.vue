@@ -6,7 +6,7 @@ import TtTooltip from '@/components/TtTooltip.vue'
 import iconUrl from '@/assets/brand/icon-64.png'
 
 const REPO_URL = 'https://github.com/xiaohunqupo/tututool'
-const VERSION = '0.1.0'
+const VERSION = '0.3.0'
 
 const visible = ref(false)
 const { t } = useI18n()
