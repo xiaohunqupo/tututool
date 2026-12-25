@@ -16,6 +16,7 @@ export default [
       'e2e/fixtures/**',
       'playwright-report/**',
       'test-results/**',
+      'public/**',
       'src/auto-imports.d.ts',
       'src/components.d.ts',
     ],
@@ -43,6 +44,9 @@ export default [
       'vue/multi-word-component-names': 'off',
       'no-unused-vars': 'off',
       '@typescript-eslint/no-unused-vars': 'off',
+      // TypeScript already checks identifiers; DOM types like CanvasImageSource
+      // are not runtime globals and trip no-undef.
+      'no-undef': 'off',
     },
   },
   {

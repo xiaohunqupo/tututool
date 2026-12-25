@@ -1,4 +1,5 @@
 import fontkit from '@pdf-lib/fontkit'
+import type { Color, PDFFont, PDFPage, Rotation } from 'pdf-lib'
 import { onPublicAssetBaseChange, resolvePublicAssetUrl } from '@/utils/publicAssetBase'
 
 type PdfDoc = {
@@ -94,19 +95,7 @@ export function safeWidthOfTextAtSize(font: MeasurableFont, text: string, size: 
   }
 }
 
-type PdfDrawPage = {
-  drawText: (
-    text: string,
-    options: {
-      x: number
-      y: number
-      size: number
-      font: MeasurableFont
-      color?: unknown
-      rotate?: { angle: number }
-    },
-  ) => void
-}
+type PdfDrawPage = Pick<PDFPage, 'drawText'>
 
 /** Prefer the embedded CJK face; latinFont is only a measure/draw fallback. */
 export function safeWidthOfMixedText(
@@ -137,10 +126,10 @@ export function drawPdfTextSafe(
     x: number
     y: number
     size: number
-    font: MeasurableFont
-    latinFont: MeasurableFont
-    color?: unknown
-    rotate?: { angle: number }
+    font: PDFFont
+    latinFont: PDFFont
+    color?: Color
+    rotate?: Rotation
   },
 ) {
   const { x, y, size, font, latinFont, color, rotate } = options
@@ -159,7 +148,7 @@ export function drawPdfTextSafe(
   let cy = y
 
   for (const ch of text) {
-    let drawnFace: MeasurableFont | null = null
+    let drawnFace: PDFFont | null = null
     for (const candidate of [font, latinFont]) {
       try {
         page.drawText(ch, { x: cx, y: cy, size, font: candidate, color, rotate })
@@ -179,7 +168,7 @@ export function drawPdfTextSafe(
 
 /** WinAnsi fallback when a rare glyph fails on the primary CJK face. */
 export async function embedLatinFont(pdf: {
-  embedFont: (font: unknown) => Promise<MeasurableFont>
+  embedFont: (font: string) => Promise<MeasurableFont>
 }) {
   const { StandardFonts } = await import('pdf-lib')
   return pdf.embedFont(StandardFonts.Helvetica)

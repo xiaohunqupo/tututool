@@ -15,7 +15,7 @@ type OcrBlock = { paragraphs?: OcrParagraph[] }
 type OcrPage = {
   text?: string
   words?: OcrWordBox[]
-  blocks?: OcrBlock[]
+  blocks?: OcrBlock[] | null
 }
 
 type OcrWorker = {
@@ -204,7 +204,7 @@ async function createOcrWorker(generation: number): Promise<OcrWorker> {
     }
     throw abortError()
   }
-  return worker
+  return worker as unknown as OcrWorker
 }
 
 function invalidateLoad() {

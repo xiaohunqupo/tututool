@@ -65,7 +65,7 @@ export async function prepareComposeSourcesForTextExport(
     // Same input size as the Excel/Word convert path used previously.
     const canvas = await blobToFlatCanvas(page.blob, 2400)
     throwIfAborted(options.isAborted)
-    let words: OcrWord[] = []
+    let words: OcrWord[]
     try {
       const recognized = await recognizeImage(canvas, {
         onProgress: (worker) => {

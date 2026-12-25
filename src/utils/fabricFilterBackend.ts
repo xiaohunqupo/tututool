@@ -51,18 +51,18 @@ type FilterBackendLike = {
 }
 
 /** Dedicated 2d backend — no WebGL texture ceiling, no copyGLTo2D flip residue. */
-const cpuFilterBackend: FilterBackendLike = new Canvas2dFilterBackend()
+const cpuFilterBackend = new Canvas2dFilterBackend() as unknown as FilterBackendLike
 
 function probeGpuMaxTextureSize() {
-  const { WebGLProbe } = getEnv()
-  if (!WebGLProbe.maxTextureSize) {
+  const probe = getEnv().WebGLProbe as { maxTextureSize?: number }
+  if (!probe.maxTextureSize) {
     try {
       setFilterBackend(initFilterBackend())
     } catch {
       // Probe failed — treat as no GL headroom.
     }
   }
-  return WebGLProbe.maxTextureSize || 0
+  return probe.maxTextureSize || 0
 }
 
 function isWebGlBackend(backend: unknown): backend is WebGLFilterBackend {
